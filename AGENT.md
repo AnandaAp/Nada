@@ -204,6 +204,7 @@ cargo test
 ```
 - **Passing Criteria**: Exactly `5 passed; 0 failed; 0 ignored`.
 - **Coverage**: Tests range header parsing, shelf parser error isolation, playlist card sanitization, cache reader chunk crossing, and thread cancellation safety.
+- **GitHub Actions CI Testing (Recommended for Remote / Cross-Platform Verification)**: To test `cargo` (`cargo test` and `cargo check --release` on `windows-latest`), you can trigger [.github/workflows/ci.yml](.github/workflows/ci.yml) directly by pushing a branch / opening a Pull Request targeting `main` (note: `paths-ignore` skips `**.md` and `docs/**`), then simply observe the final result via `gh run list --workflow=ci.yml` / `gh run watch` / `gh run view`.
 
 #### Step 3: Working Tree Cleanliness Inspection
 Confirm no unintended build artifacts or temporary files are untracked:
@@ -320,6 +321,7 @@ cd C:\Users\anand\StudioProjects\LocalMachine\nada\src-tauri
 cargo test
 ```
 - **Kriteria Lolos**: Wajib `5 passed; 0 failed`.
+- **Pengujian via GitHub Actions CI**: Jika ingin mengetes `cargo` (`cargo test` dan `cargo check --release` di `windows-latest`), bisa langsung gunakan [.github/workflows/ci.yml](.github/workflows/ci.yml) dengan cara push branch / buka Pull Request ke `main` (catatan: `paths-ignore` mengabaikan `**.md` dan `docs/**`), lalu tinggal observe hasil akhirnya lewat `gh run list --workflow=ci.yml` / `gh run watch` / `gh run view`.
 
 #### 3. Pemeriksaan Kebersihan Status Git
 ```powershell

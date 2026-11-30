@@ -10,7 +10,7 @@
 [CmdletBinding()]
 param(
     [string]$PublisherName = "Ananda",
-    [string]$Password = "Nada123456!",
+    [string]$Password = "",
     [switch]$TrustLocally = $false
 )
 
@@ -19,6 +19,26 @@ $ErrorActionPreference = "Stop"
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "       NADA DESKTOP PLAYER - CODE SIGNING SETUP           " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
+
+if ([string]::IsNullOrWhiteSpace($Password)) {
+    $charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*-_=+'
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $buf = New-Object byte[] 1
+        $limit = [Math]::Floor(256 / $charset.Length) * $charset.Length
+        $chars = for ($i = 0; $i -lt 24; $i++) {
+            do {
+                $rng.GetBytes($buf)
+                $b = $buf[0]
+            } while ($b -ge $limit)
+            $charset[$b % $charset.Length]
+        }
+        $Password = -join $chars
+    } finally {
+        $rng.Dispose()
+    }
+    Write-Host "`n[0/4] Generated random 24-character PFX password: $Password" -ForegroundColor Yellow
+}
 
 $outputDir = Join-Path $PSScriptRoot "..\certificates"
 if (-not (Test-Path $outputDir)) {

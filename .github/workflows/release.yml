@@ -119,8 +119,23 @@ jobs:
             $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
           }
           if (-not (Test-Path $makensis)) {
+            Write-Host "NSIS not found; installing via winget..."
+            winget install --id NSIS.NSIS -e --silent --accept-package-agreements --accept-source-agreements
+          }
+          if (-not (Test-Path $makensis)) {
+            Write-Host "winget did not provide makensis.exe; trying choco..."
             choco install nsis -y
-            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          if (-not (Test-Path $makensis)) {
+            Write-Host "choco failed; downloading NSIS portable zip..."
+            $nsisZip = Join-Path $env:TEMP "nsis-3.11.zip"
+            $nsisDir = Join-Path $env:TEMP "nsis-portable"
+            Invoke-WebRequest -Uri "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11.zip" -OutFile $nsisZip
+            Expand-Archive -Path $nsisZip -DestinationPath $nsisDir -Force
+            $makensis = (Get-ChildItem -Path $nsisDir -Filter "makensis.exe" -Recurse | Select-Object -First 1).FullName
+          }
+          if (-not $makensis -or -not (Test-Path $makensis)) {
+            throw "Failed to locate or install makensis.exe"
           }
 
           $iconPath = (Resolve-Path "src-tauri/icons/icon.ico").Path

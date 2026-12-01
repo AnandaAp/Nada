@@ -45,6 +45,7 @@ const GLASS_RIM_LIGHT: Color32 = Color32::from_rgba_premultiplied(34, 33, 32, 34
 pub enum IconKind {
     Search,
     Clear,
+    Minimize,
     Prev,
     Play,
     Pause,
@@ -108,6 +109,13 @@ fn paint_icon(
             );
             painter.line_segment(
                 [Pos2::new(center.x + d, center.y - d), Pos2::new(center.x - d, center.y + d)],
+                stroke,
+            );
+        }
+        IconKind::Minimize => {
+            let d = s * 0.58;
+            painter.line_segment(
+                [Pos2::new(center.x - d, center.y), Pos2::new(center.x + d, center.y)],
                 stroke,
             );
         }
@@ -2853,7 +2861,12 @@ impl eframe::App for NadaApp {
         let video_ease = 1.0 - (1.0 - video_t).powi(3);
 
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(Color32::from_rgba_unmultiplied(17, 17, 16, 195)))
+            .frame(
+                Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(17, 17, 16, 195))
+                    .corner_radius(CornerRadius::same(12))
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22))),
+            )
             .show(ui, |ui| {
                 self.render_main_body(ui);
 
@@ -2898,18 +2911,67 @@ impl eframe::App for NadaApp {
                 }
             });
 
-        // Floating Liquid Glass Header & Player Dock
+        // Custom transparent title bar + Floating Liquid Glass Header & Player Dock
         let screen = ctx.content_rect();
         let dock_w = (screen.width() - 20.0).max(260.0);
+        egui::Area::new(Id::unique("nada_titlebar"))
+            .order(Order::Middle)
+            .anchor(egui::Align2::CENTER_TOP, Vec2::ZERO)
+            .constrain_to(screen)
+            .show(&ctx, |ui| {
+                ui.set_width(screen.width());
+                ui.set_height(30.0);
+                let title_rect = ui.available_rect_before_wrap();
+                let drag_rect = Rect::from_min_max(
+                    title_rect.min,
+                    Pos2::new((title_rect.max.x - 66.0).max(title_rect.min.x), title_rect.max.y),
+                );
+                let drag_resp = ui.interact(drag_rect, Id::unique("titlebar_drag"), Sense::click_and_drag());
+                if drag_resp.drag_started_by(PointerButton::Primary) {
+                    ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                }
+                ui.horizontal(|ui| {
+                    ui.add_space(14.0);
+                    ui.label(RichText::new("Nada").size(12.0).color(TEXT_MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(8.0);
+                        if glisse_icon_button(
+                            ui,
+                            "title_close_btn",
+                            IconKind::Clear,
+                            Vec2::new(26.0, 22.0),
+                            GlisseVariant::Ghost,
+                        )
+                        .on_hover_text("Tutup ke tray")
+                        .clicked()
+                        {
+                            ctx.send_viewport_cmd(ViewportCommand::Close);
+                        }
+                        if glisse_icon_button(
+                            ui,
+                            "title_min_btn",
+                            IconKind::Minimize,
+                            Vec2::new(26.0, 22.0),
+                            GlisseVariant::Ghost,
+                        )
+                        .on_hover_text("Minimize")
+                        .clicked()
+                        {
+                            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                        }
+                    });
+                });
+            });
+
         let header_area = egui::Area::new(Id::unique("nada_floating_header"))
             .order(Order::Middle)
-            .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 10.0))
+            .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 34.0))
             .constrain_to(screen)
             .show(&ctx, |ui| {
                 ui.set_width(dock_w);
                 self.render_header(ui);
             });
-        self.header_height = header_area.response.rect.height() + 14.0;
+        self.header_height = header_area.response.rect.bottom() + 6.0;
 
         egui::Area::new(Id::unique("nada_floating_dock"))
             .order(Order::Middle)
@@ -2927,6 +2989,23 @@ impl eframe::App for NadaApp {
         self.render_queue_drawer(&ctx);
         self.render_toast(&ctx);
         self.render_pip_viewport(&ctx, &snap);
+
+        // Bottom edge vertical resize handle for borderless window
+        egui::Area::new(Id::unique("nada_bottom_resize"))
+            .order(Order::Foreground)
+            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::ZERO)
+            .constrain_to(screen)
+            .show(&ctx, |ui| {
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::new(screen.width(), 5.0), Sense::drag());
+                if resp.hovered() {
+                    ctx.set_cursor_icon(CursorIcon::ResizeVertical);
+                }
+                if resp.drag_started_by(PointerButton::Primary) {
+                    ctx.send_viewport_cmd(ViewportCommand::BeginResize(egui::ResizeDirection::South));
+                }
+                let _ = rect;
+            });
 
         if (video_t > 0.001 && video_t < 0.999) || snap.playing || snap.loading {
             ctx.request_repaint_after(Duration::from_millis(16));

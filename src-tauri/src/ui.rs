@@ -818,6 +818,7 @@ pub struct NadaApp {
     pending_covers: HashSet<String>,
     video_tex: Option<TextureHandle>,
     video_blur_tex: Option<TextureHandle>,
+    app_icon_tex: Option<TextureHandle>,
     last_video_pts: f64,
     toast: Option<(String, Instant)>,
     prefs_path: PathBuf,
@@ -846,6 +847,16 @@ impl NadaApp {
         let prefs = load_prefs(&prefs_path);
         let media = MediaEngine::start(Some(repaint_cb));
         media.set_volume(prefs.volume);
+        let app_icon_tex = image::load_from_memory(include_bytes!("../icons/32x32.png"))
+            .ok()
+            .map(|img| {
+                let rgba = img.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                let color_img =
+                    ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
+                cc.egui_ctx
+                    .load_texture("nada_title_icon", color_img, TextureOptions::LINEAR)
+            });
 
         let (ev_tx, ev_rx) = mpsc::channel();
 
@@ -919,6 +930,7 @@ impl NadaApp {
             pending_covers: HashSet::new(),
             video_tex: None,
             video_blur_tex: None,
+            app_icon_tex,
             last_video_pts: -1.0,
             toast: None,
             prefs_path,
@@ -1725,7 +1737,7 @@ impl NadaApp {
                 });
             });
         ui.painter()
-            .set(bg_shape_idx, paint_floating_glass(inner.response.rect, 18, 210));
+            .set(bg_shape_idx, paint_floating_glass(inner.response.rect, 18, 238));
     }
 
     fn render_video_stage(&mut self, ui: &mut Ui, ease: f32) {
@@ -2237,7 +2249,7 @@ impl NadaApp {
                     });
 
                 let dock_rect = inner.response.rect;
-                let dock_alpha = (220.0 - 46.0 * video_ease).round().clamp(170.0, 224.0) as u8;
+                let dock_alpha = (242.0 - 24.0 * video_ease).round().clamp(216.0, 242.0) as u8;
                 ui.painter()
                     .set(bg_shape_idx, paint_floating_glass(dock_rect, 18, dock_alpha));
     }
@@ -2897,7 +2909,7 @@ impl eframe::App for NadaApp {
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(17, 17, 16, 195))
+                    .fill(Color32::from_rgba_unmultiplied(17, 17, 16, 236))
                     .corner_radius(CornerRadius::same(12))
                     .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22))),
             )
@@ -2953,48 +2965,69 @@ impl eframe::App for NadaApp {
             .anchor(egui::Align2::CENTER_TOP, Vec2::ZERO)
             .constrain_to(screen)
             .show(&ctx, |ui| {
-                ui.set_width(screen.width());
-                ui.set_height(30.0);
-                let title_rect = ui.available_rect_before_wrap();
-                let drag_rect = Rect::from_min_max(
-                    title_rect.min,
-                    Pos2::new((title_rect.max.x - 66.0).max(title_rect.min.x), title_rect.max.y),
+                ui.allocate_ui_with_layout(
+                    Vec2::new(screen.width(), 30.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        let title_rect = ui.max_rect();
+                        let drag_rect = Rect::from_min_max(
+                            title_rect.min,
+                            Pos2::new(
+                                (title_rect.max.x - 66.0).max(title_rect.min.x),
+                                title_rect.max.y,
+                            ),
+                        );
+                        let drag_resp = ui.interact(
+                            drag_rect,
+                            Id::unique("titlebar_drag"),
+                            Sense::click_and_drag(),
+                        );
+                        if drag_resp.drag_started_by(PointerButton::Primary) {
+                            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                        }
+
+                        ui.add_space(12.0);
+                        if let Some(tex) = &self.app_icon_tex {
+                            let (icon_rect, _) =
+                                ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                            paint_rounded_image(
+                                ui.painter(),
+                                icon_rect,
+                                tex.id(),
+                                4,
+                                Color32::WHITE,
+                            );
+                        }
+
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add_space(8.0);
+                            if glisse_icon_button(
+                                ui,
+                                "title_close_btn",
+                                IconKind::Clear,
+                                Vec2::new(26.0, 22.0),
+                                GlisseVariant::Ghost,
+                            )
+                            .on_hover_text("Tutup ke tray")
+                            .clicked()
+                            {
+                                ctx.send_viewport_cmd(ViewportCommand::Close);
+                            }
+                            if glisse_icon_button(
+                                ui,
+                                "title_min_btn",
+                                IconKind::Minimize,
+                                Vec2::new(26.0, 22.0),
+                                GlisseVariant::Ghost,
+                            )
+                            .on_hover_text("Minimize")
+                            .clicked()
+                            {
+                                ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                            }
+                        });
+                    },
                 );
-                let drag_resp = ui.interact(drag_rect, Id::unique("titlebar_drag"), Sense::click_and_drag());
-                if drag_resp.drag_started_by(PointerButton::Primary) {
-                    ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-                }
-                ui.horizontal(|ui| {
-                    ui.add_space(14.0);
-                    ui.label(RichText::new("Nada").size(12.0).color(TEXT_MUTED));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add_space(8.0);
-                        if glisse_icon_button(
-                            ui,
-                            "title_close_btn",
-                            IconKind::Clear,
-                            Vec2::new(26.0, 22.0),
-                            GlisseVariant::Ghost,
-                        )
-                        .on_hover_text("Tutup ke tray")
-                        .clicked()
-                        {
-                            ctx.send_viewport_cmd(ViewportCommand::Close);
-                        }
-                        if glisse_icon_button(
-                            ui,
-                            "title_min_btn",
-                            IconKind::Minimize,
-                            Vec2::new(26.0, 22.0),
-                            GlisseVariant::Ghost,
-                        )
-                        .on_hover_text("Minimize")
-                        .clicked()
-                        {
-                            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
-                        }
-                    });
-                });
             });
 
         let header_area = egui::Area::new(Id::unique("nada_floating_header"))

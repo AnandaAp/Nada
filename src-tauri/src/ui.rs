@@ -46,6 +46,8 @@ pub enum IconKind {
     Search,
     Clear,
     Minimize,
+    Home,
+    Refresh,
     Prev,
     Play,
     Pause,
@@ -118,6 +120,42 @@ fn paint_icon(
                 [Pos2::new(center.x - d, center.y), Pos2::new(center.x + d, center.y)],
                 stroke,
             );
+        }
+        IconKind::Home => {
+            // Material Symbols Rounded "home" outline (Apache-2.0)
+            let pts = vec![
+                Pos2::new(center.x, center.y - s * 0.78),
+                Pos2::new(center.x - s * 0.78, center.y - s * 0.14),
+                Pos2::new(center.x - s * 0.62, center.y - s * 0.14),
+                Pos2::new(center.x - s * 0.62, center.y + s * 0.72),
+                Pos2::new(center.x - s * 0.22, center.y + s * 0.72),
+                Pos2::new(center.x - s * 0.22, center.y + s * 0.20),
+                Pos2::new(center.x + s * 0.22, center.y + s * 0.20),
+                Pos2::new(center.x + s * 0.22, center.y + s * 0.72),
+                Pos2::new(center.x + s * 0.62, center.y + s * 0.72),
+                Pos2::new(center.x + s * 0.62, center.y - s * 0.14),
+                Pos2::new(center.x + s * 0.78, center.y - s * 0.14),
+                Pos2::new(center.x, center.y - s * 0.78),
+            ];
+            painter.add(Shape::line(pts, stroke));
+        }
+        IconKind::Refresh => {
+            // Material Symbols Rounded "refresh" circular arrow (Apache-2.0)
+            let r = s * 0.66;
+            let start_ang: f32 = -0.55;
+            let sweep: f32 = 5.15;
+            let steps = 22usize;
+            let pts: Vec<Pos2> = (0..=steps)
+                .map(|i| {
+                    let a = start_ang - sweep * (i as f32 / steps as f32);
+                    Pos2::new(center.x + r * a.cos(), center.y + r * a.sin())
+                })
+                .collect();
+            painter.add(Shape::line(pts, stroke));
+            let tip = Pos2::new(center.x + r * start_ang.cos(), center.y + r * start_ang.sin());
+            let head = s * 0.34;
+            painter.line_segment([tip, Pos2::new(tip.x - head, tip.y)], stroke);
+            painter.line_segment([tip, Pos2::new(tip.x, tip.y - head)], stroke);
         }
         IconKind::Play => {
             // Optically centered right-pointing triangle
@@ -1524,18 +1562,14 @@ impl NadaApp {
                             .color(ACCENT_BRASS),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let home_v = if self.view == ActiveView::Home {
-                            GlisseVariant::ActiveTint(ACCENT_GOLD)
-                        } else {
-                            GlisseVariant::Glass
-                        };
-                        if glisse_button(
+                        if glisse_icon_button(
                             ui,
                             "home_btn",
-                            "Beranda",
-                            Vec2::new(76.0, 28.0),
-                            home_v,
+                            IconKind::Home,
+                            Vec2::new(28.0, 28.0),
+                            GlisseVariant::Ghost,
                         )
+                        .on_hover_text("Beranda")
                         .clicked()
                         {
                             self.load_home(ctx.clone());
@@ -1669,12 +1703,12 @@ impl NadaApp {
                         });
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if glisse_button(
+                        if glisse_icon_button(
                             ui,
                             "refresh_header",
-                            "Refresh",
-                            Vec2::new(68.0, 28.0),
-                            GlisseVariant::Glass,
+                            IconKind::Refresh,
+                            Vec2::new(28.0, 28.0),
+                            GlisseVariant::Ghost,
                         )
                         .on_hover_text("Muat ulang")
                         .clicked()

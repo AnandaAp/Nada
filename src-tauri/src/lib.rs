@@ -719,7 +719,8 @@ pub fn run() {
         .with_inner_size([430.0, 640.0])
         .with_min_inner_size([430.0, 520.0])
         .with_max_inner_size([430.0, 4096.0])
-        .with_maximize_button(false);
+        .with_maximize_button(false)
+        .with_transparent(true);
     if let Some(ic) = egui_icon {
         viewport = viewport.with_icon(Arc::new(ic));
     }

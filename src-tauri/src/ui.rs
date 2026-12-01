@@ -776,6 +776,7 @@ pub struct NadaApp {
     toast: Option<(String, Instant)>,
     prefs_path: PathBuf,
     prefs_dirty_at: Option<Instant>,
+    header_height: f32,
 }
 
 impl NadaApp {
@@ -876,6 +877,7 @@ impl NadaApp {
             toast: None,
             prefs_path,
             prefs_dirty_at: None,
+            header_height: 140.0,
         };
 
         if let Some(cover) = app.current_track().and_then(|t| t.cover.clone()) {
@@ -1492,8 +1494,10 @@ impl NadaApp {
 
     fn render_header(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        Frame::new()
-            .fill(BG_STUDIO)
+        let bg_shape_idx = ui.painter().add(Shape::Noop);
+        let inner = Frame::new()
+            .fill(Color32::TRANSPARENT)
+            .corner_radius(CornerRadius::same(18))
             .inner_margin(Margin::symmetric(14, 10))
             .show(ui, |ui| {
                 // Brand row: "nada." + Glisse "Beranda" button (no STUDIO pill)
@@ -1678,6 +1682,8 @@ impl NadaApp {
                     });
                 });
             });
+        ui.painter()
+            .set(bg_shape_idx, paint_floating_glass(inner.response.rect, 18, 210));
     }
 
     fn render_video_stage(&mut self, ui: &mut Ui, ease: f32) {
@@ -2189,69 +2195,26 @@ impl NadaApp {
                     });
 
                 let dock_rect = inner.response.rect;
-                let radius = CornerRadius::same(18);
-                let mut glass_shapes: Vec<Shape> = Vec::with_capacity(6);
-
-                // 1. Two-pass soft diffuse drop shadow grounding the floating glass dock
-                glass_shapes.push(Shape::rect_filled(
-                    dock_rect.expand(2.5).translate(Vec2::new(0.0, 4.0)),
-                    CornerRadius::same(20),
-                    Color32::from_rgba_unmultiplied(0, 0, 0, 64),
-                ));
-                glass_shapes.push(Shape::rect_filled(
-                    dock_rect.expand(1.0).translate(Vec2::new(0.0, 2.0)),
-                    CornerRadius::same(19),
-                    Color32::from_rgba_unmultiplied(0, 0, 0, 96),
-                ));
-
-                // 2. Seamless frosted dark glass body: smoothly crossfades translucency with video_ease
                 let dock_alpha = (220.0 - 46.0 * video_ease).round().clamp(170.0, 224.0) as u8;
-                glass_shapes.push(Shape::rect_filled(
-                    dock_rect,
-                    radius,
-                    Color32::from_rgba_unmultiplied(20, 21, 30, dock_alpha),
-                ));
-
-                // 3. Crisp dual-layer specular glass rim + subtle inner bevel
-                glass_shapes.push(Shape::rect_stroke(
-                    dock_rect,
-                    radius,
-                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 38)),
-                    StrokeKind::Inside,
-                ));
-                glass_shapes.push(Shape::rect_stroke(
-                    dock_rect.shrink(1.0),
-                    CornerRadius::same(17),
-                    Stroke::new(0.75, Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
-                    StrokeKind::Inside,
-                ));
-
-                // 4. Razor-clean directional top catchlight along the upper glass edge
-                glass_shapes.push(Shape::line_segment(
-                    [
-                        Pos2::new(dock_rect.left() + 20.0, dock_rect.top() + 1.0),
-                        Pos2::new(dock_rect.right() - 20.0, dock_rect.top() + 1.0),
-                    ],
-                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 80)),
-                ));
-
-                ui.painter().set(bg_shape_idx, Shape::Vec(glass_shapes));
+                ui.painter()
+                    .set(bg_shape_idx, paint_floating_glass(dock_rect, 18, dock_alpha));
     }
 
     fn render_main_body(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
 
-        if let Some(st) = &self.status_text {
-            Frame::new()
-                .inner_margin(Margin::symmetric(14, 6))
-                .show(ui, |ui| {
-                    ui.label(RichText::new(st).size(12.0).color(ACCENT_GOLD));
-                });
-        }
-
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // Top scroll clearance so content starts clear of the floating header
+                ui.add_space(self.header_height);
+                if let Some(st) = &self.status_text {
+                    Frame::new()
+                        .inner_margin(Margin::symmetric(14, 4))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(st).size(12.0).color(ACCENT_GOLD));
+                        });
+                }
                 Frame::new()
                     .inner_margin(Margin::symmetric(14, 10))
                     .show(ui, |ui| match self.view.clone() {
@@ -2827,9 +2790,49 @@ impl NadaApp {
     }
 }
 
+fn paint_floating_glass(rect: Rect, radius_u8: u8, alpha: u8) -> Shape {
+    let radius = CornerRadius::same(radius_u8);
+    Shape::Vec(vec![
+        Shape::rect_filled(
+            rect.expand(2.5).translate(Vec2::new(0.0, 4.0)),
+            CornerRadius::same(radius_u8.saturating_add(2)),
+            Color32::from_rgba_unmultiplied(0, 0, 0, 64),
+        ),
+        Shape::rect_filled(
+            rect.expand(1.0).translate(Vec2::new(0.0, 2.0)),
+            CornerRadius::same(radius_u8.saturating_add(1)),
+            Color32::from_rgba_unmultiplied(0, 0, 0, 96),
+        ),
+        Shape::rect_filled(
+            rect,
+            radius,
+            Color32::from_rgba_unmultiplied(20, 21, 30, alpha),
+        ),
+        Shape::rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 38)),
+            StrokeKind::Inside,
+        ),
+        Shape::rect_stroke(
+            rect.shrink(1.0),
+            CornerRadius::same(radius_u8.saturating_sub(1)),
+            Stroke::new(0.75, Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
+            StrokeKind::Inside,
+        ),
+        Shape::line_segment(
+            [
+                Pos2::new(rect.left() + 20.0, rect.top() + 1.0),
+                Pos2::new(rect.right() - 20.0, rect.top() + 1.0),
+            ],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 80)),
+        ),
+    ])
+}
+
 impl eframe::App for NadaApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        BG_STUDIO.to_normalized_gamma_f32()
+        [0.0, 0.0, 0.0, 0.0]
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -2851,20 +2854,13 @@ impl eframe::App for NadaApp {
             self.save_prefs();
         }
 
-        egui::Panel::top("nada_header")
-            .frame(Frame::NONE)
-            .show_separator_line(true)
-            .show(ui, |ui| {
-                self.render_header(ui);
-            });
-
         let video_inline = self.want_video && !self.pip_open;
         // Smooth cubic ease-out motion for video stage & ambient blur hide/show
         let video_t = ctx.animate_bool_with_time(Id::unique("video_stage_anim"), video_inline, 0.24);
         let video_ease = 1.0 - (1.0 - video_t).powi(3);
 
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(BG_STUDIO))
+            .frame(Frame::new().fill(Color32::from_rgba_unmultiplied(17, 17, 16, 195)))
             .show(ui, |ui| {
                 self.render_main_body(ui);
 
@@ -2909,9 +2905,19 @@ impl eframe::App for NadaApp {
                 }
             });
 
-        // Floating Video Stage + Liquid Glass Player Dock: smoothly animates height & opacity
+        // Floating Liquid Glass Header & Player Dock
         let screen = ctx.content_rect();
         let dock_w = (screen.width() - 20.0).max(260.0);
+        let header_area = egui::Area::new(Id::unique("nada_floating_header"))
+            .order(Order::Middle)
+            .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 10.0))
+            .constrain_to(screen)
+            .show(&ctx, |ui| {
+                ui.set_width(dock_w);
+                self.render_header(ui);
+            });
+        self.header_height = header_area.response.rect.height() + 14.0;
+
         egui::Area::new(Id::unique("nada_floating_dock"))
             .order(Order::Middle)
             .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -10.0))

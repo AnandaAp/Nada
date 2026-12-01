@@ -2990,13 +2990,7 @@ impl eframe::App for NadaApp {
                         if let Some(tex) = &self.app_icon_tex {
                             let (icon_rect, _) =
                                 ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
-                            paint_rounded_image(
-                                ui.painter(),
-                                icon_rect,
-                                tex.id(),
-                                4,
-                                Color32::WHITE,
-                            );
+                            paint_rounded_image(ui.painter(), icon_rect, tex.id(), 4);
                         }
 
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

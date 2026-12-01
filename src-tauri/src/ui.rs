@@ -2820,13 +2820,6 @@ fn paint_floating_glass(rect: Rect, radius_u8: u8, alpha: u8) -> Shape {
             Stroke::new(0.75, Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
             StrokeKind::Inside,
         ),
-        Shape::line_segment(
-            [
-                Pos2::new(rect.left() + 20.0, rect.top() + 1.0),
-                Pos2::new(rect.right() - 20.0, rect.top() + 1.0),
-            ],
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 80)),
-        ),
     ])
 }
 

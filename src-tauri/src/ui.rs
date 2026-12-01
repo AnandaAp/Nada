@@ -1,7 +1,10 @@
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
 
 use egui::{
     Align, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Frame, Id, Key, Layout, Margin,
@@ -620,11 +623,52 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
 // Application View & Playback State
 // ============================================================================
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum RepeatMode {
     Off,
     All,
     One,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct UserPrefs {
+    volume: f32,
+    repeat: RepeatMode,
+    shuffle: bool,
+    queue: Vec<Track>,
+    original_queue: Vec<Track>,
+    queue_index: Option<usize>,
+}
+
+impl Default for UserPrefs {
+    fn default() -> Self {
+        Self {
+            volume: 0.8,
+            repeat: RepeatMode::Off,
+            shuffle: false,
+            queue: Vec::new(),
+            original_queue: Vec::new(),
+            queue_index: None,
+        }
+    }
+}
+
+fn load_prefs(path: &Path) -> UserPrefs {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return UserPrefs::default();
+    };
+    let mut prefs: UserPrefs = serde_json::from_str(&raw).unwrap_or_default();
+    if !prefs.volume.is_finite() {
+        prefs.volume = 0.8;
+    } else {
+        prefs.volume = prefs.volume.clamp(0.0, 1.0);
+    }
+    prefs.queue_index = prefs
+        .queue_index
+        .filter(|&i| i < prefs.queue.len())
+        .or_else(|| (!prefs.queue.is_empty()).then_some(0));
+    prefs
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -730,6 +774,8 @@ pub struct NadaApp {
     video_blur_tex: Option<TextureHandle>,
     last_video_pts: f64,
     toast: Option<(String, Instant)>,
+    prefs_path: PathBuf,
+    prefs_dirty_at: Option<Instant>,
 }
 
 impl NadaApp {
@@ -749,7 +795,10 @@ impl NadaApp {
         let repaint_cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             ctx_repaint.request_repaint();
         });
+        let prefs_path = crate::resolve_storage_dir().join("prefs.json");
+        let prefs = load_prefs(&prefs_path);
         let media = MediaEngine::start(Some(repaint_cb));
+        media.set_volume(prefs.volume);
 
         let (ev_tx, ev_rx) = mpsc::channel();
 
@@ -806,15 +855,15 @@ impl NadaApp {
             status_text: None,
             results: Vec::new(),
             shelves,
-            queue: Vec::new(),
-            original_queue: Vec::new(),
-            queue_index: None,
-            repeat: RepeatMode::Off,
-            shuffle: false,
+            queue: prefs.queue,
+            original_queue: prefs.original_queue,
+            queue_index: prefs.queue_index,
+            repeat: prefs.repeat,
+            shuffle: prefs.shuffle,
             want_video: false,
             pip_open: false,
             queue_open: false,
-            volume: 0.8,
+            volume: prefs.volume,
             seeking_val: None,
             playback_id: 0,
             radio_fetching: false,
@@ -825,10 +874,48 @@ impl NadaApp {
             video_blur_tex: None,
             last_video_pts: -1.0,
             toast: None,
+            prefs_path,
+            prefs_dirty_at: None,
         };
 
+        if let Some(cover) = app.current_track().and_then(|t| t.cover.clone()) {
+            app.request_cover(&Some(cover), &cc.egui_ctx);
+        }
         app.load_home(cc.egui_ctx.clone());
         app
+    }
+
+    fn save_prefs(&mut self) {
+        self.prefs_dirty_at = None;
+        let (queue, queue_index) = if self.queue.len() > 50 {
+            let cur = self.queue_index.unwrap_or(0);
+            let start = cur.saturating_sub(10).min(self.queue.len() - 50);
+            (
+                self.queue[start..start + 50].to_vec(),
+                self.queue_index.map(|i| i.saturating_sub(start).min(49)),
+            )
+        } else {
+            (self.queue.clone(), self.queue_index)
+        };
+        let original_queue = if self.original_queue.len() > 50 {
+            self.original_queue[..50].to_vec()
+        } else {
+            self.original_queue.clone()
+        };
+        let prefs = UserPrefs {
+            volume: self.volume.clamp(0.0, 1.0),
+            repeat: self.repeat,
+            shuffle: self.shuffle,
+            queue,
+            original_queue,
+            queue_index,
+        };
+        if let Some(parent) = self.prefs_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(&prefs) {
+            let _ = std::fs::write(&self.prefs_path, json);
+        }
     }
 
     fn show_toast(&mut self, msg: impl Into<String>) {
@@ -960,6 +1047,7 @@ impl NadaApp {
 
         self.request_cover(&track.cover, &ctx);
         self.status_text = Some("Mengambil stream…".to_string());
+        self.save_prefs();
 
         // Inform media engine immediately so loading state reflects right away
         self.media.stop();
@@ -1056,11 +1144,13 @@ impl NadaApp {
             RepeatMode::All => RepeatMode::One,
             RepeatMode::One => RepeatMode::Off,
         };
+        self.save_prefs();
     }
 
     fn toggle_shuffle(&mut self) {
         self.shuffle = !self.shuffle;
         let Some(cur_id) = self.current_track().map(|t| t.id.clone()) else {
+            self.save_prefs();
             return;
         };
         if self.shuffle {
@@ -1086,6 +1176,7 @@ impl NadaApp {
             self.queue = self.original_queue.clone();
             self.queue_index = self.queue.iter().position(|t| t.id == cur_id).or(Some(0));
         }
+        self.save_prefs();
     }
 
     fn toggle_video_mode(&mut self, snap: &MediaSnapshot, ctx: &egui::Context) {
@@ -2045,6 +2136,7 @@ impl NadaApp {
                         {
                             self.volume = vol_f64 as f32;
                             self.media.set_volume(self.volume);
+                            self.prefs_dirty_at = Some(Instant::now() + Duration::from_millis(250));
                         }
 
                         let vol_icon = if self.volume <= 0.001 {
@@ -2068,6 +2160,7 @@ impl NadaApp {
                                 self.volume = 0.0;
                             }
                             self.media.set_volume(self.volume);
+                            self.save_prefs();
                         }
 
                         if self.current_track().is_some()
@@ -2754,6 +2847,9 @@ impl eframe::App for NadaApp {
         let snap = self.media.snapshot();
         self.process_events(&ctx, &snap);
         self.handle_shortcuts(&ctx, &snap);
+        if self.prefs_dirty_at.is_some_and(|t| Instant::now() >= t) {
+            self.save_prefs();
+        }
 
         egui::Panel::top("nada_header")
             .frame(Frame::NONE)
@@ -2837,6 +2933,12 @@ impl eframe::App for NadaApp {
             ctx.request_repaint_after(Duration::from_millis(16));
         } else {
             ctx.request_repaint_after(Duration::from_millis(250));
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.prefs_dirty_at.is_some() {
+            self.save_prefs();
         }
     }
 }
@@ -2975,5 +3077,54 @@ mod tests {
         assert_eq!(format_time(0.0), "0:00");
         assert_eq!(format_time(64.9), "1:04");
         assert_eq!(format_time(233.0), "3:53");
+    }
+
+    #[test]
+    fn user_prefs_roundtrip_and_sanitize() {
+        let dir = std::env::temp_dir().join(format!(
+            "nada_prefs_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("prefs.json");
+
+        let prefs = UserPrefs {
+            volume: 0.42,
+            repeat: RepeatMode::One,
+            shuffle: true,
+            queue: vec![Track {
+                id: "abc".to_string(),
+                name: "Test Song".to_string(),
+                artist: "Artist".to_string(),
+                duration: Some(180),
+                cover: None,
+                video: false,
+            }],
+            original_queue: vec![],
+            queue_index: Some(0),
+        };
+        std::fs::write(&path, serde_json::to_string(&prefs).unwrap()).unwrap();
+        let loaded = load_prefs(&path);
+        assert!((loaded.volume - 0.42).abs() < 1e-6);
+        assert_eq!(loaded.repeat, RepeatMode::One);
+        assert!(loaded.shuffle);
+        assert_eq!(loaded.queue.len(), 1);
+        assert_eq!(loaded.queue_index, Some(0));
+
+        // Out-of-bounds volume & queue_index get sanitized
+        std::fs::write(
+            &path,
+            r#"{"volume": 2.5, "repeat": "All", "shuffle": false, "queue": [], "queue_index": 5}"#,
+        )
+        .unwrap();
+        let sanitized = load_prefs(&path);
+        assert_eq!(sanitized.volume, 1.0);
+        assert_eq!(sanitized.repeat, RepeatMode::All);
+        assert_eq!(sanitized.queue_index, None);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

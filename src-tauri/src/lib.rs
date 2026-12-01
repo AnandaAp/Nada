@@ -5,7 +5,7 @@ use std::sync::{mpsc, Arc};
 use rustypipe::client::{ClientType, RustyPipe};
 use rustypipe::model::{TrackItem, TrackType};
 use rustypipe::param::{Country, Language};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use single_instance::SingleInstance;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem};
@@ -23,7 +23,7 @@ pub struct Backend {
     pub bg: Arc<bg_engine::BgEngine>,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Track {
     pub id: String,
     pub name: String,
@@ -426,7 +426,7 @@ impl Backend {
     }
 }
 
-fn resolve_storage_dir() -> PathBuf {
+pub(crate) fn resolve_storage_dir() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("com.anand.nada")

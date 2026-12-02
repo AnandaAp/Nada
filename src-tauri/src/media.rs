@@ -448,7 +448,11 @@ pub struct MediaEngine {
 }
 
 impl MediaEngine {
-    pub fn start(repaint: Option<Arc<dyn Fn() + Send + Sync>>, proxy_token: String) -> Self {
+    pub fn start(
+        repaint: Option<Arc<dyn Fn() + Send + Sync>>,
+        on_ended: Option<Arc<dyn Fn(u64) + Send + Sync>>,
+        proxy_token: String,
+    ) -> Self {
         let (cmd_tx, cmd_rx) = mpsc::channel::<EngineCmd>();
         let shared = Arc::new(Mutex::new(MediaSnapshot::default()));
         let active_cancel = Arc::new(Mutex::new(Arc::new(AtomicBool::new(false))));
@@ -459,7 +463,7 @@ impl MediaEngine {
         std::thread::Builder::new()
             .name("nada-media-coordinator".to_string())
             .spawn(move || {
-                run_media_coordinator(cmd_rx, shared_bg, cancel_bg, repaint, proxy_token);
+                run_media_coordinator(cmd_rx, shared_bg, cancel_bg, repaint, on_ended, proxy_token);
             })
             .expect("failed to spawn media coordinator thread");
 
@@ -539,6 +543,7 @@ fn run_media_coordinator(
     shared: Arc<Mutex<MediaSnapshot>>,
     cancel_slot: Arc<Mutex<Arc<AtomicBool>>>,
     repaint: Option<Arc<dyn Fn() + Send + Sync>>,
+    on_ended: Option<Arc<dyn Fn(u64) + Send + Sync>>,
     proxy_token: String,
 ) {
     let mut default_headers = reqwest::header::HeaderMap::new();
@@ -607,6 +612,7 @@ fn run_media_coordinator(
                 let player_clone = player_opt.clone();
                 let shared_clone = shared.clone();
                 let repaint_clone = repaint.clone();
+                let on_ended_clone = on_ended.clone();
                 let client_clone = http_client.clone();
 
                 std::thread::Builder::new()
@@ -623,6 +629,7 @@ fn run_media_coordinator(
                             video_cancel,
                             shared_clone,
                             repaint_clone,
+                            on_ended_clone,
                         );
                     })
                     .ok();
@@ -924,6 +931,7 @@ fn run_playback_session(
     video_cancel: Arc<AtomicBool>,
     shared: Arc<Mutex<MediaSnapshot>>,
     repaint: Option<Arc<dyn Fn() + Send + Sync>>,
+    on_ended: Option<Arc<dyn Fn(u64) + Send + Sync>>,
 ) {
     let _video_cancel_guard = VideoCancelOnDrop(video_cancel.clone());
     let has_video = !req.video_candidates.is_empty() || !req.muxed_candidates.is_empty();
@@ -1168,13 +1176,22 @@ fn run_playback_session(
         if audio_eof {
             let drained = player.as_ref().map(|p| p.empty()).unwrap_or(true);
             if drained {
-                let mut snap = shared.lock().unwrap();
-                if snap.session_id == req.session_id {
-                    snap.playing = false;
-                    snap.ended = true;
-                }
-                drop(snap);
+                let should_notify_ended = {
+                    let mut snap = shared.lock().unwrap();
+                    if snap.session_id == req.session_id {
+                        snap.playing = false;
+                        snap.ended = true;
+                        true
+                    } else {
+                        false
+                    }
+                };
                 notify_ui(&repaint);
+                if should_notify_ended {
+                    if let Some(cb) = &on_ended {
+                        cb(req.session_id);
+                    }
+                }
                 break;
             }
             std::thread::sleep(Duration::from_millis(25));

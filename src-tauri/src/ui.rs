@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -768,6 +768,77 @@ enum AsyncEvent {
         url: String,
         image: Option<ColorImage>,
     },
+    AutoAdvanceStarted {
+        playback_id: u64,
+        queue: Vec<Track>,
+        queue_index: Option<usize>,
+        track: Track,
+    },
+    AutoAdvanceError(String),
+}
+
+struct AutoAdvanceState {
+    queue: Vec<Track>,
+    queue_index: Option<usize>,
+    repeat: RepeatMode,
+    want_video: bool,
+    playback_id: u64,
+    last_ended_session: u64,
+}
+
+fn build_play_request(
+    playback_id: u64,
+    streams: StreamsResponse,
+    want_video: bool,
+    start_pos: f64,
+    autoplay: bool,
+) -> PlayRequest {
+    let audio_candidates = streams
+        .audio
+        .into_iter()
+        .map(|a| StreamInput {
+            url: a.url,
+            mime: a.mime,
+        })
+        .collect();
+    let muxed_candidates = streams
+        .muxed
+        .into_iter()
+        .filter(|v| v.height <= 720)
+        .map(|v| StreamInput {
+            url: v.url,
+            mime: v.mime,
+        })
+        .collect();
+    // Prefer 360p-480p H.264 first for fast software decode on the 430px stage,
+    // falling back to 720p when lower resolutions are unavailable.
+    let mut video_only_sorted: Vec<_> = streams
+        .video_only
+        .into_iter()
+        .filter(|v| v.height <= 720)
+        .collect();
+    video_only_sorted.sort_by_key(|v| {
+        let penalty = if v.height <= 480 { 0u32 } else { 1000u32 };
+        let pref_dist = (v.height as i32 - 360).unsigned_abs();
+        (penalty, pref_dist)
+    });
+    let video_candidates = video_only_sorted
+        .into_iter()
+        .map(|v| StreamInput {
+            url: v.url,
+            mime: v.mime,
+        })
+        .collect();
+
+    PlayRequest {
+        session_id: playback_id,
+        audio_candidates,
+        muxed_candidates,
+        video_candidates,
+        want_video,
+        start_pos_secs: start_pos,
+        autoplay,
+    }
 }
 
 pub enum TrayCmd {
@@ -780,7 +851,8 @@ pub enum TrayCmd {
 pub struct NadaApp {
     backend: Arc<Backend>,
     rt: tokio::runtime::Handle,
-    media: MediaEngine,
+    media: Arc<MediaEngine>,
+    shared_pb: Arc<Mutex<AutoAdvanceState>>,
     ev_tx: mpsc::Sender<AsyncEvent>,
     ev_rx: mpsc::Receiver<AsyncEvent>,
     tray_rx: mpsc::Receiver<TrayCmd>,
@@ -849,10 +921,128 @@ impl NadaApp {
         });
         let prefs_path = crate::resolve_storage_dir().join("prefs.json");
         let prefs = load_prefs(&prefs_path);
-        let media = MediaEngine::start(
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let shared_pb = Arc::new(Mutex::new(AutoAdvanceState {
+            queue: prefs.queue.clone(),
+            queue_index: prefs.queue_index,
+            repeat: prefs.repeat,
+            want_video: false,
+            playback_id: 0,
+            last_ended_session: 0,
+        }));
+        let media_slot: Arc<OnceLock<Arc<MediaEngine>>> = Arc::new(OnceLock::new());
+        let on_ended_cb: Arc<dyn Fn(u64) + Send + Sync> = {
+            let rt_bg = rt.clone();
+            let backend_bg = backend.clone();
+            let shared_bg = shared_pb.clone();
+            let media_bg = media_slot.clone();
+            let ev_tx_bg = ev_tx.clone();
+            let ctx_bg = cc.egui_ctx.clone();
+            Arc::new(move |ended_session_id| {
+                let backend = backend_bg.clone();
+                let shared_pb = shared_bg.clone();
+                let media_slot = media_bg.clone();
+                let ev_tx = ev_tx_bg.clone();
+                let ctx = ctx_bg.clone();
+                rt_bg.spawn(async move {
+                    let (target_idx, need_radio_seed) = {
+                        let mut pb = shared_pb.lock().unwrap();
+                        if pb.playback_id != ended_session_id
+                            || pb.last_ended_session == ended_session_id
+                            || pb.queue.is_empty()
+                        {
+                            return;
+                        }
+                        pb.last_ended_session = ended_session_id;
+                        let Some(idx) = pb.queue_index else {
+                            return;
+                        };
+                        if pb.repeat == RepeatMode::One {
+                            (Some(idx), None)
+                        } else if idx + 1 < pb.queue.len() {
+                            (Some(idx + 1), None)
+                        } else if pb.repeat == RepeatMode::All {
+                            (Some(0), None)
+                        } else {
+                            (None, pb.queue.get(idx).map(|t| (idx, t.id.clone())))
+                        }
+                    };
+
+                    let resolved_idx = match (target_idx, need_radio_seed) {
+                        (Some(i), _) => Some(i),
+                        (None, Some((idx, seed))) => {
+                            let Ok(new_tracks) = backend.radio(&seed).await else {
+                                return;
+                            };
+                            let mut pb = shared_pb.lock().unwrap();
+                            if pb.playback_id != ended_session_id {
+                                return;
+                            }
+                            let existing: HashSet<String> =
+                                pb.queue.iter().map(|t| t.id.clone()).collect();
+                            for t in new_tracks {
+                                if !existing.contains(&t.id) {
+                                    pb.queue.push(t);
+                                }
+                            }
+                            let next_idx = idx + 1;
+                            (next_idx < pb.queue.len()).then_some(next_idx)
+                        }
+                        (None, None) => None,
+                    };
+
+                    let Some(next_idx) = resolved_idx else {
+                        return;
+                    };
+
+                    let (pid, track, want_video, queue_snapshot) = {
+                        let mut pb = shared_pb.lock().unwrap();
+                        if pb.playback_id != ended_session_id {
+                            return;
+                        }
+                        pb.queue_index = Some(next_idx);
+                        pb.playback_id = pb.playback_id.wrapping_add(1);
+                        let Some(track) = pb.queue.get(next_idx).cloned() else {
+                            return;
+                        };
+                        (pb.playback_id, track, pb.want_video, pb.queue.clone())
+                    };
+
+                    let Some(media) = media_slot.get() else {
+                        return;
+                    };
+                    media.stop();
+                    let _ = ev_tx.send(AsyncEvent::AutoAdvanceStarted {
+                        playback_id: pid,
+                        queue: queue_snapshot,
+                        queue_index: Some(next_idx),
+                        track: track.clone(),
+                    });
+                    ctx.request_repaint();
+
+                    match backend.streams(&track.id).await {
+                        Ok(streams) => {
+                            if shared_pb.lock().unwrap().playback_id != pid {
+                                return;
+                            }
+                            media.play(build_play_request(pid, streams, want_video, 0.0, true));
+                        }
+                        Err(e) => {
+                            let _ = ev_tx.send(AsyncEvent::AutoAdvanceError(format!(
+                                "Stream gagal dimuat: {e}"
+                            )));
+                        }
+                    }
+                    ctx.request_repaint();
+                });
+            })
+        };
+        let media = Arc::new(MediaEngine::start(
             Some(repaint_cb),
+            Some(on_ended_cb),
             backend.proxy.auth_token().to_string(),
-        );
+        ));
+        let _ = media_slot.set(media.clone());
         media.set_volume(prefs.volume);
         let app_icon_tex = image::load_from_memory(include_bytes!("../icons/32x32.png"))
             .ok()
@@ -864,8 +1054,6 @@ impl NadaApp {
                 cc.egui_ctx
                     .load_texture("nada_title_icon", color_img, TextureOptions::LINEAR)
             });
-
-        let (ev_tx, ev_rx) = mpsc::channel();
 
         let shelves = vec![
             HomeShelf {
@@ -906,6 +1094,7 @@ impl NadaApp {
             backend,
             rt,
             media,
+            shared_pb,
             ev_tx,
             ev_rx,
             tray_rx,
@@ -1087,6 +1276,17 @@ impl NadaApp {
                 Some(start_idx.min(self.queue.len() - 1))
             };
         }
+        self.sync_auto_advance();
+    }
+
+    fn sync_auto_advance(&self) {
+        let mut pb = self.shared_pb.lock().unwrap();
+        pb.queue = self.queue.clone();
+        pb.queue_index = self.queue_index;
+        pb.repeat = self.repeat;
+        pb.want_video = self.want_video;
+        pb.playback_id = self.playback_id;
+        pb.last_ended_session = self.last_ended_session;
     }
 
     fn current_track(&self) -> Option<&Track> {
@@ -1119,6 +1319,7 @@ impl NadaApp {
         self.request_cover(&track.cover, &ctx);
         self.status_text = Some("Mengambil stream…".to_string());
         self.save_prefs();
+        self.sync_auto_advance();
 
         // Inform media engine immediately so loading state reflects right away
         self.media.stop();
@@ -1216,12 +1417,14 @@ impl NadaApp {
             RepeatMode::One => RepeatMode::Off,
         };
         self.save_prefs();
+        self.sync_auto_advance();
     }
 
     fn toggle_shuffle(&mut self) {
         self.shuffle = !self.shuffle;
         let Some(cur_id) = self.current_track().map(|t| t.id.clone()) else {
             self.save_prefs();
+            self.sync_auto_advance();
             return;
         };
         if self.shuffle {
@@ -1248,10 +1451,12 @@ impl NadaApp {
             self.queue_index = self.queue.iter().position(|t| t.id == cur_id).or(Some(0));
         }
         self.save_prefs();
+        self.sync_auto_advance();
     }
 
     fn toggle_video_mode(&mut self, snap: &MediaSnapshot, ctx: &egui::Context) {
         self.want_video = !self.want_video;
+        self.sync_auto_advance();
         if !self.want_video {
             // Stop the video decoder thread without interrupting or resetting active audio playback
             self.pip_open = false;
@@ -1432,52 +1637,13 @@ impl NadaApp {
                     self.status_text = None;
                     match res {
                         Ok(streams) => {
-                            let audio_candidates = streams
-                                .audio
-                                .into_iter()
-                                .map(|a| StreamInput {
-                                    url: a.url,
-                                    mime: a.mime,
-                                })
-                                .collect();
-                            let muxed_candidates = streams
-                                .muxed
-                                .into_iter()
-                                .filter(|v| v.height <= 720)
-                                .map(|v| StreamInput {
-                                    url: v.url,
-                                    mime: v.mime,
-                                })
-                                .collect();
-                            // Prefer 360p-480p H.264 first for fast software decode on the 430px stage,
-                            // falling back to 720p when lower resolutions are unavailable.
-                            let mut video_only_sorted: Vec<_> = streams
-                                .video_only
-                                .into_iter()
-                                .filter(|v| v.height <= 720)
-                                .collect();
-                            video_only_sorted.sort_by_key(|v| {
-                                let penalty = if v.height <= 480 { 0u32 } else { 1000u32 };
-                                let pref_dist = (v.height as i32 - 360).unsigned_abs();
-                                (penalty, pref_dist)
-                            });
-                            let video_candidates = video_only_sorted
-                                .into_iter()
-                                .map(|v| StreamInput {
-                                    url: v.url,
-                                    mime: v.mime,
-                                })
-                                .collect();
-
-                            self.media.play(PlayRequest {
-                                session_id: playback_id,
-                                audio_candidates,
-                                muxed_candidates,
-                                video_candidates,
-                                want_video: self.want_video,
-                                start_pos_secs: start_pos,
+                            self.media.play(build_play_request(
+                                playback_id,
+                                streams,
+                                self.want_video,
+                                start_pos,
                                 autoplay,
-                            });
+                            ));
                         }
                         Err(e) => {
                             self.show_toast(format!("Stream gagal dimuat: {e}"));
@@ -1520,6 +1686,33 @@ impl NadaApp {
                         );
                     }
                 }
+                AsyncEvent::AutoAdvanceStarted {
+                    playback_id,
+                    queue,
+                    queue_index,
+                    track,
+                } => {
+                    let latest_pid = self.shared_pb.lock().unwrap().playback_id;
+                    if playback_id != latest_pid {
+                        continue;
+                    }
+                    self.playback_id = playback_id;
+                    self.last_ended_session = playback_id.saturating_sub(1);
+                    self.queue = queue;
+                    self.queue_index = queue_index;
+                    self.last_video_pts = -1.0;
+                    self.status_text = None;
+                    if !self.want_video {
+                        self.pip_open = false;
+                        self.video_tex = None;
+                        self.video_blur_tex = None;
+                    }
+                    self.request_cover(&track.cover, ctx);
+                    self.save_prefs();
+                }
+                AsyncEvent::AutoAdvanceError(msg) => {
+                    self.show_toast(msg);
+                }
             }
         }
 
@@ -1546,16 +1739,6 @@ impl NadaApp {
                         Some(ctx.load_texture("video_blur", blur_img, TextureOptions::LINEAR));
                 }
             }
-        }
-
-        // Auto-advance when current track finishes
-        if snap.ended
-            && snap.session_id == self.playback_id
-            && self.playback_id != 0
-            && self.last_ended_session != snap.session_id
-        {
-            self.last_ended_session = snap.session_id;
-            self.next_track(true, ctx);
         }
 
         if let Some(err) = &snap.error {

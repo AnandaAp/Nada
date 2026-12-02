@@ -158,7 +158,13 @@ fn main() {
     let bg = Arc::new(BgEngine::new(host.clone()).expect("BgEngine init failed"));
 
     let rt = tokio::runtime::Runtime::new().unwrap();
+    let mut default_headers = reqwest::header::HeaderMap::new();
+    default_headers.insert(
+        reqwest::header::HeaderName::from_static("x-nada-proxy-token"),
+        reqwest::header::HeaderValue::from_str(proxy.auth_token()).unwrap(),
+    );
     let http_client = reqwest::Client::builder()
+        .default_headers(default_headers)
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(30))
         .build()

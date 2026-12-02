@@ -1,12 +1,11 @@
-use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, VecDeque};
-use std::hash::BuildHasher;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fmt::Write as _;
+use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 const DEFAULT_USER_AGENT: &str =
     "com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X)";
@@ -21,15 +20,37 @@ const MAX_ALR_BODY_BYTES: usize = 8 * 1024;
 const MAX_CONCURRENT_CONNECTIONS: usize = 128;
 const IDLE_KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_HTTP_HEADER_BYTES: usize = 32 * 1024;
+const MAX_PROXY_LOG_BYTES: u64 = 5 * 1024 * 1024;
 
 #[cfg(windows)]
 const FILE_SHARE_ALL: u32 = 0x1 | 0x2 | 0x4;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct StreamRegisterHeaders {
     pub user_agent: Option<String>,
     pub origin: Option<String>,
     pub referer: Option<String>,
+}
+
+fn random_hex<const N: usize>() -> Result<String, String> {
+    let mut bytes = [0u8; N];
+    getrandom::fill(&mut bytes).map_err(|e| format!("CSPRNG error: {e}"))?;
+    let mut out = String::with_capacity(N * 2);
+    for b in bytes {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Ok(out)
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 pub struct SharedProgress {
@@ -145,6 +166,7 @@ pub struct StreamSession {
 
 struct SessionRegistry {
     sessions: HashMap<String, Arc<StreamSession>>,
+    url_tokens: HashMap<(String, StreamRegisterHeaders), String>,
     token_order: VecDeque<String>,
     downloaded_lru: VecDeque<String>,
 }
@@ -163,19 +185,41 @@ impl Drop for ProxyRuntime {
     }
 }
 
+struct ProxyLog {
+    file: Mutex<std::fs::File>,
+    written: AtomicU64,
+}
+
 pub struct StreamProxy {
     port: u16,
+    auth_token: String,
     registry: Arc<Mutex<SessionRegistry>>,
     next_seq: AtomicU64,
-    hasher: RandomState,
     cache_dir: PathBuf,
     shutdown: tokio::sync::watch::Sender<bool>,
     _runtime: Arc<ProxyRuntime>,
-    _log: Arc<Mutex<std::fs::File>>,
+    _log: Arc<ProxyLog>,
 }
 
-fn log_line(log: &Arc<Mutex<std::fs::File>>, line: String) {
-    if let Ok(mut f) = log.lock() {
+fn log_line(log: &Arc<ProxyLog>, line: String) {
+    let bytes = (line.len() as u64).saturating_add(1);
+    let mut cur = log.written.load(Ordering::Relaxed);
+    loop {
+        let Some(next) = cur
+            .checked_add(bytes)
+            .filter(|&n| n <= MAX_PROXY_LOG_BYTES)
+        else {
+            return;
+        };
+        match log
+            .written
+            .compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Relaxed)
+        {
+            Ok(_) => break,
+            Err(actual) => cur = actual,
+        }
+    }
+    if let Ok(mut f) = log.file.lock() {
         let _ = writeln!(f, "{line}");
     }
 }
@@ -197,16 +241,33 @@ impl StreamProxy {
         self.port
     }
 
+    pub fn auth_token(&self) -> &str {
+        &self.auth_token
+    }
+
     pub fn start(log_path: PathBuf, cache_dir: PathBuf) -> Result<Self, String> {
-        let log = Arc::new(Mutex::new(
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(log_path)
-                .map_err(|e| e.to_string())?,
-        ));
+        Self::start_with_handle(log_path, cache_dir, None)
+    }
+
+    pub fn start_with_handle(
+        log_path: PathBuf,
+        cache_dir: PathBuf,
+        rt_handle: Option<tokio::runtime::Handle>,
+    ) -> Result<Self, String> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(log_path)
+            .map_err(|e| e.to_string())?;
+        let log = Arc::new(ProxyLog {
+            file: Mutex::new(file),
+            written: AtomicU64::new(0),
+        });
+        let auth_token = random_hex::<32>()?;
         let registry = Arc::new(Mutex::new(SessionRegistry {
             sessions: HashMap::new(),
+            url_tokens: HashMap::new(),
             token_order: VecDeque::new(),
             downloaded_lru: VecDeque::new(),
         }));
@@ -214,35 +275,65 @@ impl StreamProxy {
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::limited(5))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 5 {
+                    attempt.stop()
+                } else {
+                    let prev_is_https = attempt
+                        .previous()
+                        .last()
+                        .is_some_and(|u| u.scheme() == "https");
+                    let next_url = attempt.url().as_str();
+                    if (prev_is_https && attempt.url().scheme() != "https")
+                        || !is_allowed_media_url(next_url)
+                    {
+                        attempt.error("blocked redirect URL")
+                    } else {
+                        attempt.follow()
+                    }
+                }
+            }))
             .build()
             .map_err(|e| e.to_string())?;
 
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(4)
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())?;
+        let (owned_rt, spawn_rt_handle) = match rt_handle {
+            Some(h) => (None, h),
+            None => {
+                let rt = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(4)
+                    .enable_all()
+                    .build()
+                    .map_err(|e| e.to_string())?;
+                let h = rt.handle().clone();
+                (Some(rt), h)
+            }
+        };
 
-        let listener = rt
-            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
-            .map_err(|e| e.to_string())?;
+        let listener = {
+            let _guard = spawn_rt_handle.enter();
+            let std_listener =
+                std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+            std_listener
+                .set_nonblocking(true)
+                .map_err(|e| e.to_string())?;
+            tokio::net::TcpListener::from_std(std_listener).map_err(|e| e.to_string())?
+        };
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
 
         let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
         let runtime = Arc::new(ProxyRuntime {
-            rt: Some(rt),
+            rt: owned_rt,
             shutdown: shutdown_tx.clone(),
         });
 
         let semaphore = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
         let acc_registry = registry.clone();
         let acc_client = client.clone();
-        let acc_runtime = runtime.clone();
         let acc_log = log.clone();
-        let rt_handle = runtime.rt.as_ref().unwrap().handle().clone();
+        let acc_expected_host = Arc::new(format!("127.0.0.1:{port}"));
+        let acc_auth_token = Arc::new(auth_token.clone());
 
-        rt_handle.spawn(async move {
+        spawn_rt_handle.spawn(async move {
             let spawn_handle = tokio::runtime::Handle::current();
             loop {
                 let permit = tokio::select! {
@@ -263,12 +354,13 @@ impl StreamProxy {
                                 let _ = stream.set_nodelay(true);
                                 let reg = acc_registry.clone();
                                 let cli = acc_client.clone();
-                                let rt_arc = acc_runtime.clone();
                                 let lg = acc_log.clone();
                                 let sd = shutdown_rx.clone();
+                                let eh = acc_expected_host.clone();
+                                let tok = acc_auth_token.clone();
                                 spawn_handle.spawn(async move {
                                     let _permit = permit;
-                                    handle_connection(stream, reg, cli, rt_arc, lg, sd).await;
+                                    handle_connection(stream, reg, cli, lg, sd, eh, tok).await;
                                 });
                             }
                             Err(_) => {
@@ -283,9 +375,9 @@ impl StreamProxy {
 
         Ok(Self {
             port,
+            auth_token,
             registry,
             next_seq: AtomicU64::new(1),
-            hasher: RandomState::new(),
             cache_dir,
             shutdown: shutdown_tx,
             _runtime: runtime,
@@ -304,48 +396,56 @@ impl StreamProxy {
         mime: Option<&str>,
         headers: StreamRegisterHeaders,
     ) -> String {
-        let token = format!(
-            "{:016x}",
-            self.hasher
-                .hash_one((url, &headers.user_agent, &headers.origin, &headers.referer))
-        );
+        let lookup_key = (url.to_string(), headers.clone());
 
         let mut evicted_to_drop: Vec<Arc<StreamSession>> = Vec::new();
-        {
+        let token = {
             let mut reg = self.registry.lock().unwrap();
 
-            if let Some(existing) = reg.sessions.get(&token).cloned() {
-                let cancelled = existing.progress.is_cancelled.load(Ordering::Acquire);
-                let has_err = existing.progress.error.lock().unwrap().is_some();
-                if !cancelled && !has_err {
-                    if let Some(t) = total {
-                        let mut total_lock = existing.progress.total.lock().unwrap();
-                        if total_lock.is_none() {
-                            *total_lock = Some(t);
+            if let Some(existing_token) = reg.url_tokens.get(&lookup_key).cloned() {
+                if let Some(existing) = reg.sessions.get(&existing_token).cloned() {
+                    let cancelled = existing.progress.is_cancelled.load(Ordering::Acquire);
+                    let has_err = existing.progress.error.lock().unwrap().is_some();
+                    if !cancelled && !has_err {
+                        if let Some(t) = total {
+                            let mut total_lock = existing.progress.total.lock().unwrap();
+                            if total_lock.is_none() {
+                                *total_lock = Some(t);
+                            }
                         }
+                        if let Some(m) = mime {
+                            *existing.progress.mime.lock().unwrap() = m.to_string();
+                        }
+                        reg.token_order.retain(|t| t != &existing_token);
+                        reg.token_order.push_back(existing_token.clone());
+                        return format!("http://127.0.0.1:{}/s/{}", self.port, existing_token);
                     }
-                    if let Some(m) = mime {
-                        *existing.progress.mime.lock().unwrap() = m.to_string();
-                    }
-                    reg.token_order.retain(|t| t != &token);
-                    reg.token_order.push_back(token.clone());
-                    return format!("http://127.0.0.1:{}/s/{}", self.port, token);
-                }
 
-                reg.sessions.remove(&token);
-                reg.token_order.retain(|t| t != &token);
-                reg.downloaded_lru.retain(|t| t != &token);
-                existing
-                    .progress
-                    .is_cancelled
-                    .store(true, Ordering::Release);
-                existing
-                    .file_guard
-                    .delete_on_drop
-                    .store(true, Ordering::Release);
-                notify_progress(&existing.progress);
-                evicted_to_drop.push(existing);
+                    reg.sessions.remove(&existing_token);
+                    reg.url_tokens.remove(&lookup_key);
+                    reg.token_order.retain(|t| t != &existing_token);
+                    reg.downloaded_lru.retain(|t| t != &existing_token);
+                    existing
+                        .progress
+                        .is_cancelled
+                        .store(true, Ordering::Release);
+                    existing
+                        .file_guard
+                        .delete_on_drop
+                        .store(true, Ordering::Release);
+                    notify_progress(&existing.progress);
+                    evicted_to_drop.push(existing);
+                } else {
+                    reg.url_tokens.remove(&lookup_key);
+                }
             }
+
+            let token = loop {
+                let candidate = random_hex::<16>().expect("CSPRNG failure");
+                if !reg.sessions.contains_key(&candidate) {
+                    break candidate;
+                }
+            };
 
             let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
             let file_path = self.cache_dir.join(format!("{}_{}.tmp", token, seq));
@@ -369,6 +469,7 @@ impl StreamProxy {
             });
 
             reg.sessions.insert(token.clone(), session);
+            reg.url_tokens.insert(lookup_key, token.clone());
             reg.token_order.push_back(token.clone());
 
             while reg.token_order.len() > MAX_SESSION_METADATA {
@@ -384,6 +485,10 @@ impl StreamProxy {
                 if let Some(evicted_token) = reg.token_order.remove(candidate_pos) {
                     reg.downloaded_lru.retain(|t| t != &evicted_token);
                     if let Some(evicted_session) = reg.sessions.remove(&evicted_token) {
+                        let ev_key = (evicted_session.url.clone(), evicted_session.headers.clone());
+                        if reg.url_tokens.get(&ev_key) == Some(&evicted_token) {
+                            reg.url_tokens.remove(&ev_key);
+                        }
                         evicted_session
                             .progress
                             .is_cancelled
@@ -399,7 +504,8 @@ impl StreamProxy {
                     break;
                 }
             }
-        }
+            token
+        };
         drop(evicted_to_drop);
 
         format!("http://127.0.0.1:{}/s/{}", self.port, token)
@@ -420,6 +526,7 @@ impl Drop for StreamProxy {
                 notify_progress(&session.progress);
                 sessions_to_drop.push(session);
             }
+            reg.url_tokens.clear();
             reg.token_order.clear();
             reg.downloaded_lru.clear();
         }
@@ -542,6 +649,49 @@ fn is_acceptable_media_type(media_type: &str) -> bool {
         || media_type == "application/octet-stream"
 }
 
+fn is_allowed_media_url_strict(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.');
+    if host.is_empty() || host.starts_with('[') || host.parse::<std::net::IpAddr>().is_ok() {
+        return false;
+    }
+    const ALLOWED_DOMAINS: [&str; 2] = ["googlevideo.com", "youtube.com"];
+    ALLOWED_DOMAINS.iter().any(|domain| {
+        host.eq_ignore_ascii_case(domain)
+            || (host.len() > domain.len()
+                && host[host.len() - domain.len()..].eq_ignore_ascii_case(domain)
+                && host.as_bytes()[host.len() - domain.len() - 1] == b'.')
+    })
+}
+
+pub fn is_allowed_media_url(url: &str) -> bool {
+    #[cfg(test)]
+    {
+        if let Ok(parsed) = reqwest::Url::parse(url) {
+            if parsed.scheme() == "http"
+                && parsed.username().is_empty()
+                && parsed.password().is_none()
+                && parsed.host_str() == Some("127.0.0.1")
+                && (parsed.port().is_some() || url.starts_with("http://127.0.0.1:"))
+            {
+                return true;
+            }
+        }
+    }
+    is_allowed_media_url_strict(url)
+}
+
 fn parse_alr_redirect_url(raw_body: &[u8], current_url: &str) -> Option<String> {
     let text = std::str::from_utf8(raw_body).ok()?;
     let trimmed = text.trim();
@@ -549,7 +699,7 @@ fn parse_alr_redirect_url(raw_body: &[u8], current_url: &str) -> Option<String> 
         return None;
     }
     let parsed = reqwest::Url::parse(trimmed).ok()?;
-    if parsed.host_str().is_none() {
+    if parsed.host_str().is_none() || !is_allowed_media_url(parsed.as_str()) {
         return None;
     }
     let current_is_https = current_url
@@ -581,11 +731,25 @@ fn apply_session_headers(
     req
 }
 
-fn download_worker(
+async fn sleep_or_cancel(
+    dur: Duration,
+    progress: &SharedProgress,
+    shutdown_rx: &mut tokio::sync::watch::Receiver<bool>,
+) -> bool {
+    if progress.is_cancelled.load(Ordering::Acquire) || *shutdown_rx.borrow() {
+        return false;
+    }
+    tokio::select! {
+        _ = tokio::time::sleep(dur) => !progress.is_cancelled.load(Ordering::Acquire),
+        _ = wait_shutdown(shutdown_rx) => false,
+    }
+}
+
+async fn download_worker(
     session: Arc<StreamSession>,
     client: reqwest::Client,
-    runtime: Arc<ProxyRuntime>,
-    log: Arc<Mutex<std::fs::File>>,
+    log: Arc<ProxyLog>,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
 ) {
     let _file_guard = session.file_guard.clone();
     log_line(
@@ -593,7 +757,7 @@ fn download_worker(
         format!("download_worker started for token {}", session.token),
     );
 
-    let mut writer = match open_shared_write(&session.file_path) {
+    let file = match open_shared_write(&session.file_path) {
         Ok(f) => f,
         Err(e) => {
             log_line(
@@ -605,15 +769,7 @@ fn download_worker(
             return;
         }
     };
-
-    let rt = match runtime.rt.as_ref() {
-        Some(rt) => rt,
-        None => {
-            *session.progress.error.lock().unwrap() = Some("proxy runtime stopped".to_string());
-            notify_progress(&session.progress);
-            return;
-        }
-    };
+    let mut writer = BufWriter::with_capacity(64 * 1024, file);
 
     let mut current_url = session.url.clone();
     let mut alr_hops = 0u32;
@@ -621,9 +777,15 @@ fn download_worker(
     let mut total_size = *session.progress.total.lock().unwrap();
     let mut consecutive_failures = 0u32;
     let mut reconnects = 0u32;
+    let mut bytes_since_notify = 0u64;
+    let mut last_notify = Instant::now();
 
     loop {
-        if session.progress.is_cancelled.load(Ordering::Acquire) {
+        if session.progress.is_cancelled.load(Ordering::Acquire) || *shutdown_rx.borrow() {
+            if bytes_since_notify > 0 && writer.flush().is_ok() {
+                session.progress.downloaded.store(offset, Ordering::Release);
+            }
+            notify_progress(&session.progress);
             log_line(
                 &log,
                 format!("download_worker cancelled for token {}", session.token),
@@ -633,7 +795,13 @@ fn download_worker(
 
         if let Some(total) = total_size {
             if offset >= total {
-                let _ = writer.flush();
+                if let Err(e) = writer.flush() {
+                    let msg = format!("disk flush error: {e}");
+                    *session.progress.error.lock().unwrap() = Some(msg);
+                    notify_progress(&session.progress);
+                    break;
+                }
+                session.progress.downloaded.store(offset, Ordering::Release);
                 session.progress.is_complete.store(true, Ordering::Release);
                 notify_progress(&session.progress);
                 log_line(
@@ -648,9 +816,21 @@ fn download_worker(
             }
         }
 
+        if !is_allowed_media_url(&current_url) {
+            let err_msg = "blocked disallowed upstream media URL".to_string();
+            log_line(
+                &log,
+                format!("download_worker {} {err_msg}", session.token),
+            );
+            *session.progress.error.lock().unwrap() = Some(err_msg);
+            notify_progress(&session.progress);
+            break;
+        }
+
         if let Err(e) = writer
-            .seek(SeekFrom::Start(offset))
-            .and_then(|_| writer.set_len(offset))
+            .flush()
+            .and_then(|_| writer.seek(SeekFrom::Start(offset)))
+            .and_then(|_| writer.get_mut().set_len(offset))
         {
             let msg = format!("file seek/truncate error: {e}");
             log_line(
@@ -661,6 +841,7 @@ fn download_worker(
             notify_progress(&session.progress);
             break;
         }
+        bytes_since_notify = 0;
         session.progress.downloaded.store(offset, Ordering::Release);
 
         let range_val = format!("bytes={offset}-");
@@ -671,7 +852,11 @@ fn download_worker(
             &session.headers,
         );
 
-        let mut resp = match rt.block_on(async move { req.send().await }) {
+        let send_res = tokio::select! {
+            _ = wait_shutdown(&mut shutdown_rx) => break,
+            res = req.send() => res,
+        };
+        let mut resp = match send_res {
             Ok(r) => r,
             Err(e) => {
                 let err_msg = e.without_url().to_string();
@@ -688,7 +873,15 @@ fn download_worker(
                     notify_progress(&session.progress);
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(200 * u64::from(consecutive_failures)));
+                if !sleep_or_cancel(
+                    Duration::from_millis(200 * u64::from(consecutive_failures)),
+                    &session.progress,
+                    &mut shutdown_rx,
+                )
+                .await
+                {
+                    break;
+                }
                 continue;
             }
         };
@@ -742,7 +935,15 @@ fn download_worker(
                 notify_progress(&session.progress);
                 break;
             }
-            std::thread::sleep(Duration::from_millis(200 * u64::from(consecutive_failures)));
+            if !sleep_or_cancel(
+                Duration::from_millis(200 * u64::from(consecutive_failures)),
+                &session.progress,
+                &mut shutdown_rx,
+            )
+            .await
+            {
+                break;
+            }
             continue;
         }
 
@@ -794,10 +995,16 @@ fn download_worker(
                 let mut alr_buf = Vec::new();
                 let mut alr_read_err: Option<String> = None;
                 loop {
-                    if session.progress.is_cancelled.load(Ordering::Acquire) {
+                    if session.progress.is_cancelled.load(Ordering::Acquire)
+                        || *shutdown_rx.borrow()
+                    {
                         break;
                     }
-                    match rt.block_on(async { resp.chunk().await }) {
+                    let chunk_res = tokio::select! {
+                        _ = wait_shutdown(&mut shutdown_rx) => break,
+                        res = resp.chunk() => res,
+                    };
+                    match chunk_res {
                         Ok(None) => break,
                         Ok(Some(chunk)) => {
                             if alr_buf.len() + chunk.len() > MAX_ALR_BODY_BYTES {
@@ -815,7 +1022,7 @@ fn download_worker(
                         }
                     }
                 }
-                if session.progress.is_cancelled.load(Ordering::Acquire) {
+                if session.progress.is_cancelled.load(Ordering::Acquire) || *shutdown_rx.borrow() {
                     break;
                 }
                 if let Some(err_msg) = alr_read_err {
@@ -879,7 +1086,15 @@ fn download_worker(
                             notify_progress(&session.progress);
                             break;
                         }
-                        std::thread::sleep(Duration::from_millis(200 * u64::from(consecutive_failures)));
+                        if !sleep_or_cancel(
+                            Duration::from_millis(200 * u64::from(consecutive_failures)),
+                            &session.progress,
+                            &mut shutdown_rx,
+                        )
+                        .await
+                        {
+                            break;
+                        }
                         continue;
                     }
                     Some(s) => offset - s,
@@ -900,7 +1115,15 @@ fn download_worker(
                             notify_progress(&session.progress);
                             break;
                         }
-                        std::thread::sleep(Duration::from_millis(200 * u64::from(consecutive_failures)));
+                        if !sleep_or_cancel(
+                            Duration::from_millis(200 * u64::from(consecutive_failures)),
+                            &session.progress,
+                            &mut shutdown_rx,
+                        )
+                        .await
+                        {
+                            break;
+                        }
                         continue;
                     }
                 }
@@ -920,7 +1143,15 @@ fn download_worker(
                     notify_progress(&session.progress);
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(200 * u64::from(consecutive_failures)));
+                if !sleep_or_cancel(
+                    Duration::from_millis(200 * u64::from(consecutive_failures)),
+                    &session.progress,
+                    &mut shutdown_rx,
+                )
+                .await
+                {
+                    break;
+                }
                 continue;
             }
         } else {
@@ -957,13 +1188,37 @@ fn download_worker(
         let mut fatal_error: Option<String> = None;
 
         loop {
-            if session.progress.is_cancelled.load(Ordering::Acquire) {
+            if session.progress.is_cancelled.load(Ordering::Acquire) || *shutdown_rx.borrow() {
+                if bytes_since_notify > 0 && writer.flush().is_ok() {
+                    session.progress.downloaded.store(offset, Ordering::Release);
+                }
+                notify_progress(&session.progress);
                 break;
             }
 
-            match rt.block_on(async { resp.chunk().await }) {
+            let chunk_res = tokio::select! {
+                _ = wait_shutdown(&mut shutdown_rx) => {
+                    if bytes_since_notify > 0 && writer.flush().is_ok() {
+                        session.progress.downloaded.store(offset, Ordering::Release);
+                    }
+                    notify_progress(&session.progress);
+                    break;
+                }
+                res = resp.chunk() => res,
+            };
+
+            match chunk_res {
                 Ok(None) => {
-                    let _ = writer.flush();
+                    if bytes_since_notify > 0 {
+                        if let Err(e) = writer.flush() {
+                            fatal_error = Some(format!("disk flush error: {e}"));
+                            break;
+                        }
+                        session.progress.downloaded.store(offset, Ordering::Release);
+                        notify_progress(&session.progress);
+                        bytes_since_notify = 0;
+                        last_notify = Instant::now();
+                    }
                     if total_size.is_none() && skip_bytes == 0 {
                         total_size = Some(offset);
                         *session.progress.total.lock().unwrap() = Some(offset);
@@ -987,9 +1242,12 @@ fn download_worker(
                         if consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
                             fatal_error = Some("upstream closed with 0 bytes".to_string());
                         } else {
-                            std::thread::sleep(Duration::from_millis(
-                                200 * u64::from(consecutive_failures),
-                            ));
+                            let _ = sleep_or_cancel(
+                                Duration::from_millis(200 * u64::from(consecutive_failures)),
+                                &session.progress,
+                                &mut shutdown_rx,
+                            )
+                            .await;
                         }
                     }
                     break;
@@ -1014,28 +1272,50 @@ fn download_worker(
                         }
                     }
                     if let Err(e) = writer.write_all(slice) {
-                        let _ = writer.seek(SeekFrom::Start(offset));
-                        let _ = writer.set_len(offset);
-                        session.progress.downloaded.store(offset, Ordering::Release);
+                        let flushed = session.progress.downloaded.load(Ordering::Acquire);
+                        let _ = writer.get_mut().set_len(flushed);
                         fatal_error = Some(format!("disk write error: {e}"));
                         break;
                     }
                     offset += slice.len() as u64;
                     bytes_written_this_attempt += slice.len() as u64;
+                    bytes_since_notify += slice.len() as u64;
                     consecutive_failures = 0;
-                    session.progress.downloaded.store(offset, Ordering::Release);
-                    notify_progress(&session.progress);
-                    if let Some(total) = total_size {
-                        if offset >= total {
+
+                    let reached_total = total_size.is_some_and(|total| offset >= total);
+                    if offset < 64 * 1024
+                        || bytes_since_notify >= 32 * 1024
+                        || last_notify.elapsed() >= Duration::from_millis(15)
+                        || reached_total
+                    {
+                        if let Err(e) = writer.flush() {
+                            let flushed = session.progress.downloaded.load(Ordering::Acquire);
+                            let _ = writer.get_mut().set_len(flushed);
+                            fatal_error = Some(format!("disk flush error: {e}"));
                             break;
                         }
+                        session.progress.downloaded.store(offset, Ordering::Release);
+                        notify_progress(&session.progress);
+                        bytes_since_notify = 0;
+                        last_notify = Instant::now();
+                    }
+                    if reached_total {
+                        break;
                     }
                 }
                 Err(e) => {
                     let err_msg = e.without_url().to_string();
-                    let _ = writer.seek(SeekFrom::Start(offset));
-                    let _ = writer.set_len(offset);
-                    session.progress.downloaded.store(offset, Ordering::Release);
+                    if bytes_since_notify > 0 {
+                        if writer.flush().is_ok() {
+                            session.progress.downloaded.store(offset, Ordering::Release);
+                            notify_progress(&session.progress);
+                            bytes_since_notify = 0;
+                            last_notify = Instant::now();
+                        } else {
+                            offset = session.progress.downloaded.load(Ordering::Acquire);
+                        }
+                    }
+                    let _ = writer.get_mut().set_len(offset);
 
                     if bytes_written_this_attempt > 0 {
                         consecutive_failures = 0;
@@ -1065,7 +1345,12 @@ fn download_worker(
                             break;
                         }
                     }
-                    std::thread::sleep(Duration::from_millis(200));
+                    let _ = sleep_or_cancel(
+                        Duration::from_millis(200),
+                        &session.progress,
+                        &mut shutdown_rx,
+                    )
+                    .await;
                     break;
                 }
             }
@@ -1173,6 +1458,10 @@ impl std::io::Read for CacheRangeReader {
 struct ParsedHttpRequest {
     method: String,
     target: String,
+    host: Option<String>,
+    duplicate_host: bool,
+    proxy_token: Option<String>,
+    duplicate_proxy_token: bool,
     range: Option<String>,
     keep_alive: bool,
 }
@@ -1189,6 +1478,10 @@ fn parse_http_request(raw: &[u8]) -> Option<ParsedHttpRequest> {
         return None;
     }
 
+    let mut host: Option<String> = None;
+    let mut duplicate_host = false;
+    let mut proxy_token: Option<String> = None;
+    let mut duplicate_proxy_token = false;
     let mut range: Option<String> = None;
     let mut saw_close = false;
     let mut saw_keep_alive = false;
@@ -1203,7 +1496,19 @@ fn parse_http_request(raw: &[u8]) -> Option<ParsedHttpRequest> {
         };
         let key = k.trim();
         let val = v.trim();
-        if key.eq_ignore_ascii_case("range") {
+        if key.eq_ignore_ascii_case("host") {
+            if host.is_some() {
+                duplicate_host = true;
+            } else {
+                host = Some(val.to_string());
+            }
+        } else if key.eq_ignore_ascii_case("x-nada-proxy-token") {
+            if proxy_token.is_some() {
+                duplicate_proxy_token = true;
+            } else {
+                proxy_token = Some(val.to_string());
+            }
+        } else if key.eq_ignore_ascii_case("range") {
             range = Some(val.to_string());
         } else if key.eq_ignore_ascii_case("connection") {
             for tok in val.split(',').map(|s| s.trim()) {
@@ -1241,6 +1546,10 @@ fn parse_http_request(raw: &[u8]) -> Option<ParsedHttpRequest> {
     Some(ParsedHttpRequest {
         method,
         target,
+        host,
+        duplicate_host,
+        proxy_token,
+        duplicate_proxy_token,
         range,
         keep_alive,
     })
@@ -1302,9 +1611,10 @@ async fn handle_connection(
     mut stream: tokio::net::TcpStream,
     registry: Arc<Mutex<SessionRegistry>>,
     client: reqwest::Client,
-    runtime: Arc<ProxyRuntime>,
-    log: Arc<Mutex<std::fs::File>>,
+    log: Arc<ProxyLog>,
     mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    expected_host: Arc<String>,
+    auth_token: Arc<String>,
 ) {
     let mut buf: Vec<u8> = Vec::with_capacity(4096);
     let mut tmp = [0u8; 4096];
@@ -1364,6 +1674,42 @@ async fn handle_connection(
             return;
         };
 
+        let host_ok = !req.duplicate_host
+            && req
+                .host
+                .as_deref()
+                .is_some_and(|h| h == expected_host.as_str());
+        if !host_ok {
+            let _ = write_simple_response(
+                &mut stream,
+                403,
+                "Forbidden",
+                "forbidden",
+                None,
+                false,
+            )
+            .await;
+            return;
+        }
+
+        let token_ok = !req.duplicate_proxy_token
+            && req
+                .proxy_token
+                .as_deref()
+                .is_some_and(|t| constant_time_eq(t.as_bytes(), auth_token.as_bytes()));
+        if !token_ok {
+            let _ = write_simple_response(
+                &mut stream,
+                403,
+                "Forbidden",
+                "forbidden",
+                None,
+                false,
+            )
+            .await;
+            return;
+        }
+
         if req.method != "GET" && req.method != "HEAD" {
             let _ = write_simple_response(
                 &mut stream,
@@ -1417,6 +1763,13 @@ async fn handle_connection(
                         if let Some(evicted_token) = reg.downloaded_lru.pop_front() {
                             reg.token_order.retain(|t| t != &evicted_token);
                             if let Some(evicted_session) = reg.sessions.remove(&evicted_token) {
+                                let ev_key = (
+                                    evicted_session.url.clone(),
+                                    evicted_session.headers.clone(),
+                                );
+                                if reg.url_tokens.get(&ev_key) == Some(&evicted_token) {
+                                    reg.url_tokens.remove(&ev_key);
+                                }
                                 evicted_session
                                     .progress
                                     .is_cancelled
@@ -1459,11 +1812,9 @@ async fn handle_connection(
         if should_spawn {
             let s = session.clone();
             let c = client.clone();
-            let r = runtime.clone();
             let l = log.clone();
-            std::thread::spawn(move || {
-                download_worker(s, c, r, l);
-            });
+            let sd = shutdown_rx.clone();
+            tokio::spawn(download_worker(s, c, l, sd));
         }
 
         let head = req.method == "HEAD";
@@ -1742,9 +2093,10 @@ async fn handle_connection(
             return;
         }
 
-        let mut file = file_opt.unwrap();
+        let mut file = tokio::fs::File::from_std(file_opt.unwrap());
         let file_guard = session.file_guard.clone();
         let mut pos = start;
+        let mut file_pos = 0u64;
         let mut read_buf = vec![0u8; 64 * 1024];
         let mut zero_reads = 0u32;
 
@@ -1761,9 +2113,17 @@ async fn handle_connection(
             if pos < downloaded {
                 let max_avail = (downloaded - pos).min(end - pos + 1);
                 let to_read = (read_buf.len() as u64).min(max_avail) as usize;
-                let read_res = file
-                    .seek(SeekFrom::Start(pos))
-                    .and_then(|_| file.read(&mut read_buf[..to_read]));
+                let read_res = if file_pos != pos {
+                    match file.seek(SeekFrom::Start(pos)).await {
+                        Ok(p) => {
+                            file_pos = p;
+                            file.read(&mut read_buf[..to_read]).await
+                        }
+                        Err(e) => Err(e),
+                    }
+                } else {
+                    file.read(&mut read_buf[..to_read]).await
+                };
                 match read_res {
                     Ok(0) => {
                         if session.progress.is_cancelled.load(Ordering::Acquire)
@@ -1796,6 +2156,7 @@ async fn handle_connection(
                     }
                     Ok(n) => {
                         zero_reads = 0;
+                        file_pos = pos + n as u64;
                         if stream.write_all(&read_buf[..n]).await.is_err() {
                             return;
                         }
@@ -2221,12 +2582,22 @@ mod tests {
         Arc::new((0..len).map(|i| (i % 251) as u8).collect())
     }
 
-    fn test_http() -> reqwest::blocking::Client {
+    fn test_http_with_timeout(token: &str, timeout: Duration) -> reqwest::blocking::Client {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::HeaderName::from_static("x-nada-proxy-token"),
+            reqwest::header::HeaderValue::from_str(token).unwrap(),
+        );
         reqwest::blocking::Client::builder()
+            .default_headers(headers)
             .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(30))
+            .timeout(timeout)
             .build()
             .unwrap()
+    }
+
+    fn test_http_for(proxy: &StreamProxy) -> reqwest::blocking::Client {
+        test_http_with_timeout(proxy.auth_token(), Duration::from_secs(30))
     }
 
     #[test]
@@ -2237,9 +2608,10 @@ mod tests {
 
         let env = TempEnv::new("unseg");
         let proxy = env.proxy();
+        let client = test_http_for(&proxy);
         let pu = proxy.register(&up.url("/big"), None, None);
 
-        let resp = test_http().get(&pu).send().unwrap();
+        let resp = client.get(&pu).send().unwrap();
         assert_eq!(resp.status(), reqwest::StatusCode::OK);
         assert_eq!(
             resp.headers().get("content-length").and_then(|v| v.to_str().ok()),
@@ -2266,9 +2638,10 @@ mod tests {
 
         let env = TempEnv::new("probe");
         let proxy = env.proxy();
+        let client = test_http_for(&proxy);
         let pu = proxy.register(&up.url("/probe"), None, None);
 
-        let h = test_http().head(&pu).send().unwrap();
+        let h = client.head(&pu).send().unwrap();
         assert_eq!(h.status(), reqwest::StatusCode::OK);
         assert_eq!(
             h.headers().get("content-length").and_then(|v| v.to_str().ok()),
@@ -2280,7 +2653,7 @@ mod tests {
         );
         assert!(h.bytes().unwrap().is_empty());
 
-        let r01 = test_http()
+        let r01 = client
             .get(&pu)
             .header("Range", "bytes=0-1")
             .send()
@@ -2296,7 +2669,7 @@ mod tests {
         );
         assert_eq!(&r01.bytes().unwrap()[..], &data[..2]);
 
-        let rfull = test_http()
+        let rfull = client
             .get(&pu)
             .header("Range", "bytes=0-")
             .send()
@@ -2320,9 +2693,10 @@ mod tests {
 
         let env = TempEnv::new("seek");
         let proxy = env.proxy();
+        let client = test_http_for(&proxy);
         let pu = proxy.register(&up.url("/seek"), Some(1_200_000), Some("video/mp4"));
 
-        let fwd = test_http()
+        let fwd = client
             .get(&pu)
             .header("Range", "bytes=900000-1049999")
             .send()
@@ -2330,7 +2704,7 @@ mod tests {
         assert_eq!(fwd.status(), reqwest::StatusCode::PARTIAL_CONTENT);
         assert_eq!(&fwd.bytes().unwrap()[..], &data[900000..=1049999]);
 
-        let back = test_http()
+        let back = client
             .get(&pu)
             .header("Range", "bytes=128-65535")
             .send()
@@ -2338,7 +2712,7 @@ mod tests {
         assert_eq!(back.status(), reqwest::StatusCode::PARTIAL_CONTENT);
         assert_eq!(&back.bytes().unwrap()[..], &data[128..=65535]);
 
-        let oob = test_http()
+        let oob = client
             .get(&pu)
             .header("Range", "bytes=1200000-")
             .send()
@@ -2367,9 +2741,10 @@ mod tests {
 
         let env = TempEnv::new("drop");
         let proxy = env.proxy();
+        let client = test_http_for(&proxy);
 
         let pu1 = proxy.register(&up.url("/drop206"), Some(1_200_000), Some("audio/mp4"));
-        let b1 = test_http().get(&pu1).send().unwrap().bytes().unwrap();
+        let b1 = client.get(&pu1).send().unwrap().bytes().unwrap();
         assert_eq!(&b1[..], &data[..]);
         let reqs1 = up.requests_for("/drop206");
         assert_eq!(reqs1.len(), 2);
@@ -2379,7 +2754,7 @@ mod tests {
         );
 
         let pu2 = proxy.register(&up.url("/drop200"), Some(1_200_000), Some("audio/mp4"));
-        let b2 = test_http().get(&pu2).send().unwrap().bytes().unwrap();
+        let b2 = client.get(&pu2).send().unwrap().bytes().unwrap();
         assert_eq!(&b2[..], &data[..]);
     }
 
@@ -2391,6 +2766,7 @@ mod tests {
 
         let env = TempEnv::new("hdrs");
         let proxy = env.proxy();
+        let client = test_http_for(&proxy);
         let pu = proxy.register_with_headers(
             &up.url("/hdrs"),
             Some(data.len() as u64),
@@ -2402,10 +2778,10 @@ mod tests {
             },
         );
 
-        let h = test_http().head(format!("{pu}?probe=1")).send().unwrap();
+        let h = client.head(format!("{pu}?probe=1")).send().unwrap();
         assert_eq!(h.status(), reqwest::StatusCode::OK);
 
-        let g = test_http().get(format!("{pu}?t=1&cb=99")).send().unwrap();
+        let g = client.get(format!("{pu}?t=1&cb=99")).send().unwrap();
         assert_eq!(g.status(), reqwest::StatusCode::OK);
         assert_eq!(&g.bytes().unwrap()[..], &data[..]);
 
@@ -2426,22 +2802,23 @@ mod tests {
 
         let env = TempEnv::new("lru");
         let proxy = env.proxy();
+        let client = test_http_for(&proxy);
         let u1 = up.url("/lru/1");
         let p1 = proxy.register(&u1, Some(data.len() as u64), Some("audio/mp4"));
-        assert_eq!(&test_http().get(&p1).send().unwrap().bytes().unwrap()[..], &data[..]);
+        assert_eq!(&client.get(&p1).send().unwrap().bytes().unwrap()[..], &data[..]);
 
         for i in 2..=11 {
             let pi = proxy.register(&up.url(&format!("/lru/{i}")), Some(data.len() as u64), Some("audio/mp4"));
-            assert_eq!(&test_http().get(&pi).send().unwrap().bytes().unwrap()[..], &data[..]);
+            assert_eq!(&client.get(&pi).send().unwrap().bytes().unwrap()[..], &data[..]);
         }
 
         // u1 must have been removed from sessions too (returns 404)
-        let evicted_resp = test_http().get(&p1).send().unwrap();
+        let evicted_resp = client.get(&p1).send().unwrap();
         assert_eq!(evicted_resp.status(), reqwest::StatusCode::NOT_FOUND);
 
         // Re-register u1 cleanly creates a new {token}_{seq}.tmp and succeeds
         let p1_new = proxy.register(&u1, Some(data.len() as u64), Some("audio/mp4"));
-        let r_new = test_http().get(&p1_new).send().unwrap();
+        let r_new = client.get(&p1_new).send().unwrap();
         assert_eq!(r_new.status(), reqwest::StatusCode::OK);
         assert_eq!(&r_new.bytes().unwrap()[..], &data[..]);
     }
@@ -2457,13 +2834,14 @@ mod tests {
 
         let env = TempEnv::new("err");
         let proxy = env.proxy();
+        let client = test_http_for(&proxy);
         let p1 = proxy.register(&raw_url, Some(data.len() as u64), Some("audio/mp4"));
-        let r1 = test_http().get(&p1).send().unwrap();
+        let r1 = client.get(&p1).send().unwrap();
         assert_eq!(r1.status(), reqwest::StatusCode::BAD_GATEWAY);
 
         up.set("/err", MockRoute::new(data.clone(), "audio/mp4"));
         let p2 = proxy.register(&raw_url, Some(data.len() as u64), Some("audio/mp4"));
-        let r2 = test_http().get(&p2).send().unwrap();
+        let r2 = client.get(&p2).send().unwrap();
         assert_eq!(r2.status(), reqwest::StatusCode::OK);
         assert_eq!(&r2.bytes().unwrap()[..], &data[..]);
     }
@@ -2483,8 +2861,9 @@ mod tests {
 
         let env = TempEnv::new("act");
         let proxy = env.proxy();
+        let client = test_http_for(&proxy);
         let p1 = proxy.register(&up.url("/act/1"), Some(slow_data.len() as u64), Some("audio/mp4"));
-        let mut resp1 = test_http().get(&p1).send().unwrap();
+        let mut resp1 = client.get(&p1).send().unwrap();
         assert_eq!(resp1.status(), reqwest::StatusCode::OK);
 
         // Read first 8 KiB while keeping resp1 open, then trigger LRU eviction
@@ -2493,7 +2872,7 @@ mod tests {
 
         for i in 2..=12 {
             let pi = proxy.register(&up.url(&format!("/act/{i}")), Some(fast_data.len() as u64), Some("audio/mp4"));
-            let bi = test_http().get(&pi).send().unwrap().bytes().unwrap();
+            let bi = client.get(&pi).send().unwrap().bytes().unwrap();
             assert_eq!(&bi[..], &fast_data[..]);
         }
 
@@ -2540,7 +2919,7 @@ mod tests {
         let env = TempEnv::new("nocl");
         let proxy = env.proxy();
         let pu = proxy.register(&up.url("/nocl"), None, Some("audio/mp4"));
-        let resp = test_http().get(&pu).send().unwrap();
+        let resp = test_http_for(&proxy).get(&pu).send().unwrap();
         assert_eq!(resp.status(), reqwest::StatusCode::OK);
         assert_eq!(&resp.bytes().unwrap()[..], &data[..]);
     }
@@ -2565,11 +2944,7 @@ mod tests {
 
         let env = TempEnv::new("mid_abort");
         let proxy = env.proxy();
-        let long_client = reqwest::blocking::Client::builder()
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(20))
-            .build()
-            .unwrap();
+        let long_client = test_http_with_timeout(proxy.auth_token(), Duration::from_secs(20));
 
         let p0 = proxy.register(
             &up.url("/mid_cancel/0"),
@@ -2666,7 +3041,9 @@ mod tests {
             let mut tcp =
                 std::net::TcpStream::connect(("127.0.0.1", proxy.port())).unwrap();
             let req = format!(
-                "GET /s/{slow_tok} HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes={offset}-\r\n\r\n"
+                "GET /s/{slow_tok} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Nada-Proxy-Token: {}\r\nRange: bytes={offset}-\r\n\r\n",
+                proxy.port(),
+                proxy.auth_token()
             );
             tcp.write_all(req.as_bytes()).unwrap();
             tcp.flush().unwrap();
@@ -2675,7 +3052,7 @@ mod tests {
         }
 
         let fast_t0 = Instant::now();
-        let resp = test_http().get(&p_fast).send().unwrap();
+        let resp = test_http_for(&proxy).get(&p_fast).send().unwrap();
         assert_eq!(resp.status(), reqwest::StatusCode::OK);
         let body = resp.bytes().unwrap();
         let fast_elapsed = fast_t0.elapsed();
@@ -2703,7 +3080,7 @@ mod tests {
             Some("audio/mp4"),
         );
 
-        let resp = test_http().head(&pu).send().unwrap();
+        let resp = test_http_for(&proxy).head(&pu).send().unwrap();
         assert_eq!(resp.status(), reqwest::StatusCode::GATEWAY_TIMEOUT);
     }
 
@@ -2774,7 +3151,9 @@ mod tests {
 
         let mut tcp = std::net::TcpStream::connect(("127.0.0.1", proxy.port())).unwrap();
         let req = format!(
-            "GET /s/{tok}#section?t=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+            "GET /s/{tok}#section?t=1 HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Nada-Proxy-Token: {}\r\nConnection: close\r\n\r\n",
+            proxy.port(),
+            proxy.auth_token()
         );
         tcp.write_all(req.as_bytes()).unwrap();
         tcp.flush().unwrap();
@@ -2807,7 +3186,7 @@ mod tests {
         }
 
         let t0 = Instant::now();
-        let res = test_http().get(&pu).send();
+        let res = test_http_for(&proxy).get(&pu).send();
         let body_res = res.and_then(|r| r.bytes());
         let elapsed = t0.elapsed();
         assert!(body_res.is_err(), "truncated file must abort cleanly");
@@ -2840,7 +3219,7 @@ mod tests {
         }
 
         let t0 = Instant::now();
-        let resp = test_http().head(&pu).send().unwrap();
+        let resp = test_http_for(&proxy).head(&pu).send().unwrap();
         assert_eq!(resp.status(), reqwest::StatusCode::OK);
         assert!(t0.elapsed() < Duration::from_secs(1));
     }
@@ -2867,9 +3246,10 @@ mod tests {
 
         let env = TempEnv::new("alr_ok");
         let proxy = env.proxy();
+        let client = test_http_for(&proxy);
         let pu = proxy.register(&up.url("/alr/hop1"), None, Some("video/mp4"));
 
-        let head = test_http().head(&pu).send().unwrap();
+        let head = client.head(&pu).send().unwrap();
         assert_eq!(head.status(), reqwest::StatusCode::OK);
         assert_eq!(
             head.headers().get("content-type").and_then(|v| v.to_str().ok()),
@@ -2880,7 +3260,7 @@ mod tests {
             Some("262144")
         );
 
-        let get = test_http().get(&pu).send().unwrap();
+        let get = client.get(&pu).send().unwrap();
         assert_eq!(get.status(), reqwest::StatusCode::OK);
         assert_eq!(
             get.headers().get("content-type").and_then(|v| v.to_str().ok()),
@@ -2889,7 +3269,7 @@ mod tests {
         let body = get.bytes().unwrap();
         assert_eq!(&body[..], &media[..]);
 
-        let seek = test_http()
+        let seek = client
             .get(&pu)
             .header("Range", "bytes=65536-131071")
             .send()
@@ -2906,7 +3286,7 @@ mod tests {
         hop_a.force_200_ignore_range = true;
         up.set("/alr/hop_a", hop_a);
         let pu_a = proxy.register(&up.url("/alr/hop_a"), None, None);
-        let resp_a = test_http().get(&pu_a).send().unwrap();
+        let resp_a = client.get(&pu_a).send().unwrap();
         assert_eq!(resp_a.status(), reqwest::StatusCode::OK);
         assert_eq!(
             resp_a.headers().get("content-type").and_then(|v| v.to_str().ok()),
@@ -2951,9 +3331,10 @@ mod tests {
 
         let env = TempEnv::new("nonmedia");
         let proxy = env.proxy();
+        let client = test_http_for(&proxy);
 
         let p_text = proxy.register(&up.url("/nonmedia/text"), None, Some("video/mp4"));
-        let r_text = test_http().get(&p_text).send().unwrap();
+        let r_text = client.get(&p_text).send().unwrap();
         assert_eq!(r_text.status(), reqwest::StatusCode::BAD_GATEWAY);
         {
             let tok = p_text.rsplit('/').next().unwrap();
@@ -2966,25 +3347,197 @@ mod tests {
 
         let p_html = proxy.register(&up.url("/nonmedia/html"), Some(33), Some("audio/mp4"));
         assert_eq!(
-            test_http().head(&p_html).send().unwrap().status(),
+            client.head(&p_html).send().unwrap().status(),
             reqwest::StatusCode::BAD_GATEWAY
         );
         assert_eq!(
-            test_http().get(&p_html).send().unwrap().status(),
+            client.get(&p_html).send().unwrap().status(),
             reqwest::StatusCode::BAD_GATEWAY
         );
 
         let p_loop = proxy.register(&up.url("/nonmedia/loop_a"), None, Some("video/mp4"));
         assert_eq!(
-            test_http().get(&p_loop).send().unwrap().status(),
+            client.get(&p_loop).send().unwrap().status(),
             reqwest::StatusCode::BAD_GATEWAY
         );
 
         // parse_alr_redirect_url downgrade & validation checks
-        assert!(parse_alr_redirect_url(b"https://cdn.example/v?a=1\n", "https://edge.example/v").is_some());
-        assert!(parse_alr_redirect_url(b"http://cdn.example/v", "https://edge.example/v").is_none());
+        assert!(parse_alr_redirect_url(
+            b"https://rr1---sn-4g5e6nzz.googlevideo.com/v?a=1\n",
+            "https://edge.googlevideo.com/v"
+        )
+        .is_some());
+        assert!(parse_alr_redirect_url(b"https://cdn.example/v?a=1\n", "https://edge.googlevideo.com/v").is_none());
+        assert!(parse_alr_redirect_url(b"http://rr1.googlevideo.com/v", "https://edge.googlevideo.com/v").is_none());
         assert!(parse_alr_redirect_url(b"http://127.0.0.1:8080/v", "http://127.0.0.1:8080/a").is_some());
         assert!(parse_alr_redirect_url(b"not a url", "http://127.0.0.1:8080/a").is_none());
-        assert!(parse_alr_redirect_url(b"ftp://cdn.example/v", "http://127.0.0.1:8080/a").is_none());
+        assert!(parse_alr_redirect_url(b"ftp://rr1.googlevideo.com/v", "http://127.0.0.1:8080/a").is_none());
+    }
+
+    #[test]
+    fn media_url_allowlist_blocks_ssrf_targets() {
+        for bad in [
+            "http://127.0.0.1:8080/videoplayback",
+            "https://127.0.0.1/videoplayback",
+            "https://169.254.169.254/latest/meta-data/",
+            "http://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.1/videoplayback",
+            "https://[::1]/videoplayback",
+            "https://evil.com/videoplayback",
+            "https://notgooglevideo.com/videoplayback",
+            "https://googlevideo.com.evil.com/videoplayback",
+            "https://user:pass@rr1---sn-4g5e6nzz.googlevideo.com/videoplayback",
+            "https://user@www.youtube.com/watch?v=1",
+            "http://rr1---sn-4g5e6nzz.googlevideo.com/videoplayback",
+            "ftp://rr1---sn-4g5e6nzz.googlevideo.com/videoplayback",
+        ] {
+            assert!(
+                !is_allowed_media_url_strict(bad),
+                "expected strict rejection for {bad}"
+            );
+        }
+
+        for good in [
+            "https://rr1---sn-4g5e6nzz.googlevideo.com/videoplayback?expire=1",
+            "https://googlevideo.com/videoplayback",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://youtube.com/",
+        ] {
+            assert!(
+                is_allowed_media_url_strict(good),
+                "expected strict acceptance for {good}"
+            );
+            assert!(is_allowed_media_url(good), "expected allow for {good}");
+        }
+
+        let env = TempEnv::new("ssrf");
+        let proxy = env.proxy();
+        let pu = proxy.register("https://evil.com/videoplayback", None, Some("audio/mp4"));
+        let resp = test_http_for(&proxy).get(&pu).send().unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::BAD_GATEWAY);
+        let tok = pu.rsplit('/').next().unwrap();
+        let reg = proxy.registry.lock().unwrap();
+        let sess = reg.sessions.get(tok).unwrap();
+        let err = sess.progress.error.lock().unwrap().clone();
+        assert!(
+            err.as_deref().is_some_and(|e| e.contains("blocked")),
+            "expected blocked session error, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn proxy_log_truncates_on_start_and_caps_bytes() {
+        let env = TempEnv::new("log_cap");
+        let log_path = env.0.join("proxy.log");
+        std::fs::write(&log_path, "stale old log contents\n").unwrap();
+
+        let proxy = StreamProxy::start(log_path.clone(), env.0.join("cache")).unwrap();
+        let after_start = std::fs::read_to_string(&log_path).unwrap();
+        assert!(!after_start.contains("stale old log contents"));
+
+        let big_line = "x".repeat(1024 * 1024);
+        for _ in 0..8 {
+            log_line(&proxy._log, big_line.clone());
+        }
+        let len = std::fs::metadata(&log_path).unwrap().len();
+        assert!(
+            len <= MAX_PROXY_LOG_BYTES,
+            "proxy.log exceeded cap: {len} > {MAX_PROXY_LOG_BYTES}"
+        );
+        assert!(len > 0);
+    }
+
+    #[test]
+    fn rejects_missing_wrong_duplicate_token_and_spoofed_host_with_403() {
+        let up = MockUpstream::start();
+        let data = make_payload(16 * 1024);
+        up.set("/sec", MockRoute::new(data.clone(), "audio/mp4"));
+
+        let env = TempEnv::new("sec_host_tok");
+        let proxy = env.proxy();
+        let pu = proxy.register(&up.url("/sec"), Some(data.len() as u64), Some("audio/mp4"));
+        let tok = pu.rsplit('/').next().unwrap();
+
+        assert_eq!(proxy.auth_token().len(), 64);
+        assert_eq!(tok.len(), 32);
+
+        let unauth_client = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap();
+
+        // Missing X-Nada-Proxy-Token -> 403
+        let missing = unauth_client.get(&pu).send().unwrap();
+        assert_eq!(missing.status(), reqwest::StatusCode::FORBIDDEN);
+
+        // Wrong X-Nada-Proxy-Token -> 403
+        let wrong = unauth_client
+            .get(&pu)
+            .header("X-Nada-Proxy-Token", "0".repeat(64))
+            .send()
+            .unwrap();
+        assert_eq!(wrong.status(), reqwest::StatusCode::FORBIDDEN);
+
+        // Duplicate X-Nada-Proxy-Token -> 403
+        let mut dup_tcp = std::net::TcpStream::connect(("127.0.0.1", proxy.port())).unwrap();
+        let dup_req = format!(
+            "GET /s/{tok} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Nada-Proxy-Token: {}\r\nX-Nada-Proxy-Token: {}\r\nConnection: close\r\n\r\n",
+            proxy.port(),
+            proxy.auth_token(),
+            proxy.auth_token()
+        );
+        dup_tcp.write_all(dup_req.as_bytes()).unwrap();
+        let mut dup_resp = String::new();
+        dup_tcp.read_to_string(&mut dup_resp).unwrap();
+        assert!(dup_resp.starts_with("HTTP/1.1 403 Forbidden"), "got: {dup_resp}");
+
+        // Spoofed Host: evil.com (even with valid token) -> 403
+        let mut evil_tcp = std::net::TcpStream::connect(("127.0.0.1", proxy.port())).unwrap();
+        let evil_req = format!(
+            "GET /s/{tok} HTTP/1.1\r\nHost: evil.com\r\nX-Nada-Proxy-Token: {}\r\nConnection: close\r\n\r\n",
+            proxy.auth_token()
+        );
+        evil_tcp.write_all(evil_req.as_bytes()).unwrap();
+        let mut evil_resp = String::new();
+        evil_tcp.read_to_string(&mut evil_resp).unwrap();
+        assert!(evil_resp.starts_with("HTTP/1.1 403 Forbidden"), "got: {evil_resp}");
+
+        // Host missing port (127.0.0.1 instead of 127.0.0.1:<port>) -> 403
+        let mut noport_tcp = std::net::TcpStream::connect(("127.0.0.1", proxy.port())).unwrap();
+        let noport_req = format!(
+            "GET /s/{tok} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Nada-Proxy-Token: {}\r\nConnection: close\r\n\r\n",
+            proxy.auth_token()
+        );
+        noport_tcp.write_all(noport_req.as_bytes()).unwrap();
+        let mut noport_resp = String::new();
+        noport_tcp.read_to_string(&mut noport_resp).unwrap();
+        assert!(noport_resp.starts_with("HTTP/1.1 403 Forbidden"), "got: {noport_resp}");
+
+        // Valid Host + Token succeeds
+        let ok = test_http_for(&proxy).get(&pu).send().unwrap();
+        assert_eq!(ok.status(), reqwest::StatusCode::OK);
+        assert_eq!(&ok.bytes().unwrap()[..], &data[..]);
+    }
+
+    #[test]
+    fn register_deduplicates_active_url_with_csprng_tokens() {
+        let env = TempEnv::new("dedup_csprng");
+        let proxy = env.proxy();
+        let h = StreamRegisterHeaders {
+            user_agent: Some("UA/1".to_string()),
+            origin: Some("https://music.youtube.com".to_string()),
+            referer: None,
+        };
+        let u1 = proxy.register_with_headers("https://rr1.googlevideo.com/v?id=1", Some(100), Some("audio/mp4"), h.clone());
+        let u2 = proxy.register_with_headers("https://rr1.googlevideo.com/v?id=1", Some(100), Some("audio/mp4"), h.clone());
+        assert_eq!(u1, u2, "identical active registration must deduplicate");
+
+        let u3 = proxy.register_with_headers("https://rr1.googlevideo.com/v?id=2", Some(100), Some("audio/mp4"), h);
+        assert_ne!(u1, u3);
+        let tok1 = u1.rsplit('/').next().unwrap();
+        let tok3 = u3.rsplit('/').next().unwrap();
+        assert_eq!(tok1.len(), 32);
+        assert_eq!(tok3.len(), 32);
     }
 }

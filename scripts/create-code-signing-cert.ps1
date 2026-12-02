@@ -54,7 +54,7 @@ $cert = New-SelfSignedCertificate `
     -KeySpec Signature `
     -KeyUsage DigitalSignature `
     -KeyAlgorithm RSA `
-    -KeyLength 2048 `
+    -KeyLength 3072 `
     -HashAlgorithm SHA256 `
     -CertStoreLocation "Cert:\CurrentUser\My" `
     -NotAfter (Get-Date).AddYears(5)

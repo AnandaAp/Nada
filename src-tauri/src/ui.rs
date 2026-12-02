@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -815,7 +815,10 @@ pub struct NadaApp {
 
     // Cached GPU textures
     covers: HashMap<String, TextureHandle>,
+    cover_lru: VecDeque<String>,
     pending_covers: HashSet<String>,
+    cover_http: reqwest::Client,
+    cover_sem: Arc<tokio::sync::Semaphore>,
     video_tex: Option<TextureHandle>,
     video_blur_tex: Option<TextureHandle>,
     last_video_pts: f64,
@@ -823,6 +826,7 @@ pub struct NadaApp {
     prefs_path: PathBuf,
     prefs_dirty_at: Option<Instant>,
     header_height: f32,
+    window_hidden: bool,
 }
 
 impl NadaApp {
@@ -844,7 +848,10 @@ impl NadaApp {
         });
         let prefs_path = crate::resolve_storage_dir().join("prefs.json");
         let prefs = load_prefs(&prefs_path);
-        let media = MediaEngine::start(Some(repaint_cb));
+        let media = MediaEngine::start(
+            Some(repaint_cb),
+            backend.proxy.auth_token().to_string(),
+        );
         media.set_volume(prefs.volume);
 
         let (ev_tx, ev_rx) = mpsc::channel();
@@ -916,7 +923,10 @@ impl NadaApp {
             radio_fetching: false,
             last_ended_session: 0,
             covers: HashMap::new(),
+            cover_lru: VecDeque::new(),
             pending_covers: HashSet::new(),
+            cover_http: build_cover_http_client(),
+            cover_sem: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_COVER_FETCHES)),
             video_tex: None,
             video_blur_tex: None,
             last_video_pts: -1.0,
@@ -924,6 +934,7 @@ impl NadaApp {
             prefs_path,
             prefs_dirty_at: None,
             header_height: 140.0,
+            window_hidden: false,
         };
 
         if let Some(cover) = app.current_track().and_then(|t| t.cover.clone()) {
@@ -962,7 +973,7 @@ impl NadaApp {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Ok(json) = serde_json::to_string_pretty(&prefs) {
-            let _ = std::fs::write(&self.prefs_path, json);
+            let _ = write_prefs_atomic(&self.prefs_path, json.as_bytes());
         }
     }
 
@@ -1230,8 +1241,9 @@ impl NadaApp {
     fn toggle_video_mode(&mut self, snap: &MediaSnapshot, ctx: &egui::Context) {
         self.want_video = !self.want_video;
         if !self.want_video {
-            // Hide the video player without interrupting or resetting active playback
+            // Stop the video decoder thread without interrupting or resetting active audio playback
             self.pip_open = false;
+            self.media.set_video_enabled(false);
             return;
         }
         // Only start the video stream if the current session wasn't already decoding video
@@ -1246,25 +1258,75 @@ impl NadaApp {
         let Some(url) = cover_opt.as_ref().filter(|s| !s.is_empty()) else {
             return;
         };
-        if self.covers.contains_key(url) || self.pending_covers.contains(url) {
+        if !is_allowed_cover_url(url) {
+            return;
+        }
+        if self.covers.contains_key(url) {
+            touch_cover_lru(&mut self.cover_lru, url);
+            return;
+        }
+        if self.pending_covers.contains(url) {
             return;
         }
         self.pending_covers.insert(url.clone());
         let url_cl = url.clone();
-        let http = self.backend.bg.http_client().clone();
+        let http = self.cover_http.clone();
+        let sem = Arc::clone(&self.cover_sem);
         let tx = self.ev_tx.clone();
         let ctx_cl = ctx.clone();
         self.rt.spawn(async move {
-            let img_opt = match http.get(&url_cl).send().await {
-                Ok(resp) if resp.status().is_success() => match resp.bytes().await {
-                    Ok(bytes) => image::load_from_memory(&bytes).ok().map(|dyn_img| {
-                        let thumb = dyn_img.thumbnail(256, 256).to_rgba8();
-                        let (w, h) = thumb.dimensions();
-                        ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &thumb)
-                    }),
-                    Err(_) => None,
+            let img_opt = match sem.acquire_owned().await {
+                Ok(_permit) => match http.get(&url_cl).send().await {
+                    Ok(mut resp)
+                        if resp.status().is_success()
+                            && is_allowed_cover_url(resp.url().as_str()) =>
+                    {
+                        let within_header_limit = resp
+                            .content_length()
+                            .is_none_or(|len| len <= MAX_COVER_BYTES as u64);
+                        if within_header_limit {
+                            let mut buf = Vec::new();
+                            let mut read_ok = true;
+                            loop {
+                                match resp.chunk().await {
+                                    Ok(Some(chunk)) => {
+                                        if buf.len().saturating_add(chunk.len()) > MAX_COVER_BYTES {
+                                            read_ok = false;
+                                            break;
+                                        }
+                                        buf.extend_from_slice(&chunk);
+                                    }
+                                    Ok(None) => break,
+                                    Err(_) => {
+                                        read_ok = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            if read_ok && !buf.is_empty() {
+                                tokio::task::spawn_blocking(move || {
+                                    image::load_from_memory(&buf).ok().map(|dyn_img| {
+                                        let thumb = dyn_img.thumbnail(256, 256).to_rgba8();
+                                        let (w, h) = thumb.dimensions();
+                                        ColorImage::from_rgba_unmultiplied(
+                                            [w as usize, h as usize],
+                                            &thumb,
+                                        )
+                                    })
+                                })
+                                .await
+                                .ok()
+                                .flatten()
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
                 },
-                _ => None,
+                Err(_) => None,
             };
             let _ = tx.send(AsyncEvent::CoverLoaded {
                 url: url_cl,
@@ -1279,6 +1341,7 @@ impl NadaApp {
         while let Ok(tcmd) = self.tray_rx.try_recv() {
             match tcmd {
                 TrayCmd::ShowWindow => {
+                    self.window_hidden = false;
                     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -1436,7 +1499,13 @@ impl NadaApp {
                     if let Some(img) = image {
                         let tex =
                             ctx.load_texture(format!("cover:{url}"), img, TextureOptions::LINEAR);
-                        self.covers.insert(url, tex);
+                        insert_cover_lru(
+                            &mut self.covers,
+                            &mut self.cover_lru,
+                            url,
+                            tex,
+                            MAX_CACHED_COVERS,
+                        );
                     }
                 }
             }
@@ -1986,6 +2055,7 @@ impl NadaApp {
                         if let Some(url) = &t.cover {
                             if let Some(tex) = self.covers.get(url) {
                                 paint_rounded_image(ui.painter(), cov_rect, tex.id(), 8);
+                                touch_cover_lru(&mut self.cover_lru, url);
                             } else {
                                 ui.painter().rect_filled(
                                     cov_rect,
@@ -2397,6 +2467,7 @@ impl NadaApp {
                                 if let Some(url) = &item.cover {
                                     if let Some(tex) = self.covers.get(url) {
                                         paint_rounded_image(painter, img_rect, tex.id(), 8);
+                                        touch_cover_lru(&mut self.cover_lru, url);
                                     } else {
                                         painter.rect_filled(
                                             img_rect,
@@ -2539,13 +2610,20 @@ impl NadaApp {
             return;
         }
 
-        let cur_id = self.current_track().map(|t| t.id.clone());
-        let tracks_snapshot = self.results.clone();
+        let cur_id = self
+            .queue_index
+            .and_then(|i| self.queue.get(i))
+            .map(|t| t.id.as_str());
+        let mut covers_needed: Vec<String> = Vec::new();
         let mut clicked_idx: Option<usize> = None;
 
-        for (idx, track) in tracks_snapshot.iter().enumerate() {
-            self.request_cover(&track.cover, ctx);
-            let is_playing = cur_id.as_deref() == Some(track.id.as_str());
+        for (idx, track) in self.results.iter().enumerate() {
+            if let Some(url) = track.cover.as_ref().filter(|s| !s.is_empty()) {
+                if !self.covers.contains_key(url) && !self.pending_covers.contains(url) {
+                    covers_needed.push(url.clone());
+                }
+            }
+            let is_playing = cur_id == Some(track.id.as_str());
 
             let row_w = ui.available_width();
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(row_w, 56.0), Sense::click());
@@ -2575,6 +2653,7 @@ impl NadaApp {
             if let Some(url) = &track.cover {
                 if let Some(tex) = self.covers.get(url) {
                     paint_rounded_image(painter, cov_rect, tex.id(), 7);
+                    touch_cover_lru(&mut self.cover_lru, url);
                 } else {
                     painter.rect_filled(cov_rect, CornerRadius::same(7), SURFACE_CARD);
                 }
@@ -2625,10 +2704,14 @@ impl NadaApp {
             ui.add_space(2.0);
         }
 
+        for cov in covers_needed {
+            self.request_cover(&Some(cov), ctx);
+        }
         if let Some(idx) = clicked_idx {
-            let is_vid = tracks_snapshot.get(idx).map(|t| t.video).unwrap_or(false);
+            let tracks = self.results.clone();
+            let is_vid = tracks.get(idx).map(|t| t.video).unwrap_or(false);
             self.want_video = is_vid;
-            self.set_queue(tracks_snapshot, idx);
+            self.set_queue(tracks, idx);
             self.start_current_track(0.0, true, ctx.clone());
         }
     }
@@ -2662,8 +2745,8 @@ impl NadaApp {
                 }
             });
 
-        let queue_snapshot = self.queue.clone();
-        let mut covers_needed: Vec<Option<String>> = Vec::new();
+        let mut close_clicked = false;
+        let mut covers_needed: Vec<String> = Vec::new();
         let mut jump_to: Option<usize> = None;
 
         let drawer_area = egui::Area::new(Id::unique("queue_drawer"))
@@ -2684,7 +2767,7 @@ impl NadaApp {
                                 ui.spacing_mut().item_spacing.y = 1.0;
                                 ui.label(RichText::new("Antrean").strong().size(15.0).color(TEXT_MAIN));
                                 ui.label(
-                                    RichText::new(format!("{} lagu", queue_snapshot.len()))
+                                    RichText::new(format!("{} lagu", self.queue.len()))
                                         .size(11.0)
                                         .color(TEXT_DIMMED),
                                 );
@@ -2700,7 +2783,7 @@ impl NadaApp {
                                 .on_hover_text("Tutup antrean (Esc)")
                                 .clicked()
                                 {
-                                    self.queue_open = false;
+                                    close_clicked = true;
                                 }
                             });
                         });
@@ -2713,8 +2796,14 @@ impl NadaApp {
                             .id_salt("queue_scroll")
                             .max_height((drawer_rect.height() - 88.0).max(120.0))
                             .show(ui, |ui| {
-                                for (i, t) in queue_snapshot.iter().enumerate() {
-                                    covers_needed.push(t.cover.clone());
+                                for (i, t) in self.queue.iter().enumerate() {
+                                    if let Some(url) = t.cover.as_ref().filter(|s| !s.is_empty()) {
+                                        if !self.covers.contains_key(url)
+                                            && !self.pending_covers.contains(url)
+                                        {
+                                            covers_needed.push(url.clone());
+                                        }
+                                    }
                                     let active = cur_idx == Some(i);
                                     let (r, resp) = ui.allocate_exact_size(
                                         Vec2::new(ui.available_width(), 48.0),
@@ -2746,6 +2835,7 @@ impl NadaApp {
                                     if let Some(url) = &t.cover {
                                         if let Some(tex) = self.covers.get(url) {
                                             paint_rounded_image(ui.painter(), cov_rect, tex.id(), 6);
+                                            touch_cover_lru(&mut self.cover_lru, url);
                                         } else {
                                             ui.painter().rect_filled(
                                                 cov_rect,
@@ -2797,8 +2887,11 @@ impl NadaApp {
         // Keep the queue sheet above the scrim even after the user clicked the scrim to dismiss it
         ctx.move_to_top(drawer_area.response.layer_id);
 
+        if close_clicked {
+            self.queue_open = false;
+        }
         for c in covers_needed {
-            self.request_cover(&c, ctx);
+            self.request_cover(&Some(c), ctx);
         }
         if let Some(idx) = jump_to {
             self.queue_index = Some(idx);
@@ -2880,6 +2973,10 @@ impl eframe::App for NadaApp {
         {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            self.window_hidden = true;
+            if self.prefs_dirty_at.is_some() {
+                self.save_prefs();
+            }
         }
 
         let snap = self.media.snapshot();
@@ -3041,10 +3138,27 @@ impl eframe::App for NadaApp {
                 let _ = rect;
             });
 
-        if (video_t > 0.001 && video_t < 0.999) || snap.playing || snap.loading {
-            ctx.request_repaint_after(Duration::from_millis(16));
-        } else {
-            ctx.request_repaint_after(Duration::from_millis(250));
+        if !self.window_hidden {
+            if video_t > 0.001 && video_t < 0.999 {
+                ctx.request_repaint_after(Duration::from_millis(16));
+            } else if snap.loading {
+                ctx.request_repaint_after(Duration::from_millis(33));
+            } else if snap.playing && !snap.video_active {
+                ctx.request_repaint_after(Duration::from_millis(250));
+            } else {
+                let now = Instant::now();
+                let mut wait: Option<Duration> = None;
+                if let Some((_, until)) = &self.toast {
+                    wait = Some(until.saturating_duration_since(now));
+                }
+                if let Some(dirty_at) = self.prefs_dirty_at {
+                    let rem = dirty_at.saturating_duration_since(now);
+                    wait = Some(wait.map_or(rem, |w| w.min(rem)));
+                }
+                if let Some(d) = wait {
+                    ctx.request_repaint_after(d);
+                }
+            }
         }
     }
 
@@ -3162,6 +3276,112 @@ pub fn format_time(secs: f64) -> String {
     format!("{m}:{s:02}")
 }
 
+const MAX_COVER_BYTES: usize = 5 * 1024 * 1024;
+const MAX_CACHED_COVERS: usize = 120;
+const MAX_CONCURRENT_COVER_FETCHES: usize = 6;
+
+fn build_cover_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                attempt.stop()
+            } else {
+                let prev_is_https = attempt
+                    .previous()
+                    .last()
+                    .is_some_and(|u| u.scheme() == "https");
+                if (prev_is_https && attempt.url().scheme() != "https")
+                    || !is_allowed_cover_url(attempt.url().as_str())
+                {
+                    attempt.error("blocked redirect URL")
+                } else {
+                    attempt.follow()
+                }
+            }
+        }))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+fn write_prefs_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp_path = path.with_extension("json.tmp");
+    std::fs::write(&tmp_path, bytes)?;
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(path);
+        if let Err(err2) = std::fs::rename(&tmp_path, path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err2.kind().eq(&std::io::ErrorKind::NotFound).then_some(err).unwrap_or(err2));
+        }
+    }
+    Ok(())
+}
+
+fn touch_cover_lru(lru: &mut VecDeque<String>, url: &str) {
+    if lru.back().map(String::as_str) == Some(url) {
+        return;
+    }
+    if let Some(pos) = lru.iter().position(|entry| entry == url) {
+        if let Some(item) = lru.remove(pos) {
+            lru.push_back(item);
+        }
+    }
+}
+
+fn insert_cover_lru<V>(
+    covers: &mut HashMap<String, V>,
+    lru: &mut VecDeque<String>,
+    url: String,
+    val: V,
+    max_entries: usize,
+) {
+    if covers.contains_key(&url) {
+        touch_cover_lru(lru, &url);
+        covers.insert(url, val);
+        return;
+    }
+    covers.insert(url.clone(), val);
+    lru.push_back(url);
+    while covers.len() > max_entries {
+        let Some(oldest) = lru.pop_front() else {
+            break;
+        };
+        covers.remove(&oldest);
+    }
+}
+
+fn is_allowed_cover_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.');
+    if host.is_empty() || host.starts_with('[') || host.parse::<std::net::IpAddr>().is_ok() {
+        return false;
+    }
+    const ALLOWED_DOMAINS: [&str; 4] = [
+        "ytimg.com",
+        "googleusercontent.com",
+        "ggpht.com",
+        "youtube.com",
+    ];
+    ALLOWED_DOMAINS.iter().any(|domain| {
+        host.eq_ignore_ascii_case(domain)
+            || (host.len() > domain.len()
+                && host[host.len() - domain.len()..].eq_ignore_ascii_case(domain)
+                && host.as_bytes()[host.len() - domain.len() - 1] == b'.')
+    })
+}
+
 fn simple_shuffle<T>(slice: &mut [T]) {
     let mut seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3238,5 +3458,82 @@ mod tests {
         assert_eq!(sanitized.queue_index, None);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cover_url_allowlist_blocks_ssrf_targets() {
+        for bad in [
+            "http://i.ytimg.com/vi/abc/hqdefault.jpg",
+            "https://127.0.0.1/cover.jpg",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.1/cover.jpg",
+            "https://[::1]/cover.jpg",
+            "https://evil.com/cover.jpg",
+            "https://notytimg.com/cover.jpg",
+            "https://ytimg.com.evil.com/cover.jpg",
+            "https://user:pass@i.ytimg.com/vi/abc/hqdefault.jpg",
+            "https://user@yt3.ggpht.com/avatar.jpg",
+            "file:///C:/Windows/win.ini",
+        ] {
+            assert!(
+                !is_allowed_cover_url(bad),
+                "expected cover URL rejection for {bad}"
+            );
+        }
+
+        for good in [
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj",
+            "https://yt3.ggpht.com/ytc/abc=s88-c-k-c0x00ffffff-no-rj",
+            "https://www.youtube.com/img/desktop/yt_1200.png",
+            "https://ytimg.com/logo.png",
+        ] {
+            assert!(
+                is_allowed_cover_url(good),
+                "expected cover URL allow for {good}"
+            );
+        }
+    }
+
+    #[test]
+    fn write_prefs_atomic_overwrites_without_leaving_tmp() {
+        let dir = std::env::temp_dir().join(format!(
+            "nada_atomic_prefs_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("prefs.json");
+        let tmp_path = path.with_extension("json.tmp");
+
+        write_prefs_atomic(&path, br#"{"volume":0.5}"#).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"volume":0.5}"#);
+        assert!(!tmp_path.exists());
+
+        write_prefs_atomic(&path, br#"{"volume":0.8}"#).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"volume":0.8}"#);
+        assert!(!tmp_path.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cover_lru_evicts_least_recently_used_entry() {
+        let mut covers: HashMap<String, usize> = HashMap::new();
+        let mut lru: VecDeque<String> = VecDeque::new();
+
+        insert_cover_lru(&mut covers, &mut lru, "a".to_string(), 1, 3);
+        insert_cover_lru(&mut covers, &mut lru, "b".to_string(), 2, 3);
+        insert_cover_lru(&mut covers, &mut lru, "c".to_string(), 3, 3);
+        touch_cover_lru(&mut lru, "a");
+        insert_cover_lru(&mut covers, &mut lru, "d".to_string(), 4, 3);
+
+        assert_eq!(covers.len(), 3);
+        assert!(covers.contains_key("a"));
+        assert!(!covers.contains_key("b"));
+        assert!(covers.contains_key("c"));
+        assert!(covers.contains_key("d"));
     }
 }

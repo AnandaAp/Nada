@@ -171,18 +171,35 @@ pub fn parse_community_home(value: &Value) -> Result<Vec<HomeItem>, String> {
 
 impl Backend {
     pub fn init(storage_dir: PathBuf) -> Result<Self, String> {
+        Self::init_internal(storage_dir, None)
+    }
+
+    pub fn init_with_runtime(
+        storage_dir: PathBuf,
+        rt_handle: tokio::runtime::Handle,
+    ) -> Result<Self, String> {
+        Self::init_internal(storage_dir, Some(rt_handle))
+    }
+
+    fn init_internal(
+        storage_dir: PathBuf,
+        rt_handle: Option<tokio::runtime::Handle>,
+    ) -> Result<Self, String> {
         std::fs::create_dir_all(&storage_dir).map_err(|e| e.to_string())?;
         let cache_dir = storage_dir.join("stream_cache");
         let _ = std::fs::remove_dir_all(&cache_dir);
         std::fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
         let proxy_log = storage_dir.join("proxy.log");
-        let proxy = proxy::StreamProxy::start(proxy_log, cache_dir)?;
+        let proxy = proxy::StreamProxy::start_with_handle(proxy_log, cache_dir, rt_handle)?;
         let rp = RustyPipe::builder()
             .storage_dir(&storage_dir)
             .build()
             .map_err(|e| e.to_string())?;
         let host = bg_engine::start_default_js_host(Some(&storage_dir))?;
-        let bg = Arc::new(bg_engine::BgEngine::new(host)?);
+        let bg = Arc::new(bg_engine::BgEngine::with_storage_dir(
+            host,
+            Some(storage_dir),
+        )?);
 
         Ok(Self { rp, proxy, bg })
     }
@@ -319,7 +336,7 @@ impl Backend {
 
     pub async fn streams(&self, video_id: &str) -> Result<StreamsResponse, String> {
         if let Ok(resolved) = streams::resolve_streams(&self.bg, &self.proxy, video_id).await {
-            let mut audio: Vec<AudioOption> = resolved
+            let audio: Vec<AudioOption> = resolved
                 .audio
                 .into_iter()
                 .map(|s| AudioOption {
@@ -328,9 +345,8 @@ impl Backend {
                     bitrate: s.bitrate,
                 })
                 .collect();
-            audio.sort_by(|a, b| b.bitrate.cmp(&a.bitrate));
 
-            let mut muxed: Vec<VideoOption> = resolved
+            let muxed: Vec<VideoOption> = resolved
                 .muxed
                 .into_iter()
                 .map(|s| VideoOption {
@@ -340,9 +356,8 @@ impl Backend {
                     height: s.height,
                 })
                 .collect();
-            muxed.sort_by(|a, b| b.height.cmp(&a.height));
 
-            let mut video_only: Vec<VideoOption> = resolved
+            let video_only: Vec<VideoOption> = resolved
                 .video_only
                 .into_iter()
                 .map(|s| VideoOption {
@@ -352,7 +367,6 @@ impl Backend {
                     height: s.height,
                 })
                 .collect();
-            video_only.sort_by(|a, b| b.height.cmp(&a.height));
 
             return Ok(StreamsResponse {
                 muxed,
@@ -460,7 +474,7 @@ fn apply_win32_window_icons(cc: &eframe::CreationContext<'_>) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateIconFromResourceEx, LoadImageW, SendMessageW, SetClassLongPtrW, GCLP_HICON,
+        CreateIconFromResourceEx, IsWindow, LoadImageW, SendMessageW, SetClassLongPtrW, GCLP_HICON,
         GCLP_HICONSM, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_DEFAULTSIZE,
         LR_SHARED, WM_SETICON,
     };
@@ -477,6 +491,9 @@ fn apply_win32_window_icons(cc: &eframe::CreationContext<'_>) {
     let apply_now = move |hwnd_val: isize| {
         let hwnd = hwnd_val as *mut core::ffi::c_void;
         unsafe {
+            if IsWindow(hwnd) == 0 {
+                return;
+            }
             let hmod = GetModuleHandleW(std::ptr::null());
             // Use LR_DEFAULTSIZE so Windows selects the exact system taskbar icon size (SM_CXICON)
             let mut big = LoadImageW(
@@ -623,31 +640,95 @@ pub(crate) mod run_at_startup {
     }
 }
 
+fn generate_wake_token() -> Option<String> {
+    use std::fmt::Write as _;
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).ok()?;
+    let mut out = String::with_capacity(64);
+    for b in bytes {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Some(out)
+}
+
+fn constant_time_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn verify_wake_stream(stream: &mut std::net::TcpStream, expected_token: &str) -> bool {
+    use std::io::Read;
+    if expected_token.is_empty() {
+        return false;
+    }
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+    let mut buf = Vec::with_capacity(256);
+    let mut chunk = [0u8; 64];
+    while buf.len() < 256 {
+        let to_read = (256 - buf.len()).min(chunk.len());
+        match stream.read(&mut chunk[..to_read]) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.contains(&b'\n') {
+                    break;
+                }
+            }
+            Err(_) => return false,
+        }
+    }
+    if buf.len() >= 256 && !buf.contains(&b'\n') {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(&buf) else {
+        return false;
+    };
+    let line = text.trim_end_matches(['\r', '\n']);
+    let Some(got_token) = line.strip_prefix("SHOW ") else {
+        return false;
+    };
+    constant_time_eq_bytes(got_token.as_bytes(), expected_token.as_bytes())
+}
+
 fn try_wake_existing_instance(wake_port_path: &std::path::Path) {
     let Ok(raw) = std::fs::read_to_string(wake_port_path) else {
         return;
     };
-    let Ok(port) = raw.trim().parse::<u16>() else {
+    let Some((port_str, token)) = raw.trim().split_once(':') else {
         return;
     };
+    let Ok(port) = port_str.parse::<u16>() else {
+        return;
+    };
+    if token.is_empty() {
+        return;
+    }
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     if let Ok(mut stream) =
         std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(500))
     {
         use std::io::Write;
-        let _ = stream.write_all(b"SHOW\n");
+        let msg = format!("SHOW {token}\n");
+        let _ = stream.write_all(msg.as_bytes());
         let _ = stream.flush();
     }
 }
 
-fn start_wake_listener(wake_port_path: &std::path::Path) -> Option<std::net::TcpListener> {
+fn start_wake_listener(wake_port_path: &std::path::Path) -> Option<(std::net::TcpListener, String)> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).ok()?;
     let port = listener.local_addr().ok()?.port();
+    let token = generate_wake_token()?;
     if let Some(parent) = wake_port_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(wake_port_path, port.to_string());
-    Some(listener)
+    let _ = std::fs::write(wake_port_path, format!("{port}:{token}"));
+    Some((listener, token))
 }
 
 pub fn run() {
@@ -670,7 +751,8 @@ pub fn run() {
         .expect("failed to build tokio runtime");
 
     let backend = Arc::new(
-        Backend::init(storage_dir).expect("failed to initialize Nada native backend"),
+        Backend::init_with_runtime(storage_dir, rt.handle().clone())
+            .expect("failed to initialize Nada native backend"),
     );
 
     let bg_warm = backend.bg.clone();
@@ -740,17 +822,20 @@ pub fn run() {
             apply_win32_window_icons(cc);
 
             // Wake-up listener thread: restores & focuses the window when a second instance is launched.
-            if let Some(listener) = wake_listener {
+            if let Some((listener, wake_token)) = wake_listener {
                 let ctx_wake = cc.egui_ctx.clone();
                 let tx_wake = tray_tx.clone();
                 std::thread::spawn(move || {
-                    for stream in listener.incoming().flatten() {
+                    for mut stream in listener.incoming().flatten() {
+                        let valid = verify_wake_stream(&mut stream, &wake_token);
                         drop(stream);
-                        let _ = tx_wake.send(ui::TrayCmd::ShowWindow);
-                        ctx_wake.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                        ctx_wake.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                        ctx_wake.send_viewport_cmd(egui::ViewportCommand::Focus);
-                        ctx_wake.request_repaint();
+                        if valid {
+                            let _ = tx_wake.send(ui::TrayCmd::ShowWindow);
+                            ctx_wake.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                            ctx_wake.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                            ctx_wake.send_viewport_cmd(egui::ViewportCommand::Focus);
+                            ctx_wake.request_repaint();
+                        }
                     }
                 });
             }
@@ -910,5 +995,62 @@ mod home_tests {
         assert_eq!(bare.name, "No cover");
         assert!(bare.artist.is_empty());
         assert!(bare.cover.is_none());
+    }
+
+    #[test]
+    fn wake_token_persists_and_verifies_constant_time() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("nada-wake-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let wake_path = dir.join("wake.port");
+
+        let (listener, token) = super::start_wake_listener(&wake_path).unwrap();
+        assert_eq!(token.len(), 64);
+        let persisted = std::fs::read_to_string(&wake_path).unwrap();
+        let (port_str, saved_tok) = persisted.trim().split_once(':').unwrap();
+        assert_eq!(
+            port_str.parse::<u16>().unwrap(),
+            listener.local_addr().unwrap().port()
+        );
+        assert_eq!(saved_tok, token);
+
+        let port = listener.local_addr().unwrap().port();
+
+        // Valid roundtrip via try_wake_existing_instance
+        let t_valid = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let valid = super::verify_wake_stream(&mut s, &token);
+            assert!(valid, "try_wake_existing_instance must pass token verification");
+
+            // Wrong token rejected
+            let (mut s_bad, _) = listener.accept().unwrap();
+            assert!(!super::verify_wake_stream(&mut s_bad, &token));
+
+            // Missing SHOW prefix rejected
+            let (mut s_noprefix, _) = listener.accept().unwrap();
+            assert!(!super::verify_wake_stream(&mut s_noprefix, &token));
+
+            // Oversized > 256 bytes rejected
+            let (mut s_big, _) = listener.accept().unwrap();
+            assert!(!super::verify_wake_stream(&mut s_big, &token));
+        });
+
+        super::try_wake_existing_instance(&wake_path);
+
+        let mut c1 = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        c1.write_all(format!("SHOW {}\n", "0".repeat(64)).as_bytes())
+            .unwrap();
+        drop(c1);
+
+        let mut c2 = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        c2.write_all(format!("{saved_tok}\n").as_bytes()).unwrap();
+        drop(c2);
+
+        let mut c3 = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        c3.write_all(&vec![b'A'; 300]).unwrap();
+        drop(c3);
+
+        t_valid.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

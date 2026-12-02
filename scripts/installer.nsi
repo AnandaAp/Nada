@@ -52,7 +52,7 @@ VIAddVersionKey /LANG=1033 "OriginalFilename" "Nada_${VERSION}_x64-setup.exe"
 
 Section "Nada Desktop Player" SecMain
   ; Close any running Nada instance (old v0.1.x or hidden v0.2.x) before overwriting
-  nsExec::ExecToLog 'taskkill /F /IM nada.exe'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM nada.exe'
   Sleep 400
 
   ; Remove legacy v0.1.x Start Menu shortcut so Start Menu launches the new install
@@ -83,6 +83,10 @@ Section "Nada Desktop Player" SecMain
 SectionEnd
 
 Section "Uninstall"
+  ; Close any running Nada instance (including hidden tray instance) before deleting files
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM nada.exe'
+  Sleep 400
+
   Delete "$INSTDIR\nada.exe"
   Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\Uninstall.exe"

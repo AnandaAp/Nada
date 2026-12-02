@@ -30,13 +30,13 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Setup Rust cache
-        uses: swatinem/rust-cache@v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: './src-tauri'
 
@@ -68,7 +68,7 @@ jobs:
               -Subject "CN=Ananda, O=Nada Desktop Player" `
               -KeySpec Signature `
               -KeyUsage DigitalSignature `
-              -KeyLength 2048 `
+              -KeyLength 3072 `
               -HashAlgorithm SHA256 `
               -CertStoreLocation "Cert:\CurrentUser\My" `
               -NotAfter (Get-Date).AddYears(5)
@@ -130,7 +130,13 @@ jobs:
             Write-Host "choco failed; downloading NSIS portable zip..."
             $nsisZip = Join-Path $env:TEMP "nsis-3.11.zip"
             $nsisDir = Join-Path $env:TEMP "nsis-portable"
-            Invoke-WebRequest -Uri "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11.zip" -OutFile $nsisZip
+            $expectedNsisSha256 = "c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1"
+            Invoke-WebRequest -Uri "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11.zip" -UserAgent "Wget/1.21" -OutFile $nsisZip
+            $actualNsisSha256 = (Get-FileHash -Path $nsisZip -Algorithm SHA256).Hash.ToLower()
+            if ($actualNsisSha256 -ne $expectedNsisSha256) {
+              Remove-Item $nsisZip -Force -ErrorAction SilentlyContinue
+              throw "SHA-256 mismatch for nsis-3.11.zip: expected $expectedNsisSha256, got $actualNsisSha256"
+            }
             Expand-Archive -Path $nsisZip -DestinationPath $nsisDir -Force
             $makensis = (Get-ChildItem -Path $nsisDir -Filter "makensis.exe" -Recurse | Select-Object -First 1).FullName
           }
@@ -244,7 +250,7 @@ jobs:
           }
 
       - name: Create GitHub Release & Upload Signed Assets
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:

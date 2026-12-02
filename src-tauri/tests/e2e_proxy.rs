@@ -67,6 +67,14 @@ impl ProxyAdapter {
         self.inner.port()
     }
 
+    fn client(&self) -> reqwest::blocking::Client {
+        http_client_with_token(self.inner.auth_token(), Duration::from_secs(45))
+    }
+
+    fn fast_client(&self) -> reqwest::blocking::Client {
+        http_client_with_token(self.inner.auth_token(), Duration::from_secs(5))
+    }
+
     fn register(&self, url: &str, total: Option<u64>, mime: Option<&str>) -> String {
         self.inner.register(url, total, mime)
     }
@@ -385,10 +393,16 @@ fn handle_mock_conn(
     }
 }
 
-fn http_client() -> reqwest::blocking::Client {
+fn http_client_with_token(token: &str, timeout: Duration) -> reqwest::blocking::Client {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        reqwest::header::HeaderName::from_static("x-nada-proxy-token"),
+        reqwest::header::HeaderValue::from_str(token).unwrap(),
+    );
     reqwest::blocking::Client::builder()
+        .default_headers(headers)
         .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(45))
+        .timeout(timeout)
         .build()
         .unwrap()
 }
@@ -493,7 +507,7 @@ fn t1_f1_03_local_proxy_url_format_and_reachability() {
     let expected_prefix = format!("http://127.0.0.1:{}/s/", proxy.port());
     assert!(proxy_url.starts_with(&expected_prefix), "Unexpected proxy URL: {proxy_url}");
 
-    let resp = http_client().get(&proxy_url).send().unwrap();
+    let resp = proxy.client().get(&proxy_url).send().unwrap();
     assert!(resp.status().is_success() || resp.status() == reqwest::StatusCode::PARTIAL_CONTENT);
     let bytes = resp.bytes().unwrap();
     assert_eq!(bytes.len(), data.len());
@@ -568,7 +582,7 @@ fn t1_f2_02_query_string_token_stripping() {
 
     let proxy = ProxyAdapter::start("t1_f2_02");
     let url = proxy.register(&origin.url("/qs"), Some(data.len() as u64), Some("audio/mp4"));
-    let resp = http_client().get(format!("{url}?t=123&cb=abc")).send().unwrap();
+    let resp = proxy.client().get(format!("{url}?t=123&cb=abc")).send().unwrap();
     assert!(
         resp.status().is_success() || resp.status() == reqwest::StatusCode::PARTIAL_CONTENT,
         "Query string on proxy token must not 404, got status {}",
@@ -587,7 +601,7 @@ fn t1_f2_03_head_returns_headers_with_empty_body() {
 
     let proxy = ProxyAdapter::start("t1_f2_03");
     let url = proxy.register(&origin.url("/head"), Some(data.len() as u64), Some("audio/webm"));
-    let resp = http_client().head(&url).send().unwrap();
+    let resp = proxy.client().head(&url).send().unwrap();
     assert!(resp.status() == reqwest::StatusCode::OK || resp.status() == reqwest::StatusCode::PARTIAL_CONTENT);
     assert_eq!(resp.headers().get("accept-ranges").and_then(|v| v.to_str().ok()), Some("bytes"));
     assert_eq!(resp.headers().get("content-type").and_then(|v| v.to_str().ok()), Some("audio/webm"));
@@ -602,7 +616,8 @@ fn t1_f2_04_out_of_bounds_range_returns_416() {
 
     let proxy = ProxyAdapter::start("t1_f2_04");
     let url = proxy.register(&origin.url("/oob"), Some(data.len() as u64), Some("audio/mp4"));
-    let resp = http_client()
+    let resp = proxy
+        .client()
         .get(&url)
         .header("Range", "bytes=99999999-")
         .send()
@@ -618,7 +633,7 @@ fn t1_f2_05_get_without_range_streams_from_zero() {
 
     let proxy = ProxyAdapter::start("t1_f2_05");
     let url = proxy.register(&origin.url("/full"), Some(data.len() as u64), Some("audio/mp4"));
-    let resp = http_client().get(&url).send().unwrap();
+    let resp = proxy.client().get(&url).send().unwrap();
     let bytes = resp.bytes().unwrap();
     assert_eq!(bytes.len(), data.len());
     verify_slice(&bytes, 0, "t1_f2_05");
@@ -636,7 +651,7 @@ fn t1_f2_06_content_type_propagation() {
         Some(data.len() as u64),
         Some("video/webm; codecs=\"vp9\""),
     );
-    let resp = http_client().get(&url).send().unwrap();
+    let resp = proxy.client().get(&url).send().unwrap();
     assert_eq!(
         resp.headers().get("content-type").and_then(|v| v.to_str().ok()),
         Some("video/webm; codecs=\"vp9\"")
@@ -647,7 +662,7 @@ fn t1_f2_06_content_type_propagation() {
 fn t1_f3_01_unknown_token_returns_404() {
     let proxy = ProxyAdapter::start("t1_f3_01");
     let url = format!("http://127.0.0.1:{}/s/definitely_unknown_token", proxy.port());
-    let resp = http_client().get(&url).send().unwrap();
+    let resp = proxy.client().get(&url).send().unwrap();
     assert_eq!(resp.status(), reqwest::StatusCode::NOT_FOUND);
 }
 
@@ -660,15 +675,16 @@ fn t1_f3_02_reregister_after_failure_uses_fresh_session_file_without_conflict() 
     origin.set_route("/rereg", bad_cfg);
 
     let proxy = ProxyAdapter::start("t1_f3_02");
+    let client = proxy.client();
     let raw_url = origin.url("/rereg");
     let p1 = proxy.register(&raw_url, Some(data.len() as u64), Some("audio/mp4"));
-    let r1 = http_client().get(&p1).send().unwrap();
+    let r1 = client.get(&p1).send().unwrap();
     assert_eq!(r1.status(), reqwest::StatusCode::BAD_GATEWAY);
 
     // Fix origin and re-register same URL: must produce a new working session
     origin.set_route("/rereg", OriginRouteConfig::new(data.clone(), "audio/mp4"));
     let p2 = proxy.register(&raw_url, Some(data.len() as u64), Some("audio/mp4"));
-    let r2 = http_client().get(&p2).send().unwrap();
+    let r2 = client.get(&p2).send().unwrap();
     assert!(
         r2.status().is_success() || r2.status() == reqwest::StatusCode::PARTIAL_CONTENT,
         "Re-registered session after error must succeed, got {}",
@@ -686,19 +702,20 @@ fn t1_f3_03_evicted_or_cancelled_session_replaces_cleanly_on_reregister() {
     }
 
     let proxy = ProxyAdapter::start("t1_f3_03");
+    let client = proxy.client();
     let url0 = origin.url("/ev/0");
     let p0 = proxy.register(&url0, Some(data.len() as u64), Some("audio/mp4"));
-    assert_eq!(http_client().get(&p0).send().unwrap().bytes().unwrap().len(), data.len());
+    assert_eq!(client.get(&p0).send().unwrap().bytes().unwrap().len(), data.len());
 
     // Push 11 more downloads through the 10-slot LRU to evict /ev/0
     for i in 1..=11 {
         let pi = proxy.register(&origin.url(&format!("/ev/{i}")), Some(data.len() as u64), Some("audio/mp4"));
-        let _ = http_client().get(&pi).send().unwrap().bytes().unwrap();
+        let _ = client.get(&pi).send().unwrap().bytes().unwrap();
     }
 
     // Re-registering /ev/0 must yield a working session (not a cancelled zombie)
     let p0_new = proxy.register(&url0, Some(data.len() as u64), Some("audio/mp4"));
-    let resp = http_client().get(&p0_new).send().unwrap();
+    let resp = client.get(&p0_new).send().unwrap();
     assert!(
         resp.status().is_success() || resp.status() == reqwest::StatusCode::PARTIAL_CONTENT,
         "Re-registered evicted session must succeed, got {}",
@@ -723,8 +740,9 @@ fn t1_f3_04_windows_shared_open_concurrent_reader_while_writer_active() {
     for range in ["bytes=0-131071", "bytes=65536-262143", "bytes=131072-524287"] {
         let u = url.clone();
         let r = range.to_string();
+        let client = proxy.client();
         handles.push(std::thread::spawn(move || {
-            let resp = http_client().get(&u).header("Range", &r).send().unwrap();
+            let resp = client.get(&u).header("Range", &r).send().unwrap();
             assert_eq!(resp.status(), reqwest::StatusCode::PARTIAL_CONTENT);
             resp.bytes().unwrap()
         }));
@@ -764,13 +782,14 @@ fn t2_f1_01_multi_candidate_audio_video_muxed_registration() {
     origin.set_route("/cand/m", OriginRouteConfig::new(m.clone(), "video/mp4"));
 
     let proxy = ProxyAdapter::start("t2_f1_01");
+    let client = proxy.client();
     let pa = proxy.register(&origin.url("/cand/a"), Some(a.len() as u64), Some("audio/mp4"));
     let pv = proxy.register(&origin.url("/cand/v"), Some(v.len() as u64), Some("video/mp4"));
     let pm = proxy.register(&origin.url("/cand/m"), Some(m.len() as u64), Some("video/mp4"));
 
-    assert_eq!(http_client().get(&pa).send().unwrap().bytes().unwrap().len(), a.len());
-    assert_eq!(http_client().get(&pv).send().unwrap().bytes().unwrap().len(), v.len());
-    assert_eq!(http_client().get(&pm).send().unwrap().bytes().unwrap().len(), m.len());
+    assert_eq!(client.get(&pa).send().unwrap().bytes().unwrap().len(), a.len());
+    assert_eq!(client.get(&pv).send().unwrap().bytes().unwrap().len(), v.len());
+    assert_eq!(client.get(&pm).send().unwrap().bytes().unwrap().len(), m.len());
 }
 
 #[test]
@@ -781,7 +800,7 @@ fn t2_f1_02_upstream_user_agent_contract() {
 
     let proxy = ProxyAdapter::start("t2_f1_02");
     let url = proxy.register(&origin.url("/ua"), Some(data.len() as u64), Some("audio/mp4"));
-    let _ = http_client().get(&url).send().unwrap().bytes().unwrap();
+    let _ = proxy.client().get(&url).send().unwrap().bytes().unwrap();
 
     let reqs = origin.requests_for("/ua");
     assert!(!reqs.is_empty());
@@ -799,11 +818,12 @@ fn t2_f1_03_fallback_when_primary_candidate_returns_403() {
     origin.set_route("/cand2", OriginRouteConfig::new(data.clone(), "audio/mp4"));
 
     let proxy = ProxyAdapter::start("t2_f1_03");
+    let client = proxy.client();
     let p1 = proxy.register(&origin.url("/cand1"), Some(data.len() as u64), Some("audio/mp4"));
     let p2 = proxy.register(&origin.url("/cand2"), Some(data.len() as u64), Some("audio/mp4"));
 
-    assert_eq!(http_client().get(&p1).send().unwrap().status(), reqwest::StatusCode::BAD_GATEWAY);
-    let bytes = http_client().get(&p2).send().unwrap().bytes().unwrap();
+    assert_eq!(client.get(&p1).send().unwrap().status(), reqwest::StatusCode::BAD_GATEWAY);
+    let bytes = client.get(&p2).send().unwrap().bytes().unwrap();
     assert_eq!(bytes.len(), data.len());
     verify_slice(&bytes, 0, "t2_f1_03");
 }
@@ -818,12 +838,13 @@ fn t2_f1_04_fresh_token_after_expired_url_recovery() {
     origin.set_route("/exp_v2", OriginRouteConfig::new(data.clone(), "audio/mp4"));
 
     let proxy = ProxyAdapter::start("t2_f1_04");
+    let client = proxy.client();
     let p1 = proxy.register(&origin.url("/exp_v1"), Some(data.len() as u64), Some("audio/mp4"));
-    assert_eq!(http_client().get(&p1).send().unwrap().status(), reqwest::StatusCode::BAD_GATEWAY);
+    assert_eq!(client.get(&p1).send().unwrap().status(), reqwest::StatusCode::BAD_GATEWAY);
 
     let p2 = proxy.register(&origin.url("/exp_v2"), Some(data.len() as u64), Some("audio/mp4"));
     assert_ne!(p1, p2);
-    assert_eq!(http_client().get(&p2).send().unwrap().bytes().unwrap().len(), data.len());
+    assert_eq!(client.get(&p2).send().unwrap().bytes().unwrap().len(), data.len());
 }
 
 #[test]
@@ -836,7 +857,7 @@ fn t2_f1_05_po_trap_zero_start_range_compliance() {
 
     let proxy = ProxyAdapter::start("t2_f1_05");
     let url = proxy.register(&origin.url("/potrap"), Some(data.len() as u64), Some("audio/mp4"));
-    let resp = http_client().get(&url).send().unwrap();
+    let resp = proxy.client().get(&url).send().unwrap();
     assert!(resp.status().is_success() || resp.status() == reqwest::StatusCode::PARTIAL_CONTENT);
     let bytes = resp.bytes().unwrap();
     assert_eq!(bytes.len(), data.len(), "Must stream full 2.5 MiB without upstream 403 at 512K/1M");
@@ -856,6 +877,7 @@ fn t2_f2_01_unsegmented_stream_past_1_04_byte_exact() {
     origin.set_route("/stream3m", cfg);
 
     let proxy = ProxyAdapter::start("t2_f2_01");
+    let client = proxy.client();
     let url = proxy.register(&origin.url("/stream3m"), Some(total as u64), Some("audio/mp4"));
 
     // Read sequential Range chunks crossing 512 KiB, 1 MiB (1:04), and 2 MiB
@@ -864,7 +886,7 @@ fn t2_f2_01_unsegmented_stream_past_1_04_byte_exact() {
     let mut off = 0;
     while off < total {
         let end = (off + step - 1).min(total - 1);
-        let resp = http_client()
+        let resp = client
             .get(&url)
             .header("Range", format!("bytes={off}-{end}"))
             .send()
@@ -890,7 +912,7 @@ fn t2_f2_02_upstream_drop_at_1mib_recovers_without_byte_corruption() {
 
     let proxy = ProxyAdapter::start("t2_f2_02");
     let url = proxy.register(&origin.url("/drop1m"), Some(total as u64), Some("audio/mp4"));
-    let resp = http_client().get(&url).send().unwrap();
+    let resp = proxy.client().get(&url).send().unwrap();
     let bytes = resp.bytes().unwrap();
     assert_eq!(bytes.len(), total, "Must recover cleanly from 1 MiB drop to full EOF");
     verify_slice(&bytes, 0, "t2_f2_02");
@@ -909,7 +931,7 @@ fn t2_f2_03_slow_trickle_exceeding_20s_completes_under_read_timeout() {
     let proxy = ProxyAdapter::start("t2_f2_03");
     let url = proxy.register(&origin.url("/slow22s"), Some(total as u64), Some("audio/mp4"));
     let started = Instant::now();
-    let resp = http_client().get(&url).send().unwrap();
+    let resp = proxy.client().get(&url).send().unwrap();
     let bytes = resp.bytes().unwrap();
     let elapsed = started.elapsed();
     assert!(elapsed >= Duration::from_secs(20), "Trickle test took {:?}", elapsed);
@@ -930,7 +952,8 @@ fn t2_f2_04_forward_seek_waits_on_condvar_and_completes() {
     let proxy = ProxyAdapter::start("t2_f2_04");
     let url = proxy.register(&origin.url("/seekwait"), Some(total as u64), Some("audio/mp4"));
 
-    let resp = http_client()
+    let resp = proxy
+        .client()
         .get(&url)
         .header("Range", "bytes=1500000-1631071")
         .send()
@@ -951,12 +974,13 @@ fn t2_f2_05_backward_seek_after_1_04_reads_cached_prefix() {
     origin.set_route("/backseek", cfg);
 
     let proxy = ProxyAdapter::start("t2_f2_05");
+    let client = proxy.client();
     let url = proxy.register(&origin.url("/backseek"), Some(total as u64), Some("audio/mp4"));
 
-    let full = http_client().get(&url).send().unwrap().bytes().unwrap();
+    let full = client.get(&url).send().unwrap().bytes().unwrap();
     assert_eq!(full.len(), total);
 
-    let back = http_client()
+    let back = client
         .get(&url)
         .header("Range", "bytes=65536-131071")
         .send()
@@ -965,7 +989,7 @@ fn t2_f2_05_backward_seek_after_1_04_reads_cached_prefix() {
         .unwrap();
     verify_slice(&back, 65536, "t2_f2_05_back");
 
-    let fwd = http_client()
+    let fwd = client
         .get(&url)
         .header("Range", "bytes=1572864-1703935")
         .send()
@@ -988,11 +1012,12 @@ fn t2_f2_06_upstream_403_and_500_return_502() {
     origin.set_route("/e500", c500);
 
     let proxy = ProxyAdapter::start("t2_f2_06");
+    let client = proxy.client();
     let u403 = proxy.register(&origin.url("/e403"), Some(data.len() as u64), Some("audio/mp4"));
     let u500 = proxy.register(&origin.url("/e500"), Some(data.len() as u64), Some("audio/mp4"));
 
-    assert_eq!(http_client().get(&u403).send().unwrap().status(), reqwest::StatusCode::BAD_GATEWAY);
-    assert_eq!(http_client().get(&u500).send().unwrap().status(), reqwest::StatusCode::BAD_GATEWAY);
+    assert_eq!(client.get(&u403).send().unwrap().status(), reqwest::StatusCode::BAD_GATEWAY);
+    assert_eq!(client.get(&u500).send().unwrap().status(), reqwest::StatusCode::BAD_GATEWAY);
 }
 
 #[test]
@@ -1005,7 +1030,7 @@ fn t2_f2_07_upstream_stall_over_5s_returns_504() {
 
     let proxy = ProxyAdapter::start("t2_f2_07");
     let url = proxy.register(&origin.url("/stall504"), None, Some("audio/mp4"));
-    let resp = http_client().get(&url).send().unwrap();
+    let resp = proxy.client().get(&url).send().unwrap();
     assert_eq!(resp.status(), reqwest::StatusCode::GATEWAY_TIMEOUT);
 }
 
@@ -1026,7 +1051,7 @@ fn t2_f3_01_300_session_eviction_removes_from_sessions_map_returns_404() {
         );
     }
 
-    let resp = http_client().get(&first_url).send().unwrap();
+    let resp = proxy.client().get(&first_url).send().unwrap();
     assert_eq!(
         resp.status(),
         reqwest::StatusCode::NOT_FOUND,
@@ -1049,8 +1074,10 @@ fn t2_f3_02_10_file_lru_eviction_preserves_active_reader() {
     }
 
     let proxy = ProxyAdapter::start("t2_f3_02");
+    let client = proxy.client();
+    let reader_client = proxy.client();
     let u0 = proxy.register(&origin.url("/lru/0"), Some(total as u64), Some("audio/mp4"));
-    let reader_handle = std::thread::spawn(move || http_client().get(&u0).send());
+    let reader_handle = std::thread::spawn(move || reader_client.get(&u0).send());
 
     std::thread::sleep(Duration::from_millis(120));
     for i in 1..12 {
@@ -1059,7 +1086,7 @@ fn t2_f3_02_10_file_lru_eviction_preserves_active_reader() {
             Some(total as u64),
             Some("audio/mp4"),
         );
-        let bytes = http_client().get(&ui).send().unwrap().bytes().unwrap();
+        let bytes = client.get(&ui).send().unwrap().bytes().unwrap();
         assert_eq!(bytes.len(), total);
     }
 
@@ -1077,13 +1104,14 @@ fn t2_f3_03_reregister_errored_url_yields_playable_session() {
     origin.set_route("/heal", bad);
 
     let proxy = ProxyAdapter::start("t2_f3_03");
+    let client = proxy.client();
     let raw = origin.url("/heal");
     let p1 = proxy.register(&raw, Some(data.len() as u64), Some("audio/mp4"));
-    assert_eq!(http_client().get(&p1).send().unwrap().status(), reqwest::StatusCode::BAD_GATEWAY);
+    assert_eq!(client.get(&p1).send().unwrap().status(), reqwest::StatusCode::BAD_GATEWAY);
 
     origin.set_route("/heal", OriginRouteConfig::new(data.clone(), "audio/mp4"));
     let p2 = proxy.register(&raw, Some(data.len() as u64), Some("audio/mp4"));
-    let resp = http_client().get(&p2).send().unwrap();
+    let resp = client.get(&p2).send().unwrap();
     assert!(
         resp.status().is_success() || resp.status() == reqwest::StatusCode::PARTIAL_CONTENT,
         "Re-registering errored URL must create fresh playable session, got {}",
@@ -1105,8 +1133,10 @@ fn t2_f3_04_simultaneous_head_and_get_spawn_single_worker() {
     let url = proxy.register(&origin.url("/headget"), Some(data.len() as u64), Some("audio/mp4"));
 
     let u_head = url.clone();
-    let h1 = std::thread::spawn(move || http_client().head(&u_head).send().unwrap().status());
-    let h2 = std::thread::spawn(move || http_client().get(&url).send().unwrap().bytes().unwrap());
+    let c1 = proxy.client();
+    let c2 = proxy.client();
+    let h1 = std::thread::spawn(move || c1.head(&u_head).send().unwrap().status());
+    let h2 = std::thread::spawn(move || c2.get(&url).send().unwrap().bytes().unwrap());
 
     let s = h1.join().unwrap();
     let b = h2.join().unwrap();
@@ -1122,10 +1152,11 @@ fn t2_f3_05_sequential_replays_avoid_windows_file_in_use_errors() {
     origin.set_route("/replay", OriginRouteConfig::new(data.clone(), "audio/mp4"));
 
     let proxy = ProxyAdapter::start("t2_f3_05");
+    let client = proxy.client();
     let raw = origin.url("/replay");
     for _ in 0..5 {
         let p = proxy.register(&raw, Some(data.len() as u64), Some("audio/mp4"));
-        let r = http_client().get(&p).send().unwrap();
+        let r = client.get(&p).send().unwrap();
         assert_ne!(r.status(), reqwest::StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(r.bytes().unwrap().len(), data.len());
     }
@@ -1152,12 +1183,8 @@ fn t2_f3_06_cancelled_download_unblocks_waiting_reader() {
         let proxy = ProxyAdapter::start("t2_f3_06_pre");
         let u0 = proxy.register(&origin.url("/cancel_wait/0"), Some(total as u64), Some("audio/mp4"));
 
+        let fast_client = proxy.fast_client();
         let t0 = std::thread::spawn(move || {
-            let fast_client = reqwest::blocking::Client::builder()
-                .connect_timeout(Duration::from_secs(2))
-                .timeout(Duration::from_secs(5))
-                .build()
-                .unwrap();
             let resp = fast_client
                 .get(&u0)
                 .header("Range", "bytes=300000-350000")
@@ -1169,7 +1196,7 @@ fn t2_f3_06_cancelled_download_unblocks_waiting_reader() {
         });
 
         std::thread::sleep(Duration::from_millis(300));
-        let client = http_client();
+        let client = proxy.client();
         for i in 1..=11 {
             let ui = proxy.register(
                 &origin.url(&format!("/cancel_wait/{i}")),
@@ -1211,12 +1238,8 @@ fn t2_f3_06_cancelled_download_unblocks_waiting_reader() {
         let proxy = ProxyAdapter::start("t2_f3_06_mid");
         let u0 = proxy.register(&origin.url("/cancel_mid/0"), Some(total as u64), Some("audio/mp4"));
 
+        let fast_client = proxy.fast_client();
         let t0 = std::thread::spawn(move || {
-            let fast_client = reqwest::blocking::Client::builder()
-                .connect_timeout(Duration::from_secs(2))
-                .timeout(Duration::from_secs(5))
-                .build()
-                .unwrap();
             match fast_client
                 .get(&u0)
                 .header("Range", "bytes=0-500000")
@@ -1239,7 +1262,7 @@ fn t2_f3_06_cancelled_download_unblocks_waiting_reader() {
         }
         std::thread::sleep(Duration::from_millis(120));
 
-        let client = http_client();
+        let client = proxy.client();
         for i in 1..=11 {
             let ui = proxy.register(
                 &origin.url(&format!("/cancel_mid/{i}")),
@@ -1291,14 +1314,16 @@ fn t3_01_f1_x_f2_resolved_candidates_stream_past_1_04_with_po_trap() {
     origin.set_route("/split/v", v_cfg);
 
     let proxy = ProxyAdapter::start("t3_01");
+    let ca = proxy.client();
+    let cv = proxy.client();
     let pa = proxy.register(&origin.url("/split/a"), Some(audio_len as u64), Some("audio/mp4"));
     let pv = proxy.register(&origin.url("/split/v"), Some(video_len as u64), Some("video/mp4"));
 
     let ha = std::thread::spawn(move || {
-        let b = http_client().get(&pa).send().unwrap().bytes().unwrap();
+        let b = ca.get(&pa).send().unwrap().bytes().unwrap();
         assert_eq!(b.len(), audio_len);
         verify_slice(&b, 0, "t3_01_audio");
-        let seek = http_client()
+        let seek = ca
             .get(&pa)
             .header("Range", "bytes=1500000-1800000")
             .send()
@@ -1308,7 +1333,7 @@ fn t3_01_f1_x_f2_resolved_candidates_stream_past_1_04_with_po_trap() {
         verify_slice(&seek, 1500000, "t3_01_audio_seek");
     });
     let hv = std::thread::spawn(move || {
-        let b = http_client().get(&pv).send().unwrap().bytes().unwrap();
+        let b = cv.get(&pv).send().unwrap().bytes().unwrap();
         assert_eq!(b.len(), video_len);
         verify_slice(&b, 0, "t3_01_video");
     });
@@ -1336,21 +1361,22 @@ fn t3_02_f2_x_f3_midstream_drop_seek_and_lru_replacement() {
     }
 
     let proxy = ProxyAdapter::start("t3_02");
+    let client = proxy.client();
     let raw0 = origin.url("/t302/0");
     let p0 = proxy.register(&raw0, Some(total as u64), Some("audio/mp4"));
-    let b0 = http_client().get(&p0).send().unwrap().bytes().unwrap();
+    let b0 = client.get(&p0).send().unwrap().bytes().unwrap();
     assert_eq!(b0.len(), total);
     verify_slice(&b0, 0, "t3_02_0");
 
     // Evict track 0 via 11 subsequent tracks
     for i in 1..=11 {
         let pi = proxy.register(&origin.url(&format!("/t302/{i}")), Some(256 * 1024), Some("audio/mp4"));
-        assert_eq!(http_client().get(&pi).send().unwrap().bytes().unwrap().len(), 256 * 1024);
+        assert_eq!(client.get(&pi).send().unwrap().bytes().unwrap().len(), 256 * 1024);
     }
 
     // Re-register track 0 and seek past 1 MiB
     let p0_re = proxy.register(&raw0, Some(total as u64), Some("audio/mp4"));
-    let seek = http_client()
+    let seek = client
         .get(&p0_re)
         .header("Range", "bytes=1200000-1500000")
         .send()
@@ -1383,9 +1409,10 @@ fn t4_05_multi_track_12_track_replay_and_seek_storm() {
     }
 
     let proxy = ProxyAdapter::start("t4_05");
+    let client = proxy.client();
     for i in 0..12 {
         let pu = proxy.register(&origin.url(&format!("/t405/{i}")), Some(total as u64), Some("audio/mp4"));
-        let full = http_client().get(&pu).send().unwrap().bytes().unwrap();
+        let full = client.get(&pu).send().unwrap().bytes().unwrap();
         assert_eq!(full.len(), total, "Track {i} incomplete");
         verify_slice(&full, 0, &format!("t4_05_track_{i}"));
 
@@ -1397,7 +1424,7 @@ fn t4_05_multi_track_12_track_replay_and_seek_storm() {
             } else {
                 1572864
             };
-            let chunk = http_client()
+            let chunk = client
                 .get(&pu)
                 .header("Range", range)
                 .send()
@@ -1410,7 +1437,7 @@ fn t4_05_multi_track_12_track_replay_and_seek_storm() {
 
     // Replay Track 0 after LRU eviction of >10 tracks
     let p0_replay = proxy.register(&origin.url("/t405/0"), Some(total as u64), Some("audio/mp4"));
-    let replay_bytes = http_client().get(&p0_replay).send().unwrap().bytes().unwrap();
+    let replay_bytes = client.get(&p0_replay).send().unwrap().bytes().unwrap();
     assert_eq!(replay_bytes.len(), total);
     verify_slice(&replay_bytes, 0, "t4_05_replay_0");
 }
@@ -1485,11 +1512,7 @@ fn t4_06_live_youtube_kalah2_and_mangu_acceptance() {
         .and_then(|h| BgEngine::new(h.clone() as Arc<dyn JsHost>).ok())
         .map(Arc::new);
 
-    let client = reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(90))
-        .build()
-        .unwrap();
+    let client = http_client_with_token(proxy.auth_token(), Duration::from_secs(90));
 
     for (video_id, title) in [("qGXY_kO0K7Y", "Kalah 2"), ("fUdfDKyrbjk", "Mangu")] {
         let resolved: ResolvedStreams = rt.block_on(async {

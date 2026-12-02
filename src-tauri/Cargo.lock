@@ -2551,6 +2551,7 @@ dependencies = [
  "dirs 7.0.0",
  "eframe",
  "egui",
+ "getrandom 0.3.4",
  "image",
  "raw-window-handle",
  "reqwest",

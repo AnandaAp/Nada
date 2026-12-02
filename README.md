@@ -153,7 +153,7 @@ If NSIS is unavailable, the release workflow attempts installation through WinGe
 
 ### Version
 
-The current Rust package version is `0.2.2`.
+The current Rust package version is `0.2.3`.
 
 ### License
 

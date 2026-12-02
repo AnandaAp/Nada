@@ -1,6 +1,10 @@
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::fmt::Write as _;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -8,6 +12,9 @@ const BG_USER_AGENT_FALLBACK: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const VISITOR_TTL: Duration = Duration::from_secs(6 * 3600);
 const PLAYER_TTL: Duration = Duration::from_secs(6 * 3600);
+const MAX_CALLBACK_BODY_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_CALLBACK_WORKERS: usize = 16;
+const MAX_PLAYER_CACHE_BYTES: u64 = 16 * 1024 * 1024;
 
 pub trait JsHost: Send + Sync {
     fn eval_async_json(&self, script_body: &str, timeout: Duration) -> Result<Value, String>;
@@ -23,20 +30,35 @@ pub struct CallbackBridge {
     stop: Arc<AtomicBool>,
 }
 
-fn generate_bridge_token() -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::BuildHasher;
+fn generate_bridge_token() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| format!("CSPRNG error: {e}"))?;
+    let mut out = String::with_capacity(64);
+    for b in bytes {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Ok(out)
+}
 
-    static SEQ: AtomicU64 = AtomicU64::new(1);
-    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    let pid = std::process::id();
-    let a = RandomState::new().hash_one((seq, now, pid, 0x9e37_79b9_7f4a_7c15u64));
-    let b = RandomState::new().hash_one((seq, now, pid, a));
-    format!("{a:016x}{b:016x}")
+struct WorkerSlotGuard(Arc<AtomicUsize>);
+
+impl Drop for WorkerSlotGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn try_acquire_worker_slot(counter: &Arc<AtomicUsize>) -> Option<WorkerSlotGuard> {
+    let mut cur = counter.load(Ordering::Acquire);
+    loop {
+        if cur >= MAX_CALLBACK_WORKERS {
+            return None;
+        }
+        match counter.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return Some(WorkerSlotGuard(Arc::clone(counter))),
+            Err(actual) => cur = actual,
+        }
+    }
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -58,18 +80,19 @@ impl CallbackBridge {
             .to_ip()
             .ok_or_else(|| "callback server missing ip".to_string())?
             .port();
-        let token = generate_bridge_token();
+        let token = generate_bridge_token()?;
         let server = Arc::new(server);
         let pending: Arc<Mutex<HashMap<String, mpsc::Sender<String>>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let stop = Arc::new(AtomicBool::new(false));
+        let active_workers = Arc::new(AtomicUsize::new(0));
 
         let srv = server.clone();
         let pnd = pending.clone();
         let stp = stop.clone();
         let expected_token = token.clone();
         std::thread::spawn(move || {
-            for mut request in srv.incoming_requests() {
+            for request in srv.incoming_requests() {
                 if stp.load(Ordering::Acquire) {
                     break;
                 }
@@ -146,19 +169,87 @@ impl CallbackBridge {
                     continue;
                 }
 
-                let mut body = String::new();
-                let _ = request.as_reader().read_to_string(&mut body);
-                if let Some(tx) = pnd.lock().unwrap().remove(&req_id) {
-                    let _ = tx.send(body);
+                if request
+                    .body_length()
+                    .is_some_and(|len| (len as u64) > MAX_CALLBACK_BODY_BYTES)
+                {
+                    let resp = tiny_http::Response::new(
+                        tiny_http::StatusCode(413),
+                        cors_headers,
+                        std::io::Cursor::new(b"payload too large".to_vec()),
+                        Some(17),
+                        None,
+                    );
+                    let _ = request.respond(resp);
+                    continue;
                 }
-                let resp = tiny_http::Response::new(
-                    tiny_http::StatusCode(200),
-                    cors_headers,
-                    std::io::Cursor::new(b"ok".to_vec()),
-                    Some(2),
-                    None,
-                );
-                let _ = request.respond(resp);
+
+                let Some(slot_guard) = try_acquire_worker_slot(&active_workers) else {
+                    let resp = tiny_http::Response::new(
+                        tiny_http::StatusCode(503),
+                        cors_headers,
+                        std::io::Cursor::new(b"service unavailable".to_vec()),
+                        Some(19),
+                        None,
+                    );
+                    let _ = request.respond(resp);
+                    continue;
+                };
+
+                let pnd_w = Arc::clone(&pnd);
+                std::thread::spawn(move || {
+                    let _slot = slot_guard;
+                    let mut request = request;
+                    let mut raw = Vec::new();
+                    let read_res = request
+                        .as_reader()
+                        .take(MAX_CALLBACK_BODY_BYTES + 1)
+                        .read_to_end(&mut raw);
+                    if read_res.is_err() {
+                        let resp = tiny_http::Response::new(
+                            tiny_http::StatusCode(400),
+                            cors_headers,
+                            std::io::Cursor::new(b"bad request".to_vec()),
+                            Some(11),
+                            None,
+                        );
+                        let _ = request.respond(resp);
+                        return;
+                    }
+                    if (raw.len() as u64) > MAX_CALLBACK_BODY_BYTES {
+                        let resp = tiny_http::Response::new(
+                            tiny_http::StatusCode(413),
+                            cors_headers,
+                            std::io::Cursor::new(b"payload too large".to_vec()),
+                            Some(17),
+                            None,
+                        );
+                        let _ = request.respond(resp);
+                        return;
+                    }
+                    let Ok(body) = String::from_utf8(raw) else {
+                        let resp = tiny_http::Response::new(
+                            tiny_http::StatusCode(400),
+                            cors_headers,
+                            std::io::Cursor::new(b"invalid utf-8".to_vec()),
+                            Some(13),
+                            None,
+                        );
+                        let _ = request.respond(resp);
+                        return;
+                    };
+                    if let Some(tx) = pnd_w.lock().unwrap().remove(&req_id) {
+                        let _ = tx.send(body);
+                    }
+                    let resp = tiny_http::Response::new(
+                        tiny_http::StatusCode(200),
+                        cors_headers,
+                        std::io::Cursor::new(b"ok".to_vec()),
+                        Some(2),
+                        None,
+                    );
+                    let _ = request.respond(resp);
+                });
             }
         });
 
@@ -170,6 +261,10 @@ impl CallbackBridge {
             server,
             stop,
         })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
     }
 
     pub fn token(&self) -> &str {
@@ -630,7 +725,16 @@ const QUICKJS_POLYFILLS: &str = r##"
   if (!g.crypto) {
     g.crypto = {
       getRandomValues(arr) {
-        for (let i = 0; i < arr.length; i++) arr[i] = Math.floor(Math.random() * 256);
+        if (!arr || typeof arr.byteLength !== "number" || !arr.buffer) {
+          throw new TypeError("Expected TypedArray");
+        }
+        if (arr.byteLength > 65536) {
+          throw new RangeError("QuotaExceededError: max 65536 bytes");
+        }
+        if (arr.byteLength === 0) return arr;
+        const rnd = g.__nada_random_bytes(arr.byteLength);
+        const view = new Uint8Array(arr.buffer, arr.byteOffset || 0, arr.byteLength);
+        for (let i = 0; i < view.length; i++) view[i] = rnd[i];
         return arr;
       }
     };
@@ -670,7 +774,7 @@ pub struct QuickJsHost {
     tx: mpsc::Sender<QjsCmd>,
 }
 
-fn is_allowed_native_fetch_url(url: &str) -> bool {
+fn is_allowed_native_fetch_url(url: &str, bridge_port: u16) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url) else {
         return false;
     };
@@ -680,13 +784,18 @@ fn is_allowed_native_fetch_url(url: &str) -> bool {
     match parsed.scheme() {
         "http" => {
             parsed.host_str() == Some("127.0.0.1")
-                && (parsed.port().is_some() || url.starts_with("http://127.0.0.1:"))
+                && parsed.port() == Some(bridge_port)
+                && parsed.path().starts_with("/_bg/")
         }
         "https" => {
             let Some(host) = parsed.host_str() else {
                 return false;
             };
             let host = host.trim_end_matches('.');
+            if host.is_empty() || host.starts_with('[') || host.parse::<std::net::IpAddr>().is_ok()
+            {
+                return false;
+            }
             const ALLOWED_DOMAINS: [&str; 4] = [
                 "youtube.com",
                 "googlevideo.com",
@@ -694,9 +803,9 @@ fn is_allowed_native_fetch_url(url: &str) -> bool {
                 "google.com",
             ];
             ALLOWED_DOMAINS.iter().any(|domain| {
-                host == *domain
+                host.eq_ignore_ascii_case(domain)
                     || (host.len() > domain.len()
-                        && host.ends_with(domain)
+                        && host[host.len() - domain.len()..].eq_ignore_ascii_case(domain)
                         && host.as_bytes()[host.len() - domain.len() - 1] == b'.')
             })
         }
@@ -704,7 +813,11 @@ fn is_allowed_native_fetch_url(url: &str) -> bool {
     }
 }
 
-fn execute_native_fetch(client: &reqwest::blocking::Client, req_json: String) -> String {
+fn execute_native_fetch(
+    client: &reqwest::blocking::Client,
+    bridge_port: u16,
+    req_json: String,
+) -> String {
     let parsed: Value = match serde_json::from_str(&req_json) {
         Ok(v) => v,
         Err(e) => {
@@ -716,7 +829,7 @@ fn execute_native_fetch(client: &reqwest::blocking::Client, req_json: String) ->
         }
     };
     let url = parsed.get("url").and_then(Value::as_str).unwrap_or("");
-    if !is_allowed_native_fetch_url(url) {
+    if !is_allowed_native_fetch_url(url, bridge_port) {
         return serde_json::json!({
             "ok_transport": false,
             "error": format!("blocked fetch URL: {url}")
@@ -784,16 +897,25 @@ impl QuickJsHost {
                         return;
                     }
                 };
+                let bridge_port = bridge.port();
                 let http = match reqwest::blocking::Client::builder()
                     .connect_timeout(Duration::from_secs(10))
                     .timeout(Duration::from_secs(20))
-                    .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                    .redirect(reqwest::redirect::Policy::custom(move |attempt| {
                         if attempt.previous().len() >= 5 {
                             attempt.stop()
-                        } else if is_allowed_native_fetch_url(attempt.url().as_str()) {
-                            attempt.follow()
                         } else {
-                            attempt.error("blocked redirect URL")
+                            let prev_is_https = attempt
+                                .previous()
+                                .last()
+                                .is_some_and(|u| u.scheme() == "https");
+                            if (prev_is_https && attempt.url().scheme() != "https")
+                                || !is_allowed_native_fetch_url(attempt.url().as_str(), bridge_port)
+                            {
+                                attempt.error("blocked redirect URL")
+                            } else {
+                                attempt.follow()
+                            }
                         }
                     }))
                     .build()
@@ -812,6 +934,14 @@ impl QuickJsHost {
                     }
                 };
                 rt.set_max_stack_size(4 * 1024 * 1024);
+                rt.set_memory_limit(64 * 1024 * 1024);
+                let qjs_epoch = Instant::now();
+                let js_deadline_ms = Arc::new(AtomicU64::new(0));
+                let js_deadline_cb = Arc::clone(&js_deadline_ms);
+                rt.set_interrupt_handler(Some(Box::new(move || {
+                    let dl = js_deadline_cb.load(Ordering::Relaxed);
+                    dl != 0 && qjs_epoch.elapsed().as_millis() as u64 >= dl
+                })));
                 let ctx = match rquickjs::Context::full(&rt) {
                     Ok(c) => c,
                     Err(e) => {
@@ -823,12 +953,36 @@ impl QuickJsHost {
                 let poly_res: Result<(), String> = ctx.with(|ctx| {
                     let http_cl = http.clone();
                     let fetch_fn = rquickjs::Function::new(ctx.clone(), move |req_json: String| {
-                        execute_native_fetch(&http_cl, req_json)
+                        execute_native_fetch(&http_cl, bridge_port, req_json)
                     })
                     .map_err(|e| format!("QuickJS bind fetch failed: {e}"))?;
                     ctx.globals()
                         .set("__nada_native_fetch", fetch_fn)
                         .map_err(|e| format!("QuickJS set fetch failed: {e}"))?;
+                    let random_fn = rquickjs::Function::new(ctx.clone(), |len: usize| -> rquickjs::Result<Vec<u8>> {
+                        if len > 65536 {
+                            return Err(rquickjs::Error::new_from_js_message(
+                                "number",
+                                "random byte length",
+                                "requested random length exceeds 65536",
+                            ));
+                        }
+                        let mut buf = vec![0u8; len];
+                        if !buf.is_empty() {
+                            getrandom::fill(&mut buf).map_err(|_| {
+                                rquickjs::Error::new_from_js_message(
+                                    "random",
+                                    "bytes",
+                                    "CSPRNG failure",
+                                )
+                            })?;
+                        }
+                        Ok(buf)
+                    })
+                    .map_err(|e| format!("QuickJS bind random failed: {e}"))?;
+                    ctx.globals()
+                        .set("__nada_random_bytes", random_fn)
+                        .map_err(|e| format!("QuickJS set random failed: {e}"))?;
                     let mut opts = rquickjs::context::EvalOptions::default();
                     opts.strict = false;
                     ctx.eval_with_options::<(), _>(QUICKJS_POLYFILLS.as_bytes(), opts)
@@ -842,11 +996,22 @@ impl QuickJsHost {
                 }
                 let _ = init_tx.send(Ok(()));
 
+                let arm_deadline = |timeout: Duration| {
+                    let dl = qjs_epoch
+                        .elapsed()
+                        .saturating_add(timeout)
+                        .as_millis()
+                        .min(u64::MAX as u128)
+                        .max(1) as u64;
+                    js_deadline_ms.store(dl, Ordering::Release);
+                };
+
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
                         QjsCmd::EvalAsync(script_body, timeout, reply) => {
                             let (req_id, cb_url, cb_rx) = bridge.register();
                             let wrapped = wrap_async_script(&script_body, &cb_url, bridge.token());
+                            arm_deadline(timeout);
                             let eval_res: Result<(), String> = ctx.with(|ctx| {
                                 let mut opts = rquickjs::context::EvalOptions::default();
                                 opts.strict = false;
@@ -858,6 +1023,7 @@ impl QuickJsHost {
                                 .map_err(|e| format!("QuickJS async eval error: {e}"))
                             });
                             if let Err(e) = eval_res {
+                                js_deadline_ms.store(0, Ordering::Release);
                                 bridge.cancel(&req_id);
                                 let _ = reply.send(Err(e));
                                 continue;
@@ -869,22 +1035,40 @@ impl QuickJsHost {
                                     Ok(false) => {}
                                     Err(_) => {}
                                 }
-                                if let Ok(raw) = cb_rx.try_recv() {
-                                    let _ = reply.send(unwrap_callback_payload(&raw));
+                                let now = Instant::now();
+                                if now >= deadline {
+                                    if let Ok(raw) = cb_rx.try_recv() {
+                                        let _ = reply.send(unwrap_callback_payload(&raw));
+                                    } else {
+                                        bridge.cancel(&req_id);
+                                        let _ = reply.send(Err(
+                                            "QuickJS async callback timed out".to_string(),
+                                        ));
+                                    }
                                     break;
                                 }
-                                if Instant::now() >= deadline {
-                                    bridge.cancel(&req_id);
-                                    let _ = reply.send(Err(
-                                        "QuickJS async callback timed out".to_string(),
-                                    ));
-                                    break;
+                                let remaining = deadline.saturating_duration_since(now);
+                                match cb_rx.recv_timeout(remaining.min(Duration::from_millis(50))) {
+                                    Ok(raw) => {
+                                        let _ = reply.send(unwrap_callback_payload(&raw));
+                                        break;
+                                    }
+                                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                                        bridge.cancel(&req_id);
+                                        let _ = reply.send(Err(
+                                            "QuickJS async callback channel disconnected"
+                                                .to_string(),
+                                        ));
+                                        break;
+                                    }
                                 }
-                                std::thread::sleep(Duration::from_millis(5));
                             }
+                            js_deadline_ms.store(0, Ordering::Release);
                         }
-                        QjsCmd::EvalSync(expr, _timeout, reply) => {
+                        QjsCmd::EvalSync(expr, timeout, reply) => {
                             let wrapped = format!("JSON.stringify({expr})");
+                            arm_deadline(timeout);
                             let res: Result<Value, String> = ctx.with(|ctx| {
                                 let mut opts = rquickjs::context::EvalOptions::default();
                                 opts.strict = false;
@@ -894,6 +1078,7 @@ impl QuickJsHost {
                                 parse_sync_json_result(&s)
                             });
                             while let Ok(true) = rt.execute_pending_job() {}
+                            js_deadline_ms.store(0, Ordering::Release);
                             let _ = reply.send(res);
                         }
                     }
@@ -939,10 +1124,12 @@ mod win_webview2 {
     use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
-        RegisterClassW, TranslateMessage, MSG, PM_REMOVE, WNDCLASSW, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_POPUP,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+        PeekMessageW, PostMessageW, RegisterClassW, TranslateMessage, MSG, PM_REMOVE, WM_APP,
+        WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
     };
+
+    const WM_NADA_CMD: u32 = WM_APP + 1;
 
     struct RawHwnd(isize);
 
@@ -1024,13 +1211,25 @@ mod win_webview2 {
     }
 
     pub struct WebView2JsHost {
-        tx: mpsc::Sender<QjsCmd>,
+        tx: Option<mpsc::Sender<QjsCmd>>,
+        hwnd: isize,
+    }
+
+    impl Drop for WebView2JsHost {
+        fn drop(&mut self) {
+            drop(self.tx.take());
+            if self.hwnd != 0 {
+                unsafe {
+                    PostMessageW(self.hwnd as *mut core::ffi::c_void, WM_NADA_CMD, 0, 0);
+                }
+            }
+        }
     }
 
     impl WebView2JsHost {
         pub fn start(data_dir: PathBuf) -> Result<Self, String> {
             let (tx, rx) = mpsc::channel::<QjsCmd>();
-            let (init_tx, init_rx) = mpsc::channel::<Result<(), String>>();
+            let (init_tx, init_rx) = mpsc::channel::<Result<isize, String>>();
 
             std::thread::Builder::new()
                 .name("nada-webview2-host".to_string())
@@ -1095,6 +1294,8 @@ mod win_webview2 {
                     let webview = match wry::WebViewBuilder::new_with_web_context(&mut web_ctx)
                         .with_url("https://www.youtube.com/robots.txt")
                         .with_visible(false)
+                        .with_navigation_handler(|url| url == "https://www.youtube.com/robots.txt")
+                        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
                         .with_on_page_load_handler(move |ev, url| {
                             if matches!(ev, wry::PageLoadEvent::Finished)
                                 && url.contains("youtube.com")
@@ -1112,7 +1313,7 @@ mod win_webview2 {
                         }
                     };
 
-                    let _ = init_tx.send(Ok(()));
+                    let _ = init_tx.send(Ok(hwnd as isize));
 
                     loop {
                         pump_messages();
@@ -1189,7 +1390,17 @@ mod win_webview2 {
                                 }
                             }
                             Err(mpsc::TryRecvError::Empty) => {
-                                std::thread::sleep(Duration::from_millis(5));
+                                let mut msg: MSG = unsafe { std::mem::zeroed() };
+                                let gm = unsafe {
+                                    GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0)
+                                };
+                                if gm <= 0 {
+                                    break;
+                                }
+                                unsafe {
+                                    TranslateMessage(&msg);
+                                    DispatchMessageW(&msg);
+                                }
                             }
                             Err(mpsc::TryRecvError::Disconnected) => break,
                         }
@@ -1202,20 +1413,29 @@ mod win_webview2 {
                 })
                 .map_err(|e| format!("failed to spawn WebView2 host thread: {e}"))?;
 
-            init_rx
+            let hwnd = init_rx
                 .recv_timeout(Duration::from_secs(15))
                 .map_err(|e| format!("WebView2 host init timeout: {e}"))??;
 
-            Ok(Self { tx })
+            Ok(Self {
+                tx: Some(tx),
+                hwnd,
+            })
         }
     }
 
     impl JsHost for WebView2JsHost {
         fn eval_async_json(&self, script_body: &str, timeout: Duration) -> Result<Value, String> {
             let (reply_tx, reply_rx) = mpsc::channel();
-            self.tx
-                .send(QjsCmd::EvalAsync(script_body.to_string(), timeout, reply_tx))
+            let tx = self
+                .tx
+                .as_ref()
+                .ok_or_else(|| "WebView2JsHost stopped".to_string())?;
+            tx.send(QjsCmd::EvalAsync(script_body.to_string(), timeout, reply_tx))
                 .map_err(|e| format!("WebView2JsHost send failed: {e}"))?;
+            unsafe {
+                PostMessageW(self.hwnd as *mut core::ffi::c_void, WM_NADA_CMD, 0, 0);
+            }
             reply_rx
                 .recv_timeout(timeout + Duration::from_secs(35))
                 .map_err(|e| format!("WebView2JsHost async recv timeout: {e}"))?
@@ -1223,9 +1443,15 @@ mod win_webview2 {
 
         fn eval_sync_json(&self, expr: &str, timeout: Duration) -> Result<Value, String> {
             let (reply_tx, reply_rx) = mpsc::channel();
-            self.tx
-                .send(QjsCmd::EvalSync(expr.to_string(), timeout, reply_tx))
+            let tx = self
+                .tx
+                .as_ref()
+                .ok_or_else(|| "WebView2JsHost stopped".to_string())?;
+            tx.send(QjsCmd::EvalSync(expr.to_string(), timeout, reply_tx))
                 .map_err(|e| format!("WebView2JsHost send failed: {e}"))?;
+            unsafe {
+                PostMessageW(self.hwnd as *mut core::ffi::c_void, WM_NADA_CMD, 0, 0);
+            }
             reply_rx
                 .recv_timeout(timeout + Duration::from_secs(35))
                 .map_err(|e| format!("WebView2JsHost sync recv timeout: {e}"))?
@@ -1264,6 +1490,77 @@ struct PlayerMeta {
     fetched_at: Instant,
 }
 
+#[derive(Serialize, Deserialize)]
+struct DiskPlayerCache {
+    hash: String,
+    sts: u64,
+    patched_js: String,
+}
+
+fn is_valid_player_hash(hash: &str) -> bool {
+    (4..=64).contains(&hash.len())
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn load_disk_player_cache(storage_dir: &Path) -> Option<DiskPlayerCache> {
+    let path = storage_dir.join("player_cache.json");
+    let file = std::fs::File::open(&path).ok()?;
+    if let Ok(meta) = file.metadata() {
+        if meta.len() > MAX_PLAYER_CACHE_BYTES {
+            return None;
+        }
+    }
+    let mut raw = Vec::new();
+    file.take(MAX_PLAYER_CACHE_BYTES + 1)
+        .read_to_end(&mut raw)
+        .ok()?;
+    if (raw.len() as u64) > MAX_PLAYER_CACHE_BYTES {
+        return None;
+    }
+    let parsed: DiskPlayerCache = serde_json::from_slice(&raw).ok()?;
+    if !is_valid_player_hash(&parsed.hash) || parsed.sts == 0 || parsed.patched_js.is_empty() {
+        return None;
+    }
+    Some(parsed)
+}
+
+fn save_disk_player_cache(storage_dir: &Path, cache: &DiskPlayerCache) {
+    use std::io::Write;
+    if !is_valid_player_hash(&cache.hash) || cache.sts == 0 || cache.patched_js.is_empty() {
+        return;
+    }
+    if std::fs::create_dir_all(storage_dir).is_err() {
+        return;
+    }
+    let Ok(bytes) = serde_json::to_vec(cache) else {
+        return;
+    };
+    if (bytes.len() as u64) > MAX_PLAYER_CACHE_BYTES {
+        return;
+    }
+    let tmp_path = storage_dir.join(format!("player_cache.json.tmp.{}", std::process::id()));
+    let target_path = storage_dir.join("player_cache.json");
+    let wrote = (|| -> std::io::Result<()> {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&tmp_path)?;
+        f.write_all(&bytes)?;
+        f.flush()?;
+        Ok(())
+    })();
+    if wrote.is_ok() {
+        if std::fs::rename(&tmp_path, &target_path).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+    } else {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+}
+
 struct BgState {
     user_agent: Option<String>,
     visitor_data: Option<(String, Instant)>,
@@ -1274,6 +1571,7 @@ struct BgState {
 pub struct BgEngine {
     host: Arc<dyn JsHost>,
     http: reqwest::Client,
+    storage_dir: Option<PathBuf>,
     state: tokio::sync::Mutex<BgState>,
 }
 
@@ -1302,6 +1600,13 @@ where
 
 impl BgEngine {
     pub fn new(host: Arc<dyn JsHost>) -> Result<Self, String> {
+        Self::with_storage_dir(host, None)
+    }
+
+    pub fn with_storage_dir(
+        host: Arc<dyn JsHost>,
+        storage_dir: Option<PathBuf>,
+    ) -> Result<Self, String> {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(20))
@@ -1311,6 +1616,7 @@ impl BgEngine {
         Ok(Self {
             host,
             http,
+            storage_dir,
             state: tokio::sync::Mutex::new(BgState {
                 user_agent: None,
                 visitor_data: None,
@@ -1448,16 +1754,16 @@ return { ua: navigator.userAgent, ttl: Number(gJson[1] || 43200) };
         Ok(())
     }
 
-    async fn ensure_visitor_data_locked(&self, st: &mut BgState) -> Result<String, String> {
-        if let Some((vd, fetched)) = &st.visitor_data {
+    async fn fetch_visitor_data_if_needed(
+        &self,
+        ua: &str,
+        cached: Option<(String, Instant)>,
+    ) -> Result<(String, Instant), String> {
+        if let Some((vd, fetched)) = cached {
             if fetched.elapsed() < VISITOR_TTL && !vd.is_empty() {
-                return Ok(vd.clone());
+                return Ok((vd, fetched));
             }
         }
-        let ua = st
-            .user_agent
-            .as_deref()
-            .unwrap_or(BG_USER_AGENT_FALLBACK);
         let payload = serde_json::json!({
             "context": {
                 "client": {
@@ -1491,20 +1797,31 @@ return { ua: navigator.userAgent, ttl: Number(gJson[1] || 43200) };
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "visitor_id response missing visitorData".to_string())?
             .to_string();
-        st.visitor_data = Some((vd.clone(), Instant::now()));
-        Ok(vd)
+        Ok((vd, Instant::now()))
     }
 
-    async fn ensure_player_locked(&self, st: &mut BgState) -> Result<u64, String> {
-        if let Some(meta) = &st.player {
+    async fn install_patched_player(&self, patched: &str) -> Result<bool, String> {
+        let patched_json =
+            serde_json::to_string(patched).map_err(|e| format!("base.js encode error: {e}"))?;
+        let eval_script = format!(
+            "(0, eval)({patched_json}); return {{ ready: Boolean(window._yt_player && typeof window._yt_player.__nada_deobf === 'function') }};"
+        );
+        let res = self
+            .eval_async(&eval_script, Duration::from_secs(20))
+            .await?;
+        Ok(res.get("ready").and_then(Value::as_bool).unwrap_or(false))
+    }
+
+    async fn fetch_player_if_needed(
+        &self,
+        ua: &str,
+        cached: Option<PlayerMeta>,
+    ) -> Result<PlayerMeta, String> {
+        if let Some(meta) = &cached {
             if meta.fetched_at.elapsed() < PLAYER_TTL {
-                return Ok(meta.sts);
+                return Ok(meta.clone());
             }
         }
-        let ua = st
-            .user_agent
-            .as_deref()
-            .unwrap_or(BG_USER_AGENT_FALLBACK);
         let iframe_resp = send_with_transient_retry(|| {
             self.http
                 .get("https://www.youtube.com/iframe_api")
@@ -1522,15 +1839,30 @@ return { ua: navigator.userAgent, ttl: Number(gJson[1] || 43200) };
         let hash = extract_player_hash(&iframe_js)
             .ok_or_else(|| "failed to parse player hash from iframe_api".to_string())?;
 
-        if let Some(meta) = &st.player {
+        if let Some(meta) = cached {
             if meta.hash == hash {
-                let sts = meta.sts;
-                st.player = Some(PlayerMeta {
+                return Ok(PlayerMeta {
                     hash,
-                    sts,
+                    sts: meta.sts,
                     fetched_at: Instant::now(),
                 });
-                return Ok(sts);
+            }
+        }
+
+        if let Some(dir) = self.storage_dir.as_deref() {
+            if let Some(disk_cache) = load_disk_player_cache(dir) {
+                if disk_cache.hash == hash
+                    && self
+                        .install_patched_player(&disk_cache.patched_js)
+                        .await
+                        .unwrap_or(false)
+                {
+                    return Ok(PlayerMeta {
+                        hash,
+                        sts: disk_cache.sts,
+                        fetched_at: Instant::now(),
+                    });
+                }
             }
         }
 
@@ -1554,24 +1886,24 @@ return { ua: navigator.userAgent, ttl: Number(gJson[1] || 43200) };
             .map_err(|e| format!("base.js body failed: {e}"))?;
 
         let (patched, sts) = patch_base_js(&base_js)?;
-        let patched_json =
-            serde_json::to_string(&patched).map_err(|e| format!("base.js encode error: {e}"))?;
-        let eval_script = format!(
-            "(0, eval)({patched_json}); return {{ ready: Boolean(window._yt_player && typeof window._yt_player.__nada_deobf === 'function') }};"
-        );
-        let res = self
-            .eval_async(&eval_script, Duration::from_secs(20))
-            .await?;
-        let ready = res.get("ready").and_then(Value::as_bool).unwrap_or(false);
-        if !ready {
+        if !self.install_patched_player(&patched).await? {
             return Err("base.js evaluated but __nada_deobf was not installed".to_string());
         }
-        st.player = Some(PlayerMeta {
+        if let Some(dir) = self.storage_dir.as_deref() {
+            save_disk_player_cache(
+                dir,
+                &DiskPlayerCache {
+                    hash: hash.clone(),
+                    sts,
+                    patched_js: patched,
+                },
+            );
+        }
+        Ok(PlayerMeta {
             hash,
             sts,
             fetched_at: Instant::now(),
-        });
-        Ok(sts)
+        })
     }
 
     async fn mint_pot_locked(&self, ident: &str) -> Result<String, String> {
@@ -1603,16 +1935,36 @@ throw new Error("missing __nada_minter and __nada_fallback_pot");
     pub async fn ensure_initialized(&self) -> Result<(), String> {
         let mut st = self.state.lock().await;
         self.ensure_botguard_locked(&mut st, false).await?;
-        self.ensure_visitor_data_locked(&mut st).await?;
-        self.ensure_player_locked(&mut st).await?;
+        let ua = st
+            .user_agent
+            .as_deref()
+            .unwrap_or(BG_USER_AGENT_FALLBACK)
+            .to_string();
+        let (vd, player) = tokio::try_join!(
+            self.fetch_visitor_data_if_needed(&ua, st.visitor_data.clone()),
+            self.fetch_player_if_needed(&ua, st.player.clone()),
+        )?;
+        st.visitor_data = Some(vd);
+        st.player = Some(player);
         Ok(())
     }
 
     pub async fn prepare_for_video(&self, video_id: &str) -> Result<VideoContext, String> {
         let mut st = self.state.lock().await;
         self.ensure_botguard_locked(&mut st, false).await?;
-        let visitor_data = self.ensure_visitor_data_locked(&mut st).await?;
-        let sts = self.ensure_player_locked(&mut st).await?;
+        let ua = st
+            .user_agent
+            .as_deref()
+            .unwrap_or(BG_USER_AGENT_FALLBACK)
+            .to_string();
+        let (vd, player) = tokio::try_join!(
+            self.fetch_visitor_data_if_needed(&ua, st.visitor_data.clone()),
+            self.fetch_player_if_needed(&ua, st.player.clone()),
+        )?;
+        let visitor_data = vd.0.clone();
+        let sts = player.sts;
+        st.visitor_data = Some(vd);
+        st.player = Some(player);
         let content_pot = match self.mint_pot_locked(video_id).await {
             Ok(p) => p,
             Err(_) => {
@@ -1654,7 +2006,13 @@ throw new Error("missing __nada_minter and __nada_fallback_pot");
         let mut val = self.eval_sync(&expr, Duration::from_secs(10)).await?;
         if val.get("error").and_then(Value::as_str) == Some("missing __nada_deobf") {
             st.player = None;
-            self.ensure_player_locked(&mut st).await?;
+            let ua = st
+                .user_agent
+                .as_deref()
+                .unwrap_or(BG_USER_AGENT_FALLBACK)
+                .to_string();
+            let player = self.fetch_player_if_needed(&ua, None).await?;
+            st.player = Some(player);
             val = self.eval_sync(&expr, Duration::from_secs(10)).await?;
         }
         if let Some(err) = val.get("error").and_then(Value::as_str) {
@@ -1936,26 +2294,41 @@ fn resolve_jnn_api_key() -> Result<String, String> {
             return Ok(trimmed.to_string());
         }
     }
-    for candidate in [".env", "../.env"] {
-        if let Some(val) = read_jnn_key_from_env_file(std::path::Path::new(candidate)) {
+    #[cfg(not(debug_assertions))]
+    {
+        if let Some(val) = option_env!("NADA_JNN_KEY") {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Ok(trimmed.to_string());
+            }
+        }
+        let storage_env = crate::resolve_storage_dir().join(".env");
+        if let Some(val) = read_jnn_key_from_env_file(&storage_env) {
             return Ok(val);
         }
     }
     #[cfg(debug_assertions)]
-    if let Some(manifest_dir) = option_env!("CARGO_MANIFEST_DIR") {
-        if let Some(repo_env) = std::path::Path::new(manifest_dir)
-            .parent()
-            .map(|p| p.join(".env"))
-        {
-            if let Some(val) = read_jnn_key_from_env_file(&repo_env) {
+    {
+        for candidate in [".env", "../.env"] {
+            if let Some(val) = read_jnn_key_from_env_file(std::path::Path::new(candidate)) {
                 return Ok(val);
             }
         }
-    }
-    if let Some(val) = option_env!("NADA_JNN_KEY") {
-        let trimmed = val.trim();
-        if !trimmed.is_empty() {
-            return Ok(trimmed.to_string());
+        if let Some(manifest_dir) = option_env!("CARGO_MANIFEST_DIR") {
+            if let Some(repo_env) = std::path::Path::new(manifest_dir)
+                .parent()
+                .map(|p| p.join(".env"))
+            {
+                if let Some(val) = read_jnn_key_from_env_file(&repo_env) {
+                    return Ok(val);
+                }
+            }
+        }
+        if let Some(val) = option_env!("NADA_JNN_KEY") {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Ok(trimmed.to_string());
+            }
         }
     }
     Err("NADA_JNN_KEY is not set (configure it in .env or environment)".to_string())
@@ -2208,20 +2581,52 @@ if(m.url){b=c?Nf(7,m.url):m.url;var d=new jG(b);d.get('alr')||d.set('alr','yes')
     }
 
     #[test]
+    fn quickjs_host_interrupts_infinite_loop() {
+        let host = QuickJsHost::start().unwrap();
+        let sync_err = host
+            .eval_sync_json("(() => { while (true) {} })()", Duration::from_millis(120))
+            .unwrap_err();
+        assert!(
+            sync_err.contains("QuickJS sync eval error"),
+            "unexpected sync err: {sync_err}"
+        );
+
+        let async_err = host
+            .eval_async_json("while (true) {} return 1;", Duration::from_millis(120))
+            .unwrap_err();
+        assert!(
+            async_err.contains("QuickJS async eval error")
+                || async_err.contains("timed out"),
+            "unexpected async err: {async_err}"
+        );
+
+        // Runtime remains usable for subsequent evaluations after interrupt
+        let ok = host
+            .eval_sync_json("1 + 2", Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(ok, 3);
+    }
+
+    #[test]
     fn execute_native_fetch_allows_only_bridge_and_google_https_hosts() {
         let client = reqwest::blocking::Client::new();
+        let bridge_port = 12345u16;
         for bad in [
             "https://evil.com/steal",
             "http://www.youtube.com/api/jnn/v1/Create",
             "http://169.254.169.254/latest/meta-data/",
             "http://127.0.0.1:8080@evil.com/_bg/1",
             "http://127.0.0.1/_bg/1",
+            "http://127.0.0.1:9999/_bg/1",
+            "http://127.0.0.1:12345/other",
+            "https://127.0.0.1:12345/_bg/1",
             "https://notyoutube.com/api",
             "https://youtube.com.evil.com/api",
             "file:///C:/Windows/win.ini",
         ] {
             let req = serde_json::json!({ "url": bad, "method": "GET" }).to_string();
-            let resp: Value = serde_json::from_str(&execute_native_fetch(&client, req)).unwrap();
+            let resp: Value =
+                serde_json::from_str(&execute_native_fetch(&client, bridge_port, req)).unwrap();
             assert_eq!(resp["ok_transport"], false, "expected block for {bad}");
         }
 
@@ -2233,9 +2638,96 @@ if(m.url){b=c?Nf(7,m.url):m.url;var d=new jG(b);d.get('alr')||d.set('alr','yes')
             "https://accounts.google.com/",
         ] {
             assert!(
-                is_allowed_native_fetch_url(good),
+                is_allowed_native_fetch_url(good, bridge_port),
                 "expected allow for {good}"
             );
         }
+    }
+
+    #[test]
+    fn callback_bridge_rejects_oversized_body_with_413() {
+        let bridge = CallbackBridge::start().unwrap();
+        assert_eq!(bridge.token().len(), 64);
+        let (_id, url, rx) = bridge.register();
+        let client = reqwest::blocking::Client::new();
+
+        let oversized = vec![b'a'; (MAX_CALLBACK_BODY_BYTES as usize) + 1];
+        let resp = client
+            .post(&url)
+            .header("X-Nada-Cb-Token", bridge.token())
+            .body(oversized)
+            .send()
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(rx.try_recv().is_err());
+
+        // Also verify streaming/chunked body exceeding limit without Content-Length returns 413
+        let oversized_stream = vec![b'b'; (MAX_CALLBACK_BODY_BYTES as usize) + 128];
+        let resp_chunked = client
+            .post(&url)
+            .header("X-Nada-Cb-Token", bridge.token())
+            .body(reqwest::blocking::Body::new(std::io::Cursor::new(
+                oversized_stream,
+            )))
+            .send()
+            .unwrap();
+        assert_eq!(resp_chunked.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn quickjs_crypto_get_random_values_fills_uint8_array() {
+        let host = QuickJsHost::start().unwrap();
+        let val = host
+            .eval_sync_json(
+                r#"(() => {
+                    const a = new Uint8Array(32);
+                    const ret = crypto.getRandomValues(a);
+                    const b = new Uint8Array(32);
+                    crypto.getRandomValues(b);
+                    let anyNonZero = false;
+                    let differs = false;
+                    for (let i = 0; i < 32; i++) {
+                        if (a[i] !== 0) anyNonZero = true;
+                        if (a[i] !== b[i]) differs = true;
+                    }
+                    let threw = false;
+                    try { crypto.getRandomValues(new Uint8Array(65537)); } catch (_) { threw = true; }
+                    return { sameRef: ret === a, len: a.length, anyNonZero, differs, threw };
+                })()"#,
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        assert_eq!(val["sameRef"], true);
+        assert_eq!(val["len"], 32);
+        assert_eq!(val["anyNonZero"], true);
+        assert_eq!(val["differs"], true);
+        assert_eq!(val["threw"], true);
+    }
+
+    #[test]
+    fn disk_player_cache_roundtrip_and_validation() {
+        let dir = std::env::temp_dir().join(format!("nada-pcache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = DiskPlayerCache {
+            hash: "b485e332".to_string(),
+            sts: 20779,
+            patched_js: "var _yt_player={};".to_string(),
+        };
+        save_disk_player_cache(&dir, &cache);
+        let loaded = load_disk_player_cache(&dir).expect("cache should load");
+        assert_eq!(loaded.hash, "b485e332");
+        assert_eq!(loaded.sts, 20779);
+        assert_eq!(loaded.patched_js, "var _yt_player={};");
+
+        // Invalid hash rejected
+        std::fs::write(
+            dir.join("player_cache.json"),
+            r#"{"hash":"../bad","sts":20779,"patched_js":"x"}"#,
+        )
+        .unwrap();
+        assert!(load_disk_player_cache(&dir).is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

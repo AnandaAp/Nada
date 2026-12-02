@@ -41,13 +41,21 @@ pub struct HttpRangeSource {
 }
 
 impl HttpRangeSource {
+    #[allow(dead_code)]
     pub fn open(url: &str, cancel: Arc<AtomicBool>) -> Result<Self, String> {
         let client = reqwest::blocking::Client::builder()
             .connect_timeout(Duration::from_secs(6))
             .timeout(Duration::from_secs(15))
             .build()
             .map_err(|e| format!("http client build failed: {e}"))?;
+        Self::open_with_client(client, url, cancel)
+    }
 
+    pub fn open_with_client(
+        client: reqwest::blocking::Client,
+        url: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Self, String> {
         let end = (WINDOW_SIZE as u64).saturating_sub(1);
         let resp = client
             .get(url)
@@ -226,11 +234,12 @@ fn build_probe() -> Probe {
 }
 
 fn open_format_reader(
+    client: &reqwest::blocking::Client,
     url: &str,
     mime: &str,
     cancel: Arc<AtomicBool>,
 ) -> Result<Box<dyn FormatReader>, String> {
-    let source = HttpRangeSource::open(url, cancel)?;
+    let source = HttpRangeSource::open_with_client(client.clone(), url, cancel)?;
     let mss = MediaSourceStream::new(Box::new(source), Default::default());
     let mut hint = Hint::new();
     let clean_mime = mime.split(';').next().unwrap_or("").trim();
@@ -279,26 +288,85 @@ pub fn yuv_frame_to_rgba(frame: &H264Frame) -> (u32, u32, Vec<u8>) {
     let mut rgba = vec![255u8; w * h * 4];
 
     if frame.bit_depth <= 8 {
-        for y in 0..h {
-            let cy = y >> shift_y;
-            let y_row = y * w;
-            let c_row = cy * cw;
-            for x in 0..w {
-                let cx = x >> 1;
-                let yv = *frame.y.get(y_row + x).unwrap_or(&16) as i32;
-                let uv = *frame.u.get(c_row + cx).unwrap_or(&128) as i32 - 128;
-                let vv = *frame.v.get(c_row + cx).unwrap_or(&128) as i32 - 128;
+        let required_y = w.saturating_mul(h);
+        let required_c = if w == 0 || h == 0 {
+            0
+        } else {
+            ((h - 1) >> shift_y)
+                .saturating_mul(cw)
+                .saturating_add((w - 1) >> 1)
+                .saturating_add(1)
+        };
+        if w > 0
+            && h > 0
+            && frame.y.len() >= required_y
+            && frame.u.len() >= required_c
+            && frame.v.len() >= required_c
+        {
+            let c_row_len = ((w - 1) >> 1) + 1;
+            for (y, rgba_row) in rgba.chunks_exact_mut(w * 4).enumerate() {
+                let cy = y >> shift_y;
+                let y_row = &frame.y[y * w..(y + 1) * w];
+                let c_off = cy * cw;
+                let u_row = &frame.u[c_off..c_off + c_row_len];
+                let v_row = &frame.v[c_off..c_off + c_row_len];
 
-                // BT.709 limited-range integer approximation
-                let c = (yv - 16).max(0) * 298;
-                let r = ((c + 459 * vv + 128) >> 8).clamp(0, 255) as u8;
-                let g = ((c - 55 * uv - 136 * vv + 128) >> 8).clamp(0, 255) as u8;
-                let b = ((c + 541 * uv + 128) >> 8).clamp(0, 255) as u8;
+                let mut pair_chunks = rgba_row.chunks_exact_mut(8);
+                let mut y_pairs = y_row.chunks_exact(2);
+                for (((out, yp), &u_raw), &v_raw) in pair_chunks
+                    .by_ref()
+                    .zip(y_pairs.by_ref())
+                    .zip(u_row.iter())
+                    .zip(v_row.iter())
+                {
+                    let uv = u_raw as i32 - 128;
+                    let vv = v_raw as i32 - 128;
+                    let r_chr = 459 * vv + 128;
+                    let g_chr = -55 * uv - 136 * vv + 128;
+                    let b_chr = 541 * uv + 128;
 
-                let out = (y_row + x) * 4;
-                rgba[out] = r;
-                rgba[out + 1] = g;
-                rgba[out + 2] = b;
+                    let c0 = (yp[0] as i32 - 16).max(0) * 298;
+                    out[0] = ((c0 + r_chr) >> 8).clamp(0, 255) as u8;
+                    out[1] = ((c0 + g_chr) >> 8).clamp(0, 255) as u8;
+                    out[2] = ((c0 + b_chr) >> 8).clamp(0, 255) as u8;
+
+                    let c1 = (yp[1] as i32 - 16).max(0) * 298;
+                    out[4] = ((c1 + r_chr) >> 8).clamp(0, 255) as u8;
+                    out[5] = ((c1 + g_chr) >> 8).clamp(0, 255) as u8;
+                    out[6] = ((c1 + b_chr) >> 8).clamp(0, 255) as u8;
+                }
+                if let Some(&y_last) = y_pairs.remainder().first() {
+                    let out = pair_chunks.into_remainder();
+                    let uv = u_row[w >> 1] as i32 - 128;
+                    let vv = v_row[w >> 1] as i32 - 128;
+                    let c = (y_last as i32 - 16).max(0) * 298;
+                    out[0] = ((c + 459 * vv + 128) >> 8).clamp(0, 255) as u8;
+                    out[1] = ((c - 55 * uv - 136 * vv + 128) >> 8).clamp(0, 255) as u8;
+                    out[2] = ((c + 541 * uv + 128) >> 8).clamp(0, 255) as u8;
+                }
+            }
+        } else {
+            for y in 0..h {
+                let cy = y >> shift_y;
+                let y_row = y * w;
+                let c_row = cy * cw;
+                for x in 0..w {
+                    let cx = x >> 1;
+                    let yv = *frame.y.get(y_row + x).unwrap_or(&16) as i32;
+                    let uv = *frame.u.get(c_row + cx).unwrap_or(&128) as i32 - 128;
+                    let vv = *frame.v.get(c_row + cx).unwrap_or(&128) as i32 - 128;
+
+                    // BT.709 limited-range integer approximation
+                    let c = (yv - 16).max(0) * 298;
+                    let r = ((c + 459 * vv + 128) >> 8).clamp(0, 255) as u8;
+                    let g = ((c - 55 * uv - 136 * vv + 128) >> 8).clamp(0, 255) as u8;
+                    let b = ((c + 541 * uv + 128) >> 8).clamp(0, 255) as u8;
+
+                    let out = (y_row + x) * 4;
+                    rgba[out] = r;
+                    rgba[out + 1] = g;
+                    rgba[out + 2] = b;
+                }
             }
         }
     } else {
@@ -369,6 +437,7 @@ enum EngineCmd {
     SetPaused(bool),
     Seek(f64),
     SetVolume(f32),
+    SetVideoEnabled(bool),
     Stop,
 }
 
@@ -379,7 +448,7 @@ pub struct MediaEngine {
 }
 
 impl MediaEngine {
-    pub fn start(repaint: Option<Arc<dyn Fn() + Send + Sync>>) -> Self {
+    pub fn start(repaint: Option<Arc<dyn Fn() + Send + Sync>>, proxy_token: String) -> Self {
         let (cmd_tx, cmd_rx) = mpsc::channel::<EngineCmd>();
         let shared = Arc::new(Mutex::new(MediaSnapshot::default()));
         let active_cancel = Arc::new(Mutex::new(Arc::new(AtomicBool::new(false))));
@@ -390,7 +459,7 @@ impl MediaEngine {
         std::thread::Builder::new()
             .name("nada-media-coordinator".to_string())
             .spawn(move || {
-                run_media_coordinator(cmd_rx, shared_bg, cancel_bg, repaint);
+                run_media_coordinator(cmd_rx, shared_bg, cancel_bg, repaint, proxy_token);
             })
             .expect("failed to spawn media coordinator thread");
 
@@ -435,6 +504,10 @@ impl MediaEngine {
         let _ = self.cmd_tx.send(EngineCmd::SetVolume(vol.clamp(0.0, 1.0)));
     }
 
+    pub fn set_video_enabled(&self, enabled: bool) {
+        let _ = self.cmd_tx.send(EngineCmd::SetVideoEnabled(enabled));
+    }
+
     pub fn stop(&self) {
         self.active_cancel
             .lock()
@@ -450,6 +523,7 @@ impl MediaEngine {
 
 struct ActiveWorker {
     cancel: Arc<AtomicBool>,
+    video_cancel: Arc<AtomicBool>,
     seek_tx: mpsc::Sender<f64>,
     pause_flag: Arc<AtomicBool>,
 }
@@ -465,7 +539,25 @@ fn run_media_coordinator(
     shared: Arc<Mutex<MediaSnapshot>>,
     cancel_slot: Arc<Mutex<Arc<AtomicBool>>>,
     repaint: Option<Arc<dyn Fn() + Send + Sync>>,
+    proxy_token: String,
 ) {
+    let mut default_headers = reqwest::header::HeaderMap::new();
+    if !proxy_token.is_empty() {
+        if let Ok(mut val) = reqwest::header::HeaderValue::from_str(&proxy_token) {
+            val.set_sensitive(true);
+            default_headers.insert(
+                reqwest::header::HeaderName::from_static("x-nada-proxy-token"),
+                val,
+            );
+        }
+    }
+    let http_client = reqwest::blocking::Client::builder()
+        .default_headers(default_headers)
+        .connect_timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(15))
+        .build()
+        .expect("failed to build shared media HTTP client");
+
     let mut sink_opt: Option<MixerDeviceSink> = DeviceSinkBuilder::open_default_sink().ok();
     let mut player_opt: Option<Arc<Player>> = sink_opt
         .as_ref()
@@ -482,6 +574,7 @@ fn run_media_coordinator(
             EngineCmd::Play(req) => {
                 if let Some(prev) = active.take() {
                     prev.cancel.store(true, Ordering::Release);
+                    prev.video_cancel.store(true, Ordering::Release);
                 }
                 if sink_opt.is_none() {
                     sink_opt = DeviceSinkBuilder::open_default_sink().ok();
@@ -499,12 +592,14 @@ fn run_media_coordinator(
                 }
 
                 let cancel = cancel_slot.lock().unwrap().clone();
+                let video_cancel = Arc::new(AtomicBool::new(!req.want_video));
                 let (seek_tx, seek_rx) = mpsc::channel::<f64>();
                 let pause_flag = Arc::new(AtomicBool::new(!req.autoplay));
                 let clock = Arc::new(AudioClock::new(req.start_pos_secs));
 
                 active = Some(ActiveWorker {
                     cancel: cancel.clone(),
+                    video_cancel: video_cancel.clone(),
                     seek_tx,
                     pause_flag: pause_flag.clone(),
                 });
@@ -512,17 +607,20 @@ fn run_media_coordinator(
                 let player_clone = player_opt.clone();
                 let shared_clone = shared.clone();
                 let repaint_clone = repaint.clone();
+                let client_clone = http_client.clone();
 
                 std::thread::Builder::new()
                     .name(format!("nada-decode-{}", req.session_id))
                     .spawn(move || {
                         run_playback_session(
                             req,
+                            client_clone,
                             player_clone,
                             clock,
                             pause_flag,
                             seek_rx,
                             cancel,
+                            video_cancel,
                             shared_clone,
                             repaint_clone,
                         );
@@ -563,9 +661,23 @@ fn run_media_coordinator(
                     p.set_volume(volume);
                 }
             }
+            EngineCmd::SetVideoEnabled(enabled) => {
+                if !enabled {
+                    if let Some(w) = &active {
+                        w.video_cancel.store(true, Ordering::Release);
+                    }
+                    {
+                        let mut snap = shared.lock().unwrap();
+                        snap.video_active = false;
+                        snap.latest_frame = None;
+                    }
+                    notify_ui(&repaint);
+                }
+            }
             EngineCmd::Stop => {
                 if let Some(prev) = active.take() {
                     prev.cancel.store(true, Ordering::Release);
+                    prev.video_cancel.store(true, Ordering::Release);
                 }
                 if let Some(p) = &player_opt {
                     p.clear();
@@ -793,16 +905,27 @@ fn select_avc_candidates(candidates: &[StreamInput]) -> Vec<StreamInput> {
     avc
 }
 
+struct VideoCancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for VideoCancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
 fn run_playback_session(
     req: PlayRequest,
+    client: reqwest::blocking::Client,
     player: Option<Arc<Player>>,
     clock: Arc<AudioClock>,
     pause_flag: Arc<AtomicBool>,
     seek_rx: mpsc::Receiver<f64>,
     cancel: Arc<AtomicBool>,
+    video_cancel: Arc<AtomicBool>,
     shared: Arc<Mutex<MediaSnapshot>>,
     repaint: Option<Arc<dyn Fn() + Send + Sync>>,
 ) {
+    let _video_cancel_guard = VideoCancelOnDrop(video_cancel.clone());
     let has_video = !req.video_candidates.is_empty() || !req.muxed_candidates.is_empty();
 
     // Build audio source candidates: prefer dedicated audio streams, fallback to muxed mp4 audio
@@ -819,7 +942,7 @@ fn run_playback_session(
         if cancel.load(Ordering::Acquire) {
             return;
         }
-        match open_format_reader(&cand.url, &cand.mime, cancel.clone()) {
+        match open_format_reader(&client, &cand.url, &cand.mime, cancel.clone()) {
             Ok(reader) => {
                 if let Some(track) = reader
                     .tracks()
@@ -911,7 +1034,7 @@ fn run_playback_session(
     let (vid_seek_tx, vid_seek_rx) = mpsc::channel::<f64>();
     let mut video_active = false;
     let mut video_ready_wait: Option<ReadySignal> = None;
-    if req.want_video && has_video {
+    if req.want_video && has_video && !video_cancel.load(Ordering::Acquire) {
         let mut vid_pool = select_avc_candidates(&req.video_candidates);
         vid_pool.extend(select_avc_candidates(&req.muxed_candidates));
         if !vid_pool.is_empty() {
@@ -922,22 +1045,26 @@ fn run_playback_session(
             let clock_v = clock.clone();
             let pause_v = pause_flag.clone();
             let cancel_v = cancel.clone();
+            let video_cancel_v = video_cancel.clone();
             let shared_v = shared.clone();
             let repaint_v = repaint.clone();
             let start_pos = req.start_pos_secs;
             let session_id = req.session_id;
+            let client_v = client.clone();
 
             std::thread::Builder::new()
                 .name(format!("nada-video-{session_id}"))
                 .spawn(move || {
                     run_video_worker(
                         session_id,
+                        client_v,
                         vid_pool,
                         start_pos,
                         clock_v,
                         pause_v,
                         vid_seek_rx,
                         cancel_v,
+                        video_cancel_v,
                         shared_v,
                         repaint_v,
                         ready_worker,
@@ -961,7 +1088,7 @@ fn run_playback_session(
             snap.loading = false;
             snap.playing = req.autoplay;
             snap.has_video = has_video;
-            snap.video_active = video_active;
+            snap.video_active = video_active && !video_cancel.load(Ordering::Acquire);
             if let Some(d) = detected_dur {
                 if d > 0.0 {
                     snap.duration_secs = d;
@@ -1077,8 +1204,11 @@ fn run_playback_session(
                                 if let (Some(nz_ch), Some(nz_rate)) =
                                     (NonZero::new(ch), NonZero::new(rate))
                                 {
-                                    let buf =
-                                        SamplesBuffer::new(nz_ch, nz_rate, interleaved.clone());
+                                    let buf = SamplesBuffer::new(
+                                        nz_ch,
+                                        nz_rate,
+                                        std::mem::take(&mut interleaved),
+                                    );
                                     let tracked = TrackedSamples::new(
                                         buf,
                                         clock.clone(),
@@ -1118,12 +1248,14 @@ fn run_playback_session(
 
 fn run_video_worker(
     session_id: u64,
+    client: reqwest::blocking::Client,
     candidates: Vec<StreamInput>,
     start_pos_secs: f64,
     clock: Arc<AudioClock>,
     pause_flag: Arc<AtomicBool>,
     seek_rx: mpsc::Receiver<f64>,
     cancel: Arc<AtomicBool>,
+    video_cancel: Arc<AtomicBool>,
     shared: Arc<Mutex<MediaSnapshot>>,
     repaint: Option<Arc<dyn Fn() + Send + Sync>>,
     ready_sig: ReadySignal,
@@ -1133,11 +1265,13 @@ fn run_video_worker(
     let mut first_frame_signaled = false;
     let mut opened: Option<(Box<dyn FormatReader>, u32, Option<TimeBase>, Vec<u8>)> = None;
 
+    let is_cancelled = || cancel.load(Ordering::Acquire) || video_cancel.load(Ordering::Acquire);
+
     for cand in &candidates {
-        if cancel.load(Ordering::Acquire) {
+        if is_cancelled() {
             return;
         }
-        let Ok(reader) = open_format_reader(&cand.url, &cand.mime, cancel.clone()) else {
+        let Ok(reader) = open_format_reader(&client, &cand.url, &cand.mime, video_cancel.clone()) else {
             continue;
         };
         let found = reader.tracks().iter().find_map(|t| {
@@ -1203,13 +1337,15 @@ fn run_video_worker(
     // Frames emitted by OrderedDecoder are already in exact display order with true per-frame PTS
     let mut frame_queue: VecDeque<(f64, H264Frame)> = VecDeque::new();
     let mut last_presented_pts: f64 = -1.0;
+    let mut video_eof = false;
+    let mut pending_seek: Option<f64> = None;
 
-    while !cancel.load(Ordering::Acquire) {
-        let mut seek_target: Option<f64> = None;
+    while !is_cancelled() {
         while let Ok(t) = seek_rx.try_recv() {
-            seek_target = Some(t);
+            pending_seek = Some(t);
         }
-        if let Some(target_secs) = seek_target {
+        if let Some(target_secs) = pending_seek.take() {
+            video_eof = false;
             frame_queue.clear();
             last_presented_pts = -1.0;
             h264 = H264OrderedDecoder::with_max_depth(6);
@@ -1243,19 +1379,26 @@ fn run_video_worker(
                         rgba: Arc::from(rgba),
                         pts_secs: pts,
                     };
-                    {
+                    if !is_cancelled() {
                         let mut snap = shared.lock().unwrap();
-                        if snap.session_id == session_id {
+                        if snap.session_id == session_id && !is_cancelled() {
                             snap.latest_frame = Some(vf);
                         }
                     }
                     notify_ui(&repaint);
                 }
                 continue;
-            } else if paused || frame_queue.len() >= 6 {
+            } else if paused || frame_queue.len() >= 6 || video_eof {
                 std::thread::sleep(Duration::from_millis((diff * 500.0).clamp(5.0, 25.0) as u64));
                 continue;
             }
+        } else if video_eof {
+            match seek_rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(t) => pending_seek = Some(t),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            continue;
         } else if paused {
             std::thread::sleep(Duration::from_millis(25));
             continue;
@@ -1287,9 +1430,9 @@ fn run_video_worker(
                             if !first_frame_signaled {
                                 first_frame_signaled = true;
                                 let (w, h, rgba) = yuv_frame_to_rgba(&frame);
-                                {
+                                if !is_cancelled() {
                                     let mut snap = shared.lock().unwrap();
-                                    if snap.session_id == session_id {
+                                    if snap.session_id == session_id && !is_cancelled() {
                                         snap.latest_frame = Some(VideoRgbaFrame {
                                             width: w,
                                             height: h,
@@ -1311,7 +1454,7 @@ fn run_video_worker(
                 for (frame, pts) in h264.flush_with_meta() {
                     frame_queue.push_back((pts, frame));
                 }
-                std::thread::sleep(Duration::from_millis(40));
+                video_eof = true;
             }
             Err(SymphoniaError::IoError(err))
                 if err.kind() == io::ErrorKind::UnexpectedEof =>
@@ -1319,7 +1462,7 @@ fn run_video_worker(
                 for (frame, pts) in h264.flush_with_meta() {
                     frame_queue.push_back((pts, frame));
                 }
-                std::thread::sleep(Duration::from_millis(40));
+                video_eof = true;
             }
             Err(_) => {
                 std::thread::sleep(Duration::from_millis(40));
@@ -1363,6 +1506,38 @@ mod tests {
         assert_eq!(rgba[0], rgba[1]);
         assert_eq!(rgba[1], rgba[2]);
         assert_eq!(rgba[3], 255);
+    }
+
+    #[test]
+    fn yuv420_to_rgba_handles_odd_width_and_short_plane_fallback() {
+        let frame_odd = H264Frame {
+            width: 5,
+            height: 2,
+            y: vec![100u8; 10],
+            u: vec![128u8; 2], // cw = 2, cx in 0..=2 -> requires 3 samples!
+            v: vec![128u8; 2],
+            pic_order_cnt: 0,
+            chroma_format: ChromaFormat::Yuv420,
+            bit_depth: 8,
+        };
+        let (rw, rh, rgba_odd) = yuv_frame_to_rgba(&frame_odd);
+        assert_eq!((rw, rh), (5, 2));
+        assert_eq!(rgba_odd.len(), 40);
+
+        let frame_exact_odd = H264Frame {
+            width: 5,
+            height: 2,
+            y: vec![128u8; 10],
+            u: vec![128u8; 3],
+            v: vec![128u8; 3],
+            pic_order_cnt: 0,
+            chroma_format: ChromaFormat::Yuv420,
+            bit_depth: 8,
+        };
+        let (_, _, rgba_exact) = yuv_frame_to_rgba(&frame_exact_odd);
+        assert_eq!(rgba_exact.len(), 40);
+        assert_eq!(rgba_exact[16], rgba_exact[17]);
+        assert_eq!(rgba_exact[19], 255);
     }
 
     #[test]

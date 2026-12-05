@@ -786,6 +786,10 @@ enum AsyncEvent {
         track: Track,
     },
     AutoAdvanceError(String),
+    AutoplayFetched {
+        seed_id: String,
+        res: Result<Vec<Track>, String>,
+    },
 }
 
 struct AutoAdvanceState {
@@ -898,6 +902,8 @@ pub struct NadaApp {
     seeking_val: Option<f64>,
     playback_id: u64,
     radio_fetching: bool,
+    autoplay_fetching: bool,
+    autoplay_seed: Option<String>,
     last_ended_session: u64,
 
     // Cached GPU textures
@@ -1156,6 +1162,8 @@ impl NadaApp {
             seeking_val: None,
             playback_id: 0,
             radio_fetching: false,
+            autoplay_fetching: false,
+            autoplay_seed: None,
             last_ended_session: 0,
             covers: HashMap::new(),
             cover_lru: VecDeque::new(),
@@ -1179,6 +1187,7 @@ impl NadaApp {
         if let Some(cover) = app.current_track().and_then(|t| t.cover.clone()) {
             app.request_cover(&Some(cover), &cc.egui_ctx);
         }
+        app.maybe_fetch_autoplay(&cc.egui_ctx);
         app.load_home(cc.egui_ctx.clone());
         app
     }
@@ -1428,6 +1437,37 @@ impl NadaApp {
         pb.last_ended_session = self.last_ended_session;
     }
 
+    fn maybe_fetch_autoplay(&mut self, ctx: &egui::Context) {
+        if self.repeat != RepeatMode::Off
+            || !self.autoplay
+            || !self.autoplay_queue.is_empty()
+            || self.autoplay_fetching
+        {
+            return;
+        }
+        let Some(seed) = self
+            .queue
+            .last()
+            .or_else(|| self.current_track())
+            .map(|t| t.id.clone())
+        else {
+            return;
+        };
+        if self.autoplay_seed.as_deref() == Some(seed.as_str()) {
+            return;
+        }
+        self.autoplay_fetching = true;
+        self.autoplay_seed = Some(seed.clone());
+        let backend = self.backend.clone();
+        let tx = self.ev_tx.clone();
+        let ctx_cl = ctx.clone();
+        self.rt.spawn(async move {
+            let res = backend.radio(&seed).await;
+            let _ = tx.send(AsyncEvent::AutoplayFetched { seed_id: seed, res });
+            ctx_cl.request_repaint();
+        });
+    }
+
     fn play_single_from_list(
         &mut self,
         tracks: Vec<Track>,
@@ -1485,6 +1525,7 @@ impl NadaApp {
         self.status_text = Some("Mengambil stream…".to_string());
         self.save_prefs();
         self.sync_auto_advance();
+        self.maybe_fetch_autoplay(&ctx);
 
         // Inform media engine immediately so loading state reflects right away
         self.media.stop();
@@ -1889,9 +1930,24 @@ impl NadaApp {
                     }
                     self.request_cover(&track.cover, ctx);
                     self.save_prefs();
+                    self.maybe_fetch_autoplay(ctx);
                 }
                 AsyncEvent::AutoAdvanceError(msg) => {
                     self.show_toast(msg);
+                }
+                AsyncEvent::AutoplayFetched { seed_id: _, res } => {
+                    self.autoplay_fetching = false;
+                    if self.autoplay_queue.is_empty() {
+                        if let Ok(tracks) = res {
+                            let existing: HashSet<String> =
+                                self.queue.iter().map(|t| t.id.clone()).collect();
+                            self.autoplay_queue = tracks
+                                .into_iter()
+                                .filter(|t| !existing.contains(&t.id))
+                                .collect();
+                            self.sync_auto_advance();
+                        }
+                    }
                 }
             }
         }
@@ -3386,6 +3442,14 @@ impl NadaApp {
                                     });
                                 });
 
+                                if ap_on && self.autoplay_queue.is_empty() && self.autoplay_fetching {
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        RichText::new("Memuat rekomendasi…")
+                                            .size(11.5)
+                                            .color(TEXT_DIMMED),
+                                    );
+                                }
                                 if ap_on && !self.autoplay_queue.is_empty() {
                                     ui.add_space(6.0);
                                     for (ai, at) in self.autoplay_queue.iter().enumerate() {
@@ -3494,7 +3558,12 @@ impl NadaApp {
             self.autoplay = !self.autoplay;
             self.save_prefs();
             self.sync_auto_advance();
+            if self.autoplay {
+                self.autoplay_seed = None;
+                self.maybe_fetch_autoplay(ctx);
+            }
         }
+        self.maybe_fetch_autoplay(ctx);
         if let Some(action) = ap_action {
             match action {
                 AutoplayAction::PlayNow(ai) => {

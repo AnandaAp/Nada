@@ -3626,18 +3626,18 @@ impl NadaApp {
             });
 
         let mut action: Option<Option<CloseAction>> = None;
-        let dialog_w = 340.0f32.min(screen.width() - 28.0).max(240.0);
+        let dialog_w = 344.0f32.min(screen.width() - 28.0).max(260.0);
         let dialog_area = egui::Area::new(Id::unique("close_confirm_dialog"))
             .order(Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .constrain_to(screen)
             .show(ctx, |ui| {
                 ui.set_width(dialog_w);
-                Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(28, 29, 36, 252))
-                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 32)))
-                    .corner_radius(CornerRadius::same(16))
-                    .inner_margin(Margin::same(18))
+                let bg_shape_idx = ui.painter().add(Shape::Noop);
+                let inner = Frame::new()
+                    .fill(Color32::TRANSPARENT)
+                    .corner_radius(CornerRadius::same(18))
+                    .inner_margin(Margin::same(20))
                     .show(ui, |ui| {
                         ui.label(
                             RichText::new("Tutup jendela Nada?")
@@ -3654,15 +3654,29 @@ impl NadaApp {
                             .color(TEXT_MUTED),
                         );
                         ui.add_space(12.0);
-                        ui.checkbox(&mut self.close_dont_ask, "Jangan tanya lagi");
-                        ui.add_space(14.0);
+                        ui.scope(|ui| {
+                            let w = &mut ui.visuals_mut().widgets;
+                            w.inactive.bg_fill = Color32::from_rgba_unmultiplied(255, 255, 255, 10);
+                            w.inactive.bg_stroke =
+                                Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 76));
+                            w.hovered.bg_stroke = Stroke::new(1.0, ACCENT_GOLD);
+                            ui.checkbox(
+                                &mut self.close_dont_ask,
+                                RichText::new("Jangan tanya lagi").size(12.5).color(TEXT_MAIN),
+                            );
+                        });
+                        ui.add_space(16.0);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
+                            let avail_w = ui.available_width();
+                            let cancel_w = 68.0;
+                            let quit_w = 82.0;
+                            let tray_w = (avail_w - cancel_w - quit_w - 16.0).max(120.0);
                             if glisse_button(
                                 ui,
                                 "close_cancel_btn",
                                 "Batal",
-                                Vec2::new(66.0, 30.0),
+                                Vec2::new(cancel_w, 32.0),
                                 GlisseVariant::Glass,
                             )
                             .clicked()
@@ -3673,8 +3687,8 @@ impl NadaApp {
                                 ui,
                                 "close_quit_btn",
                                 "Keluar",
-                                Vec2::new(82.0, 30.0),
-                                GlisseVariant::Filled(Color32::from_rgb(138, 42, 42)),
+                                Vec2::new(quit_w, 32.0),
+                                GlisseVariant::ActiveTint(Color32::from_rgb(225, 82, 82)),
                             )
                             .clicked()
                             {
@@ -3684,8 +3698,8 @@ impl NadaApp {
                                 ui,
                                 "close_tray_btn",
                                 "Minimize ke tray",
-                                Vec2::new(124.0, 30.0),
-                                GlisseVariant::Filled(STATUS_JADE),
+                                Vec2::new(tray_w, 32.0),
+                                GlisseVariant::Filled(Color32::from_rgb(15, 145, 102)),
                             )
                             .clicked()
                             {
@@ -3693,6 +3707,8 @@ impl NadaApp {
                             }
                         });
                     });
+                ui.painter()
+                    .set(bg_shape_idx, paint_floating_glass(inner.response.rect, 18, 246));
             });
         ctx.move_to_top(dialog_area.response.layer_id);
 

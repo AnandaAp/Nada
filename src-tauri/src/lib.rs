@@ -776,12 +776,20 @@ pub fn run() {
         run_at_startup::is_enabled(),
         None,
     );
+    let tray_close_item = CheckMenuItem::new("Jalankan di system tray", true, false, None);
     let quit_item = MenuItem::new("Keluar", true, None);
     let show_id = show_item.id().clone();
     let toggle_id = toggle_item.id().clone();
     let startup_id = startup_item.id().clone();
+    let tray_close_id = tray_close_item.id().clone();
     let quit_id = quit_item.id().clone();
-    let _ = menu.append_items(&[&show_item, &toggle_item, &startup_item, &quit_item]);
+    let _ = menu.append_items(&[
+        &show_item,
+        &toggle_item,
+        &startup_item,
+        &tray_close_item,
+        &quit_item,
+    ]);
 
     let mut tray_builder = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
@@ -853,6 +861,8 @@ pub fn run() {
                     let _ = tx_menu.send(ui::TrayCmd::TogglePlay);
                 } else if event.id == startup_id {
                     let _ = tx_menu.send(ui::TrayCmd::ToggleStartup);
+                } else if event.id == tray_close_id {
+                    let _ = tx_menu.send(ui::TrayCmd::ToggleCloseToTray);
                 } else if event.id == quit_id {
                     allow_quit_menu.store(true, std::sync::atomic::Ordering::Release);
                     let _ = tx_menu.send(ui::TrayCmd::Quit);
@@ -887,6 +897,7 @@ pub fn run() {
                 tray_rx,
                 tooltip_cb,
                 startup_item,
+                tray_close_item,
                 allow_quit,
                 has_tray,
             )))

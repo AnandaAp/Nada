@@ -862,6 +862,7 @@ pub enum TrayCmd {
     ShowWindow,
     TogglePlay,
     ToggleStartup,
+    ToggleCloseToTray,
     Quit,
 }
 
@@ -875,6 +876,7 @@ pub struct NadaApp {
     tray_rx: mpsc::Receiver<TrayCmd>,
     tray_tooltip_cb: Option<Box<dyn Fn(&str) + Send>>,
     startup_item: CheckMenuItem,
+    tray_close_item: CheckMenuItem,
     allow_quit: Arc<AtomicBool>,
     has_tray: bool,
 
@@ -935,6 +937,7 @@ impl NadaApp {
         tray_rx: mpsc::Receiver<TrayCmd>,
         tray_tooltip_cb: Option<Box<dyn Fn(&str) + Send>>,
         startup_item: CheckMenuItem,
+        tray_close_item: CheckMenuItem,
         allow_quit: Arc<AtomicBool>,
         has_tray: bool,
     ) -> Self {
@@ -946,6 +949,7 @@ impl NadaApp {
         });
         let prefs_path = crate::resolve_storage_dir().join("prefs.json");
         let prefs = load_prefs(&prefs_path);
+        tray_close_item.set_checked(prefs.close_action == Some(CloseAction::MinimizeToTray));
         let (ev_tx, ev_rx) = mpsc::channel();
         let shared_pb = Arc::new(Mutex::new(AutoAdvanceState {
             queue: prefs.queue.clone(),
@@ -1140,6 +1144,7 @@ impl NadaApp {
             tray_rx,
             tray_tooltip_cb,
             startup_item,
+            tray_close_item,
             allow_quit,
             has_tray,
             view: ActiveView::Home,
@@ -1797,6 +1802,15 @@ impl NadaApp {
                     if !crate::run_at_startup::set_enabled(enabled) {
                         self.startup_item.set_checked(!enabled);
                     }
+                }
+                TrayCmd::ToggleCloseToTray => {
+                    let enabled = self.tray_close_item.is_checked();
+                    self.close_action = if enabled {
+                        Some(CloseAction::MinimizeToTray)
+                    } else {
+                        None
+                    };
+                    self.save_prefs();
                 }
                 TrayCmd::Quit => {
                     self.allow_quit.store(true, Ordering::Release);
@@ -3744,6 +3758,7 @@ impl NadaApp {
                 Some(CloseAction::Quit) => {
                     if self.close_dont_ask {
                         self.close_action = Some(CloseAction::Quit);
+                        self.tray_close_item.set_checked(false);
                     }
                     self.save_prefs();
                     self.allow_quit.store(true, Ordering::Release);
@@ -3752,6 +3767,7 @@ impl NadaApp {
                 Some(CloseAction::MinimizeToTray) => {
                     if self.close_dont_ask {
                         self.close_action = Some(CloseAction::MinimizeToTray);
+                        self.tray_close_item.set_checked(true);
                     }
                     self.save_prefs();
                     self.window_hidden = true;

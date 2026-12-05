@@ -692,6 +692,7 @@ struct UserPrefs {
     original_queue: Vec<Track>,
     queue_index: Option<usize>,
     close_action: Option<CloseAction>,
+    autoplay: bool,
 }
 
 impl Default for UserPrefs {
@@ -704,6 +705,7 @@ impl Default for UserPrefs {
             original_queue: Vec::new(),
             queue_index: None,
             close_action: None,
+            autoplay: true,
         }
     }
 }
@@ -779,6 +781,7 @@ enum AsyncEvent {
     AutoAdvanceStarted {
         playback_id: u64,
         queue: Vec<Track>,
+        autoplay_queue: Vec<Track>,
         queue_index: Option<usize>,
         track: Track,
     },
@@ -787,8 +790,10 @@ enum AsyncEvent {
 
 struct AutoAdvanceState {
     queue: Vec<Track>,
+    autoplay_queue: Vec<Track>,
     queue_index: Option<usize>,
     repeat: RepeatMode,
+    autoplay: bool,
     want_video: bool,
     playback_id: u64,
     last_ended_session: u64,
@@ -881,9 +886,11 @@ pub struct NadaApp {
     // Playback queue & modes
     queue: Vec<Track>,
     original_queue: Vec<Track>,
+    autoplay_queue: Vec<Track>,
     queue_index: Option<usize>,
     repeat: RepeatMode,
     shuffle: bool,
+    autoplay: bool,
     want_video: bool,
     pip_open: bool,
     queue_open: bool,
@@ -935,8 +942,10 @@ impl NadaApp {
         let (ev_tx, ev_rx) = mpsc::channel();
         let shared_pb = Arc::new(Mutex::new(AutoAdvanceState {
             queue: prefs.queue.clone(),
+            autoplay_queue: Vec::new(),
             queue_index: prefs.queue_index,
             repeat: prefs.repeat,
+            autoplay: prefs.autoplay,
             want_video: false,
             playback_id: 0,
             last_ended_session: 0,
@@ -974,6 +983,12 @@ impl NadaApp {
                             (Some(idx + 1), None)
                         } else if pb.repeat == RepeatMode::All {
                             (Some(0), None)
+                        } else if !pb.autoplay {
+                            (None, None)
+                        } else if !pb.autoplay_queue.is_empty() {
+                            let next_track = pb.autoplay_queue.remove(0);
+                            pb.queue.push(next_track);
+                            (Some(pb.queue.len() - 1), None)
                         } else {
                             (None, pb.queue.get(idx).map(|t| (idx, t.id.clone())))
                         }
@@ -1006,7 +1021,7 @@ impl NadaApp {
                         return;
                     };
 
-                    let (pid, track, want_video, queue_snapshot) = {
+                    let (pid, track, want_video, queue_snapshot, autoplay_snapshot) = {
                         let mut pb = shared_pb.lock().unwrap();
                         if pb.playback_id != ended_session_id {
                             return;
@@ -1016,7 +1031,13 @@ impl NadaApp {
                         let Some(track) = pb.queue.get(next_idx).cloned() else {
                             return;
                         };
-                        (pb.playback_id, track, pb.want_video, pb.queue.clone())
+                        (
+                            pb.playback_id,
+                            track,
+                            pb.want_video,
+                            pb.queue.clone(),
+                            pb.autoplay_queue.clone(),
+                        )
                     };
 
                     let Some(media) = media_slot.get() else {
@@ -1026,6 +1047,7 @@ impl NadaApp {
                     let _ = ev_tx.send(AsyncEvent::AutoAdvanceStarted {
                         playback_id: pid,
                         queue: queue_snapshot,
+                        autoplay_queue: autoplay_snapshot,
                         queue_index: Some(next_idx),
                         track: track.clone(),
                     });
@@ -1122,9 +1144,11 @@ impl NadaApp {
             shelves,
             queue: prefs.queue,
             original_queue: prefs.original_queue,
+            autoplay_queue: Vec::new(),
             queue_index: prefs.queue_index,
             repeat: prefs.repeat,
             shuffle: prefs.shuffle,
+            autoplay: prefs.autoplay,
             want_video: false,
             pip_open: false,
             queue_open: false,
@@ -1184,6 +1208,7 @@ impl NadaApp {
             original_queue,
             queue_index,
             close_action: self.close_action,
+            autoplay: self.autoplay,
         };
         if let Some(parent) = self.prefs_path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -1394,11 +1419,39 @@ impl NadaApp {
     fn sync_auto_advance(&self) {
         let mut pb = self.shared_pb.lock().unwrap();
         pb.queue = self.queue.clone();
+        pb.autoplay_queue = self.autoplay_queue.clone();
         pb.queue_index = self.queue_index;
         pb.repeat = self.repeat;
+        pb.autoplay = self.autoplay;
         pb.want_video = self.want_video;
         pb.playback_id = self.playback_id;
         pb.last_ended_session = self.last_ended_session;
+    }
+
+    fn play_single_from_list(
+        &mut self,
+        tracks: Vec<Track>,
+        idx: usize,
+        is_video: bool,
+        ctx: &egui::Context,
+    ) {
+        let Some(chosen) = tracks.get(idx).cloned() else {
+            return;
+        };
+        self.want_video = is_video;
+        let mut upcoming: Vec<Track> = tracks
+            .iter()
+            .skip(idx + 1)
+            .chain(tracks.iter().take(idx))
+            .filter(|t| t.id != chosen.id)
+            .cloned()
+            .collect();
+        if self.shuffle && upcoming.len() > 1 {
+            simple_shuffle(&mut upcoming);
+        }
+        self.autoplay_queue = upcoming;
+        self.set_queue(vec![chosen], 0);
+        self.start_current_track(0.0, true, ctx.clone());
     }
 
     fn current_track(&self) -> Option<&Track> {
@@ -1483,6 +1536,19 @@ impl NadaApp {
 
         if self.repeat == RepeatMode::All {
             self.queue_index = Some(0);
+            self.start_current_track(0.0, true, ctx.clone());
+            return;
+        }
+
+        if !self.autoplay {
+            return;
+        }
+
+        if !self.autoplay_queue.is_empty() {
+            let next_track = self.autoplay_queue.remove(0);
+            self.original_queue.push(next_track.clone());
+            self.queue.push(next_track);
+            self.queue_index = Some(self.queue.len() - 1);
             self.start_current_track(0.0, true, ctx.clone());
             return;
         }
@@ -1801,6 +1867,7 @@ impl NadaApp {
                 AsyncEvent::AutoAdvanceStarted {
                     playback_id,
                     queue,
+                    autoplay_queue,
                     queue_index,
                     track,
                 } => {
@@ -1811,6 +1878,7 @@ impl NadaApp {
                     self.playback_id = playback_id;
                     self.last_ended_session = playback_id.saturating_sub(1);
                     self.queue = queue;
+                    self.autoplay_queue = autoplay_queue;
                     self.queue_index = queue_index;
                     self.last_video_pts = -1.0;
                     self.status_text = None;
@@ -2873,9 +2941,8 @@ impl NadaApp {
             self.request_cover(&cov, ctx);
         }
         if let Some((tracks, idx, is_video)) = clicked_track_action {
-            self.want_video = is_video || self.search_tab == SearchTab::Videos;
-            self.set_queue(tracks, idx);
-            self.start_current_track(0.0, true, ctx.clone());
+            let is_vid = is_video || self.search_tab == SearchTab::Videos;
+            self.play_single_from_list(tracks, idx, is_vid, ctx);
         } else if let Some(col) = clicked_collection {
             self.open_collection(&col, ctx.clone());
         }
@@ -3053,9 +3120,14 @@ impl NadaApp {
         if let Some(idx) = clicked_idx {
             let tracks = self.results.clone();
             let is_vid = tracks.get(idx).map(|t| t.video).unwrap_or(false);
-            self.want_video = is_vid;
-            self.set_queue(tracks, idx);
-            self.start_current_track(0.0, true, ctx.clone());
+            if collection_title.is_some() {
+                self.autoplay_queue.clear();
+                self.want_video = is_vid;
+                self.set_queue(tracks, idx);
+                self.start_current_track(0.0, true, ctx.clone());
+            } else {
+                self.play_single_from_list(tracks, idx, is_vid, ctx);
+            }
         }
     }
 
@@ -3098,6 +3170,13 @@ impl NadaApp {
         }
         let mut q_action: Option<QueueAction> = None;
         let mut q_menu_open = false;
+        let mut toggle_autoplay = false;
+        enum AutoplayAction {
+            PlayNow(usize),
+            PlayNext(usize),
+            AddToQueue(usize),
+        }
+        let mut ap_action: Option<AutoplayAction> = None;
 
         let drawer_area = egui::Area::new(Id::unique("queue_drawer"))
             .order(Order::Foreground)
@@ -3247,6 +3326,156 @@ impl NadaApp {
                                     });
                                     ui.add_space(2.0);
                                 }
+
+                                // Autoplay section below queue (YouTube Music style)
+                                ui.add_space(10.0);
+                                ui.separator();
+                                ui.add_space(8.0);
+                                let repeat_off = self.repeat == RepeatMode::Off;
+                                let ap_on = self.autoplay && repeat_off;
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 1.0;
+                                        ui.label(
+                                            RichText::new("Autoplay")
+                                                .strong()
+                                                .size(13.0)
+                                                .color(if repeat_off { TEXT_MAIN } else { TEXT_DIMMED }),
+                                        );
+                                        ui.label(
+                                            RichText::new(if !repeat_off {
+                                                "Nonaktif saat mode Repeat aktif"
+                                            } else if ap_on {
+                                                "Putar lagu serupa berikutnya"
+                                            } else {
+                                                "Berhenti di akhir antrean"
+                                            })
+                                            .size(10.5)
+                                            .color(TEXT_DIMMED),
+                                        );
+                                    });
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        let (sw_rect, sw_resp) = ui.allocate_exact_size(
+                                            Vec2::new(36.0, 20.0),
+                                            if repeat_off { Sense::click() } else { Sense::hover() },
+                                        );
+                                        if repeat_off && sw_resp.hovered() {
+                                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                        }
+                                        let track_col = if !repeat_off {
+                                            Color32::from_rgba_unmultiplied(60, 60, 72, 120)
+                                        } else if ap_on {
+                                            STATUS_JADE
+                                        } else {
+                                            SURFACE_CARD
+                                        };
+                                        ui.painter().rect_filled(sw_rect, CornerRadius::same(10), track_col);
+                                        let knob_x = if ap_on {
+                                            sw_rect.right() - 10.0
+                                        } else {
+                                            sw_rect.left() + 10.0
+                                        };
+                                        ui.painter().circle_filled(
+                                            Pos2::new(knob_x, sw_rect.center().y),
+                                            7.5,
+                                            if repeat_off { TEXT_MAIN } else { TEXT_DIMMED },
+                                        );
+                                        if repeat_off && sw_resp.clicked() {
+                                            toggle_autoplay = true;
+                                        }
+                                    });
+                                });
+
+                                if ap_on && !self.autoplay_queue.is_empty() {
+                                    ui.add_space(6.0);
+                                    for (ai, at) in self.autoplay_queue.iter().enumerate() {
+                                        if let Some(url) = at.cover.as_ref().filter(|s| !s.is_empty()) {
+                                            if !self.covers.contains_key(url)
+                                                && !self.pending_covers.contains(url)
+                                            {
+                                                covers_needed.push(url.clone());
+                                            }
+                                        }
+                                        let (r, resp) = ui.allocate_exact_size(
+                                            Vec2::new(ui.available_width(), 44.0),
+                                            Sense::click(),
+                                        );
+                                        if resp.hovered() {
+                                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                            ui.painter().rect_filled(
+                                                r,
+                                                CornerRadius::same(8),
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                            );
+                                        }
+                                        let cov_rect = Rect::from_min_size(
+                                            Pos2::new(r.left() + 9.0, r.top() + 7.0),
+                                            Vec2::splat(30.0),
+                                        );
+                                        if let Some(url) = &at.cover {
+                                            if let Some(tex) = self.covers.get(url) {
+                                                paint_rounded_image(ui.painter(), cov_rect, tex.id(), 5);
+                                                touch_cover_lru(&mut self.cover_lru, url);
+                                            } else {
+                                                ui.painter().rect_filled(
+                                                    cov_rect,
+                                                    CornerRadius::same(5),
+                                                    SURFACE_CARD,
+                                                );
+                                            }
+                                        } else {
+                                            ui.painter().rect_filled(
+                                                cov_rect,
+                                                CornerRadius::same(5),
+                                                SURFACE_CARD,
+                                            );
+                                        }
+                                        let row_rect = Rect::from_min_max(
+                                            Pos2::new(cov_rect.right() + 9.0, r.top() + 5.0),
+                                            Pos2::new(r.right() - 8.0, r.bottom() - 5.0),
+                                        );
+                                        let mut row_ui = ui.new_child(
+                                            egui::UiBuilder::new()
+                                                .max_rect(row_rect)
+                                                .layout(Layout::top_down(Align::Min)),
+                                        );
+                                        row_ui.set_clip_rect(row_rect.intersect(ui.clip_rect()));
+                                        row_ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&at.name).size(12.0).color(TEXT_MAIN),
+                                            )
+                                            .truncate(),
+                                        );
+                                        row_ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&at.artist)
+                                                    .size(10.5)
+                                                    .color(TEXT_DIMMED),
+                                            )
+                                            .truncate(),
+                                        );
+                                        if resp.clicked() {
+                                            ap_action = Some(AutoplayAction::PlayNow(ai));
+                                        }
+                                        resp.context_menu(|ui| {
+                                            q_menu_open = true;
+                                            ui.set_min_width(164.0);
+                                            if ui.button("Tambahkan ke antrean").clicked() {
+                                                ap_action = Some(AutoplayAction::AddToQueue(ai));
+                                                ui.close();
+                                            }
+                                            if ui.button("Putar sekarang").clicked() {
+                                                ap_action = Some(AutoplayAction::PlayNow(ai));
+                                                ui.close();
+                                            }
+                                            if ui.button("Putar selanjutnya").clicked() {
+                                                ap_action = Some(AutoplayAction::PlayNext(ai));
+                                                ui.close();
+                                            }
+                                        });
+                                        ui.add_space(2.0);
+                                    }
+                                }
                             });
                     });
             });
@@ -3260,6 +3489,37 @@ impl NadaApp {
         }
         for c in covers_needed {
             self.request_cover(&Some(c), ctx);
+        }
+        if toggle_autoplay {
+            self.autoplay = !self.autoplay;
+            self.save_prefs();
+            self.sync_auto_advance();
+        }
+        if let Some(action) = ap_action {
+            match action {
+                AutoplayAction::PlayNow(ai) => {
+                    if ai < self.autoplay_queue.len() {
+                        let track = self.autoplay_queue.remove(ai);
+                        self.want_video = track.video;
+                        self.original_queue.push(track.clone());
+                        self.queue.push(track);
+                        self.queue_index = Some(self.queue.len() - 1);
+                        self.start_current_track(0.0, true, ctx.clone());
+                    }
+                }
+                AutoplayAction::PlayNext(ai) => {
+                    if ai < self.autoplay_queue.len() {
+                        let track = self.autoplay_queue.remove(ai);
+                        self.enqueue_track(track, true, ctx);
+                    }
+                }
+                AutoplayAction::AddToQueue(ai) => {
+                    if ai < self.autoplay_queue.len() {
+                        let track = self.autoplay_queue.remove(ai);
+                        self.enqueue_track(track, false, ctx);
+                    }
+                }
+            }
         }
         if let Some(action) = q_action {
             match action {
@@ -3966,6 +4226,7 @@ mod tests {
             original_queue: vec![],
             queue_index: Some(0),
             close_action: Some(CloseAction::MinimizeToTray),
+            autoplay: true,
         };
         std::fs::write(&path, serde_json::to_string(&prefs).unwrap()).unwrap();
         let loaded = load_prefs(&path);

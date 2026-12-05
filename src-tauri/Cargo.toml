@@ -1,6 +1,6 @@
 [package]
 name = "nada"
-version = "0.2.5"
+version = "0.2.6"
 description = "Lightweight ad-free YouTube Music client"
 edition = "2021"
 

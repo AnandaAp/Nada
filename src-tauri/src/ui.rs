@@ -676,6 +676,12 @@ pub enum RepeatMode {
     One,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum CloseAction {
+    MinimizeToTray,
+    Quit,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct UserPrefs {
@@ -685,6 +691,7 @@ struct UserPrefs {
     queue: Vec<Track>,
     original_queue: Vec<Track>,
     queue_index: Option<usize>,
+    close_action: Option<CloseAction>,
 }
 
 impl Default for UserPrefs {
@@ -696,6 +703,7 @@ impl Default for UserPrefs {
             queue: Vec::new(),
             original_queue: Vec::new(),
             queue_index: None,
+            close_action: None,
         }
     }
 }
@@ -900,6 +908,9 @@ pub struct NadaApp {
     prefs_dirty_at: Option<Instant>,
     header_height: f32,
     window_hidden: bool,
+    close_action: Option<CloseAction>,
+    close_dialog_open: bool,
+    close_dont_ask: bool,
 }
 
 impl NadaApp {
@@ -1136,6 +1147,9 @@ impl NadaApp {
             prefs_dirty_at: None,
             header_height: 140.0,
             window_hidden: false,
+            close_action: prefs.close_action,
+            close_dialog_open: false,
+            close_dont_ask: false,
         };
 
         if let Some(cover) = app.current_track().and_then(|t| t.cover.clone()) {
@@ -1169,6 +1183,7 @@ impl NadaApp {
             queue,
             original_queue,
             queue_index,
+            close_action: self.close_action,
         };
         if let Some(parent) = self.prefs_path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -1180,6 +1195,103 @@ impl NadaApp {
 
     fn show_toast(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), Instant::now() + Duration::from_secs(3)));
+    }
+
+    fn enqueue_track(&mut self, track: Track, play_next: bool, ctx: &egui::Context) {
+        if self.queue.is_empty() {
+            self.queue.push(track.clone());
+            self.original_queue.push(track.clone());
+            self.queue_index = Some(0);
+            self.request_cover(&track.cover, ctx);
+        } else if play_next {
+            let insert_at = self
+                .queue_index
+                .map(|i| (i + 1).min(self.queue.len()))
+                .unwrap_or(self.queue.len());
+            self.queue.insert(insert_at, track.clone());
+            self.original_queue.push(track);
+        } else {
+            self.queue.push(track.clone());
+            self.original_queue.push(track);
+        }
+        self.save_prefs();
+        self.sync_auto_advance();
+        self.show_toast(if play_next {
+            "Diputar selanjutnya"
+        } else {
+            "Ditambahkan ke antrean"
+        });
+    }
+
+    fn move_queue_item_next(&mut self, idx: usize) {
+        let Some(cur) = self.queue_index else {
+            return;
+        };
+        if idx >= self.queue.len() || idx == cur {
+            return;
+        }
+        let item = self.queue.remove(idx);
+        let new_cur = if idx < cur { cur - 1 } else { cur };
+        let insert_at = (new_cur + 1).min(self.queue.len());
+        self.queue.insert(insert_at, item);
+        self.queue_index = Some(new_cur);
+        self.save_prefs();
+        self.sync_auto_advance();
+        self.show_toast("Diputar selanjutnya");
+    }
+
+    fn remove_queue_item(&mut self, idx: usize, ctx: &egui::Context) {
+        if idx >= self.queue.len() {
+            return;
+        }
+        let removed = self.queue.remove(idx);
+        if let Some(pos) = self.original_queue.iter().position(|t| t.id == removed.id) {
+            self.original_queue.remove(pos);
+        }
+        if self.queue.is_empty() {
+            self.queue_index = None;
+            self.media.stop();
+            self.save_prefs();
+            self.sync_auto_advance();
+        } else if self.queue_index == Some(idx) {
+            let next_idx = idx.min(self.queue.len() - 1);
+            self.queue_index = Some(next_idx);
+            self.start_current_track(0.0, true, ctx.clone());
+        } else {
+            if let Some(cur) = self.queue_index {
+                if idx < cur {
+                    self.queue_index = Some(cur - 1);
+                }
+            }
+            self.save_prefs();
+            self.sync_auto_advance();
+        }
+        self.show_toast("Dihapus dari antrean");
+    }
+
+    fn request_close_or_confirm(&mut self, ctx: &egui::Context) {
+        if !self.has_tray {
+            self.allow_quit.store(true, Ordering::Release);
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+        match self.close_action {
+            Some(CloseAction::MinimizeToTray) => {
+                ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+                self.window_hidden = true;
+                if self.prefs_dirty_at.is_some() {
+                    self.save_prefs();
+                }
+            }
+            Some(CloseAction::Quit) => {
+                self.allow_quit.store(true, Ordering::Release);
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            None => {
+                self.close_dont_ask = false;
+                self.close_dialog_open = true;
+            }
+        }
     }
 
     fn load_home(&mut self, ctx: egui::Context) {
@@ -2811,6 +2923,12 @@ impl NadaApp {
             .map(|t| t.id.as_str());
         let mut covers_needed: Vec<String> = Vec::new();
         let mut clicked_idx: Option<usize> = None;
+        enum TrackListAction {
+            PlayNow(usize),
+            PlayNext(usize),
+            AddToQueue(usize),
+        }
+        let mut ctx_action: Option<TrackListAction> = None;
 
         for (idx, track) in self.results.iter().enumerate() {
             if let Some(url) = track.cover.as_ref().filter(|s| !s.is_empty()) {
@@ -2896,11 +3014,41 @@ impl NadaApp {
             if resp.clicked() {
                 clicked_idx = Some(idx);
             }
+            resp.context_menu(|ui| {
+                ui.set_min_width(168.0);
+                if ui.button("Tambahkan ke antrean").clicked() {
+                    ctx_action = Some(TrackListAction::AddToQueue(idx));
+                    ui.close();
+                }
+                if ui.button("Putar sekarang").clicked() {
+                    ctx_action = Some(TrackListAction::PlayNow(idx));
+                    ui.close();
+                }
+                if ui.button("Putar selanjutnya").clicked() {
+                    ctx_action = Some(TrackListAction::PlayNext(idx));
+                    ui.close();
+                }
+            });
             ui.add_space(2.0);
         }
 
         for cov in covers_needed {
             self.request_cover(&Some(cov), ctx);
+        }
+        if let Some(action) = ctx_action {
+            match action {
+                TrackListAction::PlayNow(idx) => clicked_idx = Some(idx),
+                TrackListAction::PlayNext(idx) => {
+                    if let Some(t) = self.results.get(idx).cloned() {
+                        self.enqueue_track(t, true, ctx);
+                    }
+                }
+                TrackListAction::AddToQueue(idx) => {
+                    if let Some(t) = self.results.get(idx).cloned() {
+                        self.enqueue_track(t, false, ctx);
+                    }
+                }
+            }
         }
         if let Some(idx) = clicked_idx {
             let tracks = self.results.clone();
@@ -2943,6 +3091,13 @@ impl NadaApp {
         let mut close_clicked = false;
         let mut covers_needed: Vec<String> = Vec::new();
         let mut jump_to: Option<usize> = None;
+        enum QueueAction {
+            Remove(usize),
+            PlayNow(usize),
+            PlayNext(usize),
+        }
+        let mut q_action: Option<QueueAction> = None;
+        let mut q_menu_open = false;
 
         let drawer_area = egui::Area::new(Id::unique("queue_drawer"))
             .order(Order::Foreground)
@@ -3074,13 +3229,31 @@ impl NadaApp {
                                     if resp.clicked() {
                                         jump_to = Some(i);
                                     }
+                                    resp.context_menu(|ui| {
+                                        q_menu_open = true;
+                                        ui.set_min_width(164.0);
+                                        if ui.button("Hapus dari antrean").clicked() {
+                                            q_action = Some(QueueAction::Remove(i));
+                                            ui.close();
+                                        }
+                                        if ui.button("Putar sekarang").clicked() {
+                                            q_action = Some(QueueAction::PlayNow(i));
+                                            ui.close();
+                                        }
+                                        if ui.button("Putar selanjutnya").clicked() {
+                                            q_action = Some(QueueAction::PlayNext(i));
+                                            ui.close();
+                                        }
+                                    });
                                     ui.add_space(2.0);
                                 }
                             });
                     });
             });
-        // Keep the queue sheet above the scrim even after the user clicked the scrim to dismiss it
-        ctx.move_to_top(drawer_area.response.layer_id);
+        // Keep the queue sheet above the scrim, without covering an open right-click menu
+        if !q_menu_open {
+            ctx.move_to_top(drawer_area.response.layer_id);
+        }
 
         if close_clicked {
             self.queue_open = false;
@@ -3088,9 +3261,133 @@ impl NadaApp {
         for c in covers_needed {
             self.request_cover(&Some(c), ctx);
         }
+        if let Some(action) = q_action {
+            match action {
+                QueueAction::Remove(idx) => self.remove_queue_item(idx, ctx),
+                QueueAction::PlayNow(idx) => jump_to = Some(idx),
+                QueueAction::PlayNext(idx) => self.move_queue_item_next(idx),
+            }
+        }
         if let Some(idx) = jump_to {
             self.queue_index = Some(idx);
             self.start_current_track(0.0, true, ctx.clone());
+        }
+    }
+
+    fn render_close_dialog(&mut self, ctx: &egui::Context) {
+        if !self.close_dialog_open {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.close_dialog_open = false;
+            return;
+        }
+
+        let screen = ctx.content_rect();
+        egui::Area::new(Id::unique("close_confirm_scrim"))
+            .order(Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter()
+                    .rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(8, 8, 12, 176));
+                if resp.clicked() {
+                    self.close_dialog_open = false;
+                }
+            });
+
+        let mut action: Option<Option<CloseAction>> = None;
+        let dialog_w = 340.0f32.min(screen.width() - 28.0).max(240.0);
+        let dialog_area = egui::Area::new(Id::unique("close_confirm_dialog"))
+            .order(Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .constrain_to(screen)
+            .show(ctx, |ui| {
+                ui.set_width(dialog_w);
+                Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(28, 29, 36, 252))
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 32)))
+                    .corner_radius(CornerRadius::same(16))
+                    .inner_margin(Margin::same(18))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new("Tutup jendela Nada?")
+                                .strong()
+                                .size(16.0)
+                                .color(TEXT_MAIN),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(
+                                "Minimize ke tray menjaga pemutaran lagu tetap berjalan di latar belakang. Keluar akan menghentikan pemutaran.",
+                            )
+                            .size(12.5)
+                            .color(TEXT_MUTED),
+                        );
+                        ui.add_space(12.0);
+                        ui.checkbox(&mut self.close_dont_ask, "Jangan tanya lagi");
+                        ui.add_space(14.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if glisse_button(
+                                ui,
+                                "close_cancel_btn",
+                                "Batal",
+                                Vec2::new(66.0, 30.0),
+                                GlisseVariant::Glass,
+                            )
+                            .clicked()
+                            {
+                                action = Some(None);
+                            }
+                            if glisse_button(
+                                ui,
+                                "close_quit_btn",
+                                "Keluar",
+                                Vec2::new(82.0, 30.0),
+                                GlisseVariant::Filled(Color32::from_rgb(138, 42, 42)),
+                            )
+                            .clicked()
+                            {
+                                action = Some(Some(CloseAction::Quit));
+                            }
+                            if glisse_button(
+                                ui,
+                                "close_tray_btn",
+                                "Minimize ke tray",
+                                Vec2::new(124.0, 30.0),
+                                GlisseVariant::Filled(STATUS_JADE),
+                            )
+                            .clicked()
+                            {
+                                action = Some(Some(CloseAction::MinimizeToTray));
+                            }
+                        });
+                    });
+            });
+        ctx.move_to_top(dialog_area.response.layer_id);
+
+        if let Some(choice) = action {
+            self.close_dialog_open = false;
+            match choice {
+                None => {}
+                Some(CloseAction::Quit) => {
+                    if self.close_dont_ask {
+                        self.close_action = Some(CloseAction::Quit);
+                    }
+                    self.save_prefs();
+                    self.allow_quit.store(true, Ordering::Release);
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+                Some(CloseAction::MinimizeToTray) => {
+                    if self.close_dont_ask {
+                        self.close_action = Some(CloseAction::MinimizeToTray);
+                    }
+                    self.save_prefs();
+                    self.window_hidden = true;
+                    ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+                }
+            }
         }
     }
 
@@ -3161,17 +3458,13 @@ impl eframe::App for NadaApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
-        // Intercept close button -> hide to tray while keeping audio playback alive
+        // Intercept close button -> ask user or follow saved close preference
         if ctx.input(|i| i.viewport().close_requested())
             && self.has_tray
             && !self.allow_quit.load(Ordering::Acquire)
         {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-            self.window_hidden = true;
-            if self.prefs_dirty_at.is_some() {
-                self.save_prefs();
-            }
+            self.request_close_or_confirm(&ctx);
         }
 
         let snap = self.media.snapshot();
@@ -3282,10 +3575,10 @@ impl eframe::App for NadaApp {
                                 Vec2::new(26.0, 22.0),
                                 GlisseVariant::Ghost,
                             )
-                            .on_hover_text("Tutup ke tray")
+                            .on_hover_text("Tutup")
                             .clicked()
                             {
-                                ctx.send_viewport_cmd(ViewportCommand::Close);
+                                self.request_close_or_confirm(&ctx);
                             }
                             if glisse_icon_button(
                                 ui,
@@ -3328,6 +3621,7 @@ impl eframe::App for NadaApp {
             });
 
         self.render_queue_drawer(&ctx);
+        self.render_close_dialog(&ctx);
         self.render_toast(&ctx);
         self.render_pip_viewport(&ctx, &snap);
 
@@ -3380,20 +3674,44 @@ impl eframe::App for NadaApp {
 }
 
 fn configure_visuals(ctx: &egui::Context) {
-    // Load crisp native Windows Segoe UI font when available (falls back to egui default)
+    // Load crisp native Windows Segoe UI + Arabic/Japanese/Chinese fallback fonts
     #[cfg(windows)]
     {
-        if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
-            let mut fonts = egui::FontDefinitions::default();
-            fonts.font_data.insert(
-                "segoe_ui".to_owned(),
-                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
-            );
-            fonts
+        let mut fonts = egui::FontDefinitions::default();
+        let mut registered: Vec<String> = Vec::new();
+        let candidates: [(&str, &[&str]); 4] = [
+            ("segoe_ui", &[r"C:\Windows\Fonts\segoeui.ttf"]),
+            ("tahoma_arabic", &[r"C:\Windows\Fonts\tahoma.ttf", r"C:\Windows\Fonts\arial.ttf"]),
+            ("yu_gothic", &[r"C:\Windows\Fonts\YuGothR.ttc", r"C:\Windows\Fonts\msgothic.ttc"]),
+            ("ms_yahei", &[r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\msjh.ttc"]),
+        ];
+        for (name, paths) in candidates {
+            for path in paths {
+                if let Ok(bytes) = std::fs::read(path) {
+                    fonts.font_data.insert(
+                        name.to_owned(),
+                        std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+                    );
+                    registered.push(name.to_owned());
+                    break;
+                }
+            }
+        }
+        if !registered.is_empty() {
+            let prop = fonts
                 .families
                 .entry(egui::FontFamily::Proportional)
-                .or_default()
-                .insert(0, "segoe_ui".to_owned());
+                .or_default();
+            for (idx, name) in registered.iter().enumerate() {
+                prop.insert(idx.min(prop.len()), name.clone());
+            }
+            let mono = fonts
+                .families
+                .entry(egui::FontFamily::Monospace)
+                .or_default();
+            for name in registered.iter().skip(1) {
+                mono.push(name.clone());
+            }
             ctx.set_fonts(fonts);
         }
     }
@@ -3647,6 +3965,7 @@ mod tests {
             }],
             original_queue: vec![],
             queue_index: Some(0),
+            close_action: Some(CloseAction::MinimizeToTray),
         };
         std::fs::write(&path, serde_json::to_string(&prefs).unwrap()).unwrap();
         let loaded = load_prefs(&path);
@@ -3655,6 +3974,7 @@ mod tests {
         assert!(loaded.shuffle);
         assert_eq!(loaded.queue.len(), 1);
         assert_eq!(loaded.queue_index, Some(0));
+        assert_eq!(loaded.close_action, Some(CloseAction::MinimizeToTray));
 
         // Out-of-bounds volume & queue_index get sanitized
         std::fs::write(

@@ -904,6 +904,7 @@ pub struct NadaApp {
     radio_fetching: bool,
     autoplay_fetching: bool,
     autoplay_seed: Option<String>,
+    autoplay_error: Option<String>,
     last_ended_session: u64,
 
     // Cached GPU textures
@@ -1164,6 +1165,7 @@ impl NadaApp {
             radio_fetching: false,
             autoplay_fetching: false,
             autoplay_seed: None,
+            autoplay_error: None,
             last_ended_session: 0,
             covers: HashMap::new(),
             cover_lru: VecDeque::new(),
@@ -1458,6 +1460,7 @@ impl NadaApp {
         }
         self.autoplay_fetching = true;
         self.autoplay_seed = Some(seed.clone());
+        self.autoplay_error = None;
         let backend = self.backend.clone();
         let tx = self.ev_tx.clone();
         let ctx_cl = ctx.clone();
@@ -1635,6 +1638,9 @@ impl NadaApp {
             RepeatMode::All => RepeatMode::One,
             RepeatMode::One => RepeatMode::Off,
         };
+        if self.repeat == RepeatMode::Off && self.autoplay_queue.is_empty() && !self.autoplay_fetching {
+            self.autoplay_seed = None;
+        }
         self.save_prefs();
         self.sync_auto_advance();
     }
@@ -1938,14 +1944,20 @@ impl NadaApp {
                 AsyncEvent::AutoplayFetched { seed_id: _, res } => {
                     self.autoplay_fetching = false;
                     if self.autoplay_queue.is_empty() {
-                        if let Ok(tracks) = res {
-                            let existing: HashSet<String> =
-                                self.queue.iter().map(|t| t.id.clone()).collect();
-                            self.autoplay_queue = tracks
-                                .into_iter()
-                                .filter(|t| !existing.contains(&t.id))
-                                .collect();
-                            self.sync_auto_advance();
+                        match res {
+                            Ok(tracks) => {
+                                self.autoplay_error = None;
+                                let existing: HashSet<String> =
+                                    self.queue.iter().map(|t| t.id.clone()).collect();
+                                self.autoplay_queue = tracks
+                                    .into_iter()
+                                    .filter(|t| !existing.contains(&t.id))
+                                    .collect();
+                                self.sync_auto_advance();
+                            }
+                            Err(e) => {
+                                self.autoplay_error = Some(e);
+                            }
                         }
                     }
                 }
@@ -2670,6 +2682,10 @@ impl NadaApp {
                         .clicked()
                         {
                             self.queue_open = !self.queue_open;
+                            if self.queue_open && self.autoplay_queue.is_empty() && !self.autoplay_fetching {
+                                self.autoplay_seed = None;
+                                self.maybe_fetch_autoplay(&ctx);
+                            }
                         }
 
                         let mut vol_f64 = self.volume as f64;
@@ -3449,6 +3465,15 @@ impl NadaApp {
                                             .size(11.5)
                                             .color(TEXT_DIMMED),
                                     );
+                                } else if ap_on && self.autoplay_queue.is_empty() {
+                                    if let Some(err) = &self.autoplay_error {
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            RichText::new(format!("Gagal memuat rekomendasi: {err}"))
+                                                .size(11.0)
+                                                .color(TEXT_DIMMED),
+                                        );
+                                    }
                                 }
                                 if ap_on && !self.autoplay_queue.is_empty() {
                                     ui.add_space(6.0);

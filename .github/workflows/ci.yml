@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call:
   push:
     branches:
       - main
@@ -30,6 +31,8 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: './src-tauri'
+          shared-key: 'nada-windows'
+          cache-on-failure: false
 
       - name: Run Rust unit & integration tests
         run: cargo test --manifest-path src-tauri/Cargo.toml

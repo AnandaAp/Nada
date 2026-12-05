@@ -22,10 +22,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci:
+    name: CI Gate
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
   release:
     name: Build & Release Package
+    needs: ci
+    if: success()
     permissions:
       contents: write
+      actions: write
     runs-on: windows-latest
 
     steps:
@@ -35,13 +43,13 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
-      - name: Setup Rust cache
+      - name: Restore Rust cache from CI
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: './src-tauri'
-
-      - name: Run Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+          shared-key: 'nada-windows'
+          save-if: 'false'
+          cache-on-failure: false
 
       - name: Prepare Windows Code Signing Certificate
         shell: pwsh
@@ -277,3 +285,15 @@ jobs:
             release-extra/Nada-*-winget-manifests.zip
             release-extra/Nada-PublicCert.cer
             release-extra/SHA256SUMS.txt
+
+      - name: Purge GitHub Actions Rust Caches
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          Write-Host "Purging GitHub Actions caches for ${{ github.repository }}..."
+          gh cache delete --all --repo "${{ github.repository }}" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "No caches remaining or cache cleanup skipped."
+          }

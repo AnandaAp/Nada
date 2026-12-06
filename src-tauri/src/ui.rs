@@ -1688,9 +1688,8 @@ impl NadaApp {
         self.want_video = !self.want_video;
         self.sync_auto_advance();
         if !self.want_video {
-            // Stop the video decoder thread without interrupting or resetting active audio playback
+            // Hide the video player without interrupting or resetting active playback
             self.pip_open = false;
-            self.media.set_video_enabled(false);
             return;
         }
         // Only start the video stream if the current session wasn't already decoding video

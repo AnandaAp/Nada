@@ -1013,6 +1013,10 @@ pub struct NadaApp {
     close_action: Option<CloseAction>,
     close_dialog_open: bool,
     close_dont_ask: bool,
+    fs_last_pointer_move: Instant,
+    fs_last_pointer_pos: Option<Pos2>,
+    fs_quality_menu_open: bool,
+    fs_pre_mute_volume: f32,
 }
 
 impl NadaApp {
@@ -1294,6 +1298,10 @@ impl NadaApp {
             close_action: prefs.close_action,
             close_dialog_open: false,
             close_dont_ask: false,
+            fs_last_pointer_move: Instant::now(),
+            fs_last_pointer_pos: None,
+            fs_quality_menu_open: false,
+            fs_pre_mute_volume: if prefs.volume > 0.01 { prefs.volume } else { 0.8 },
         };
 
         if let Some(cover) = app.current_track().and_then(|t| t.cover.clone()) {
@@ -2447,6 +2455,7 @@ impl NadaApp {
             if ui.button("Layar penuh").clicked() {
                 self.fullscreen_open = true;
                 self.pip_open = false;
+                self.fs_last_pointer_move = Instant::now();
                 ui.close();
             }
             if ui.button("Picture in Picture").clicked() {
@@ -2545,6 +2554,7 @@ impl NadaApp {
             {
                 self.fullscreen_open = true;
                 self.pip_open = false;
+                self.fs_last_pointer_move = Instant::now();
             }
         }
 
@@ -2683,6 +2693,7 @@ impl NadaApp {
         if open_fs.load(Ordering::Acquire) {
             self.pip_open = false;
             self.fullscreen_open = true;
+            self.fs_last_pointer_move = Instant::now();
         } else if close_pip.load(Ordering::Acquire) {
             self.pip_open = false;
         }
@@ -2694,9 +2705,12 @@ impl NadaApp {
         }
 
         let fs_id = ViewportId::from_hash_of("nada_fullscreen_viewport");
-        let title = self
+        let track_info = self
             .current_track()
-            .map(|t| format!("Nada — {}", t.name))
+            .map(|t| (t.name.clone(), t.artist.clone()));
+        let title = track_info
+            .as_ref()
+            .map(|(n, _)| format!("Nada — {n}"))
             .unwrap_or_else(|| "Nada".to_string());
 
         let builder = ViewportBuilder::default()
@@ -2706,24 +2720,57 @@ impl NadaApp {
 
         let tex_opt = self.video_tex.clone();
         let is_playing = snap.playing;
+        let is_loading = snap.loading;
         let dur = self.effective_duration(snap);
         let cur = self.seeking_val.unwrap_or(snap.position_secs).clamp(0.0, dur.max(0.0));
+        let is_seeking = self.seeking_val.is_some();
+        let cur_volume = self.volume;
+        let cur_quality = self.video_quality;
+        let active_res = self
+            .video_tex
+            .as_ref()
+            .map(|t| t.size_vec2().y.round() as u32)
+            .filter(|&h| h > 0);
+        let quality_label = match (cur_quality, active_res) {
+            (VideoQualityPref::Auto, Some(h)) => format!("Auto · {h}p"),
+            (VideoQualityPref::Auto, None) => "Auto".to_string(),
+            (pref, _) => pref.label().to_string(),
+        };
+        let prev_pointer_pos = self.fs_last_pointer_pos;
+        let since_move = self.fs_last_pointer_move.elapsed();
+        let prev_quality_menu_open = self.fs_quality_menu_open;
 
         let exit_fs = Arc::new(AtomicBool::new(false));
         let open_pip = Arc::new(AtomicBool::new(false));
         let toggle_play = Arc::new(AtomicBool::new(false));
+        let prev_req = Arc::new(AtomicBool::new(false));
+        let next_req = Arc::new(AtomicBool::new(false));
+        let toggle_mute = Arc::new(AtomicBool::new(false));
+        let moved_now = Arc::new(AtomicBool::new(false));
+        let quality_menu_open_now = Arc::new(AtomicBool::new(false));
         let seek_delta = Arc::new(std::sync::atomic::AtomicI32::new(0));
+        let latest_pointer_pos = Arc::new(Mutex::new(None::<Pos2>));
         let pending_seek_val = Arc::new(Mutex::new(None::<f64>));
         let commit_seek = Arc::new(Mutex::new(None::<f64>));
         let clear_seeking = Arc::new(AtomicBool::new(false));
+        let new_volume = Arc::new(Mutex::new(None::<f32>));
+        let chosen_quality = Arc::new(Mutex::new(None::<VideoQualityPref>));
 
         let exit_cl = exit_fs.clone();
         let open_pip_cl = open_pip.clone();
         let toggle_cl = toggle_play.clone();
+        let prev_cl = prev_req.clone();
+        let next_cl = next_req.clone();
+        let mute_cl = toggle_mute.clone();
+        let moved_cl = moved_now.clone();
+        let qmenu_cl = quality_menu_open_now.clone();
         let seek_delta_cl = seek_delta.clone();
+        let ptr_pos_cl = latest_pointer_pos.clone();
         let pending_cl = pending_seek_val.clone();
         let commit_cl = commit_seek.clone();
         let clear_cl = clear_seeking.clone();
+        let vol_cl = new_volume.clone();
+        let qual_cl = chosen_quality.clone();
 
         ctx.show_viewport_immediate(fs_id, builder, |ui, _class| {
             let fs_ctx = ui.ctx().clone();
@@ -2743,13 +2790,30 @@ impl NadaApp {
                 if i.key_pressed(Key::ArrowLeft) {
                     seek_delta_cl.store(-5, Ordering::Release);
                 }
+                if i.key_pressed(Key::M) {
+                    mute_cl.store(true, Ordering::Release);
+                }
             });
+
+            let cur_pointer_pos = fs_ctx.input(|i| i.pointer.hover_pos());
+            let pointer_down = fs_ctx.input(|i| i.pointer.any_down());
+            let pointer_moved = match (cur_pointer_pos, prev_pointer_pos) {
+                (Some(a), Some(b)) => a.distance(b) > 1.5,
+                (Some(_), None) => true,
+                _ => false,
+            };
+            if let Ok(mut guard) = ptr_pos_cl.lock() {
+                *guard = cur_pointer_pos;
+            }
+            if pointer_moved || pointer_down {
+                moved_cl.store(true, Ordering::Release);
+            }
 
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(Color32::BLACK))
                 .show(ui, |ui| {
                     let rect = ui.max_rect();
-                    let _ = ui.allocate_rect(rect, Sense::hover());
+                    let video_resp = ui.allocate_rect(rect, Sense::click());
                     let painter = ui.painter_at(rect);
 
                     if let Some(tex) = &tex_opt {
@@ -2774,116 +2838,413 @@ impl NadaApp {
                         );
                     }
 
-                    if ui.rect_contains_pointer(rect) {
-                        let bar_w = (rect.width() - 64.0).clamp(320.0, 680.0);
+                    // Right-click context menu on fullscreen video
+                    video_resp.context_menu(|ui| {
+                        if ui.button("Picture in Picture").clicked() {
+                            open_pip_cl.store(true, Ordering::Release);
+                            ui.close();
+                        }
+                        if ui.button("Keluar layar penuh").clicked() {
+                            exit_cl.store(true, Ordering::Release);
+                            ui.close();
+                        }
+                        ui.menu_button("Kualitas Video", |ui| {
+                            for pref in VideoQualityPref::ALL {
+                                if ui
+                                    .selectable_label(cur_quality == pref, pref.label())
+                                    .clicked()
+                                {
+                                    if let Ok(mut g) = qual_cl.lock() {
+                                        *g = Some(pref);
+                                    }
+                                    ui.close();
+                                }
+                            }
+                        });
+                    });
+
+                    let bar_w = (rect.width() - 64.0).clamp(420.0, 740.0);
+                    let bar_h = 84.0;
+                    let base_center = Pos2::new(rect.center().x, rect.bottom() - 58.0);
+                    let hit_rect =
+                        Rect::from_center_size(base_center, Vec2::new(bar_w + 24.0, bar_h + 24.0));
+                    let pointer_in_hud = cur_pointer_pos.is_some_and(|p| hit_rect.contains(p));
+
+                    if video_resp.double_clicked() && !pointer_in_hud {
+                        exit_cl.store(true, Ordering::Release);
+                    } else if video_resp.clicked() && !pointer_in_hud && !prev_quality_menu_open {
+                        toggle_cl.store(true, Ordering::Release);
+                    }
+
+                    let hud_want_visible = !is_playing
+                        || is_loading
+                        || is_seeking
+                        || pointer_in_hud
+                        || prev_quality_menu_open
+                        || pointer_moved
+                        || pointer_down
+                        || since_move < Duration::from_millis(2600);
+
+                    let anim_dur = if hud_want_visible { 0.18 } else { 0.28 };
+                    let hud_t = fs_ctx.animate_bool_with_time(
+                        egui::Id::new("fs_hud_vis"),
+                        hud_want_visible,
+                        anim_dur,
+                    );
+                    if (hud_t > 0.0 && hud_t < 1.0)
+                        || (hud_want_visible && is_playing && !pointer_in_hud)
+                    {
+                        fs_ctx.request_repaint_after(Duration::from_millis(16));
+                    }
+
+                    if hud_t > 0.01 {
+                        let hud_ease = 1.0 - (1.0 - hud_t).powi(3);
+                        let slide_y = (1.0 - hud_ease) * 14.0;
+
+                        // Subtle bottom scrim for vibrancy without a hard edge
+                        let scrim_rect = Rect::from_min_max(
+                            Pos2::new(rect.left(), (rect.bottom() - 150.0).max(rect.top())),
+                            rect.max,
+                        );
+                        let mut scrim_mesh = egui::Mesh::default();
+                        let scrim_bot =
+                            Color32::from_rgba_unmultiplied(0, 0, 0, (135.0 * hud_ease) as u8);
+                        scrim_mesh.colored_vertex(scrim_rect.left_top(), Color32::TRANSPARENT);
+                        scrim_mesh.colored_vertex(scrim_rect.right_top(), Color32::TRANSPARENT);
+                        scrim_mesh.colored_vertex(scrim_rect.right_bottom(), scrim_bot);
+                        scrim_mesh.colored_vertex(scrim_rect.left_bottom(), scrim_bot);
+                        scrim_mesh.add_triangle(0, 1, 2);
+                        scrim_mesh.add_triangle(0, 2, 3);
+                        painter.add(Shape::mesh(scrim_mesh));
+
                         let ctrl_rect = Rect::from_center_size(
-                            Pos2::new(rect.center().x, rect.bottom() - 38.0),
-                            Vec2::new(bar_w, 48.0),
+                            Pos2::new(rect.center().x, rect.bottom() - 58.0 + slide_y),
+                            Vec2::new(bar_w, bar_h),
+                        );
+
+                        // Soft drop shadow + translucent obsidian glass capsule + specular top rim
+                        painter.rect_filled(
+                            ctrl_rect.translate(Vec2::new(0.0, 8.0)).expand(2.0),
+                            CornerRadius::same(24),
+                            Color32::from_rgba_unmultiplied(0, 0, 0, (70.0 * hud_ease) as u8),
                         );
                         painter.rect_filled(
                             ctrl_rect,
-                            CornerRadius::same(16),
-                            Color32::from_rgba_unmultiplied(16, 16, 20, 212),
+                            CornerRadius::same(22),
+                            Color32::from_rgba_unmultiplied(18, 18, 23, (214.0 * hud_ease) as u8),
                         );
                         painter.rect_stroke(
                             ctrl_rect,
-                            CornerRadius::same(16),
-                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 36)),
+                            CornerRadius::same(22),
+                            Stroke::new(
+                                1.0,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, (40.0 * hud_ease) as u8),
+                            ),
                             StrokeKind::Inside,
                         );
+                        painter.line_segment(
+                            [
+                                Pos2::new(ctrl_rect.left() + 20.0, ctrl_rect.top() + 1.0),
+                                Pos2::new(ctrl_rect.right() - 20.0, ctrl_rect.top() + 1.0),
+                            ],
+                            Stroke::new(
+                                1.0,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, (36.0 * hud_ease) as u8),
+                            ),
+                        );
 
-                        let inner_rect = ctrl_rect.shrink2(Vec2::new(12.0, 7.0));
+                        let inner_rect = ctrl_rect.shrink2(Vec2::new(16.0, 10.0));
                         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner_rect));
-                        child.horizontal_centered(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            let icon = if is_playing {
-                                IconKind::Pause
-                            } else {
-                                IconKind::Play
-                            };
-                            if glisse_icon_button(
-                                ui,
-                                "fs_play_toggle",
-                                icon,
-                                Vec2::new(34.0, 34.0),
-                                GlisseVariant::Filled(ACCENT_BRASS),
-                            )
-                            .clicked()
-                            {
-                                toggle_cl.store(true, Ordering::Release);
-                            }
+                        child.set_opacity(hud_ease);
+                        child.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 6.0;
 
-                            ui.label(
-                                RichText::new(format_time(cur))
-                                    .monospace()
-                                    .size(11.0)
-                                    .color(TEXT_DIMMED),
-                            );
+                            // Row 1: Full-width scrubber
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                ui.add_sized(
+                                    Vec2::new(40.0, 18.0),
+                                    egui::Label::new(
+                                        RichText::new(format_time(cur))
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(TEXT_MAIN),
+                                    ),
+                                );
 
-                            let slider_w = (ui.available_width() - 134.0).max(100.0);
-                            let mut slider_pos = cur;
-                            let max_r = if dur > 0.5 { dur } else { 1.0 };
-                            let s_resp = studio_slider(
-                                ui,
-                                "fs_progress_slider",
-                                &mut slider_pos,
-                                0.0..=max_r,
-                                slider_w,
-                                ACCENT_BRASS,
-                            );
-                            if s_resp.dragged() || s_resp.changed() {
-                                if let Ok(mut guard) = pending_cl.lock() {
-                                    *guard = Some(slider_pos);
+                                let slider_w = (ui.available_width() - 48.0).max(120.0);
+                                let mut slider_pos = cur;
+                                let max_r = if dur > 0.5 { dur } else { 1.0 };
+                                let s_resp = studio_slider(
+                                    ui,
+                                    "fs_progress_slider",
+                                    &mut slider_pos,
+                                    0.0..=max_r,
+                                    slider_w,
+                                    ACCENT_BRASS,
+                                );
+                                if s_resp.dragged() || s_resp.changed() {
+                                    if let Ok(mut guard) = pending_cl.lock() {
+                                        *guard = Some(slider_pos);
+                                    }
                                 }
-                            }
-                            if s_resp.drag_stopped()
-                                || (s_resp.changed() && !ui.input(|i| i.pointer.any_down()))
-                            {
-                                clear_cl.store(true, Ordering::Release);
-                                if let Ok(mut guard) = commit_cl.lock() {
-                                    *guard = Some(slider_pos);
+                                if s_resp.drag_stopped()
+                                    || (s_resp.changed() && !ui.input(|i| i.pointer.any_down()))
+                                {
+                                    clear_cl.store(true, Ordering::Release);
+                                    if let Ok(mut guard) = commit_cl.lock() {
+                                        *guard = Some(slider_pos);
+                                    }
                                 }
-                            }
 
-                            ui.label(
-                                RichText::new(format_time(dur))
-                                    .monospace()
-                                    .size(11.0)
-                                    .color(TEXT_DIMMED),
+                                ui.add_sized(
+                                    Vec2::new(40.0, 18.0),
+                                    egui::Label::new(
+                                        RichText::new(format_time(dur))
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(TEXT_DIMMED),
+                                    ),
+                                );
+                            });
+
+                            // Row 2: 3-zone Transport & Utilities (Info | Transport | Quality + Vol + PiP + Exit)
+                            let row_rect = Rect::from_min_size(
+                                ui.cursor().min,
+                                Vec2::new(inner_rect.width(), 38.0),
                             );
+                            let _ = ui.allocate_rect(row_rect, Sense::hover());
 
-                            if glisse_icon_button(
-                                ui,
-                                "fs_pip_btn",
-                                IconKind::Pip,
-                                Vec2::new(32.0, 32.0),
-                                GlisseVariant::Glass,
-                            )
-                            .on_hover_text("Picture in Picture")
-                            .clicked()
-                            {
-                                open_pip_cl.store(true, Ordering::Release);
-                            }
+                            let center_w = 112.0;
+                            let side_w = ((row_rect.width() - center_w) * 0.5 - 8.0).max(80.0);
 
-                            if glisse_icon_button(
-                                ui,
-                                "fs_exit_btn",
-                                IconKind::ExitFullscreen,
-                                Vec2::new(32.0, 32.0),
-                                GlisseVariant::Glass,
-                            )
-                            .on_hover_text("Keluar layar penuh")
-                            .clicked()
-                            {
-                                exit_cl.store(true, Ordering::Release);
-                            }
+                            // Left: Track title & artist
+                            let left_rect = Rect::from_min_size(
+                                row_rect.min,
+                                Vec2::new(side_w, row_rect.height()),
+                            );
+                            let mut left_ui =
+                                ui.new_child(egui::UiBuilder::new().max_rect(left_rect));
+                            left_ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                if let Some((name, artist)) = &track_info {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(name)
+                                                .strong()
+                                                .size(12.5)
+                                                .color(TEXT_MAIN),
+                                        )
+                                        .truncate(),
+                                    );
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(artist)
+                                                .size(11.0)
+                                                .color(TEXT_DIMMED),
+                                        )
+                                        .truncate(),
+                                    );
+                                }
+                            });
+
+                            // Center: Prev · Play/Pause · Next
+                            let center_rect = Rect::from_center_size(
+                                row_rect.center(),
+                                Vec2::new(center_w, row_rect.height()),
+                            );
+                            let mut center_ui =
+                                ui.new_child(egui::UiBuilder::new().max_rect(center_rect));
+                            center_ui.horizontal_centered(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                if glisse_icon_button(
+                                    ui,
+                                    "fs_prev_btn",
+                                    IconKind::Prev,
+                                    Vec2::new(30.0, 30.0),
+                                    GlisseVariant::Ghost,
+                                )
+                                .on_hover_text("Sebelumnya")
+                                .clicked()
+                                {
+                                    prev_cl.store(true, Ordering::Release);
+                                }
+
+                                let play_icon = if is_loading {
+                                    IconKind::Loading
+                                } else if is_playing {
+                                    IconKind::Pause
+                                } else {
+                                    IconKind::Play
+                                };
+                                if glisse_icon_button(
+                                    ui,
+                                    "fs_play_toggle",
+                                    play_icon,
+                                    Vec2::new(36.0, 36.0),
+                                    GlisseVariant::Filled(ACCENT_BRASS),
+                                )
+                                .on_hover_text("Play / Pause (Space)")
+                                .clicked()
+                                {
+                                    toggle_cl.store(true, Ordering::Release);
+                                }
+
+                                if glisse_icon_button(
+                                    ui,
+                                    "fs_next_btn",
+                                    IconKind::Next,
+                                    Vec2::new(30.0, 30.0),
+                                    GlisseVariant::Ghost,
+                                )
+                                .on_hover_text("Berikutnya")
+                                .clicked()
+                                {
+                                    next_cl.store(true, Ordering::Release);
+                                }
+                            });
+
+                            // Right: Exit Fullscreen, PiP, Quality selector, Volume
+                            let right_rect = Rect::from_min_max(
+                                Pos2::new(row_rect.right() - side_w, row_rect.top()),
+                                row_rect.right_bottom(),
+                            );
+                            let mut right_ui =
+                                ui.new_child(egui::UiBuilder::new().max_rect(right_rect));
+                            right_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+
+                                if glisse_icon_button(
+                                    ui,
+                                    "fs_exit_btn",
+                                    IconKind::ExitFullscreen,
+                                    Vec2::new(30.0, 30.0),
+                                    GlisseVariant::Glass,
+                                )
+                                .on_hover_text("Keluar layar penuh (Esc / F)")
+                                .clicked()
+                                {
+                                    exit_cl.store(true, Ordering::Release);
+                                }
+
+                                if glisse_icon_button(
+                                    ui,
+                                    "fs_pip_btn",
+                                    IconKind::Pip,
+                                    Vec2::new(30.0, 30.0),
+                                    GlisseVariant::Glass,
+                                )
+                                .on_hover_text("Picture in Picture")
+                                .clicked()
+                                {
+                                    open_pip_cl.store(true, Ordering::Release);
+                                }
+
+                                ui.visuals_mut().widgets.inactive.weak_bg_fill =
+                                    Color32::from_rgba_unmultiplied(32, 32, 42, 210);
+                                ui.visuals_mut().widgets.hovered.weak_bg_fill =
+                                    Color32::from_rgba_unmultiplied(46, 46, 58, 235);
+                                ui.visuals_mut().widgets.active.weak_bg_fill =
+                                    Color32::from_rgba_unmultiplied(56, 56, 70, 245);
+                                ui.menu_button(
+                                    RichText::new(&quality_label).size(11.0).color(TEXT_MAIN),
+                                    |ui| {
+                                        qmenu_cl.store(true, Ordering::Release);
+                                        for pref in VideoQualityPref::ALL {
+                                            if ui
+                                                .selectable_label(cur_quality == pref, pref.label())
+                                                .clicked()
+                                            {
+                                                if let Ok(mut g) = qual_cl.lock() {
+                                                    *g = Some(pref);
+                                                }
+                                                ui.close();
+                                            }
+                                        }
+                                    },
+                                );
+
+                                if bar_w >= 540.0 {
+                                    let mut vol_f64 = cur_volume as f64;
+                                    if studio_slider(
+                                        ui,
+                                        "fs_volume_slider",
+                                        &mut vol_f64,
+                                        0.0..=1.0,
+                                        56.0,
+                                        ACCENT_BRASS,
+                                    )
+                                    .changed()
+                                    {
+                                        if let Ok(mut g) = vol_cl.lock() {
+                                            *g = Some(vol_f64 as f32);
+                                        }
+                                    }
+
+                                    let vol_icon = if cur_volume <= 0.001 {
+                                        IconKind::VolumeMuted
+                                    } else {
+                                        IconKind::Volume
+                                    };
+                                    if glisse_icon_button(
+                                        ui,
+                                        "fs_mute_btn",
+                                        vol_icon,
+                                        Vec2::new(28.0, 28.0),
+                                        GlisseVariant::Ghost,
+                                    )
+                                    .on_hover_text("Mute / Unmute (M)")
+                                    .clicked()
+                                    {
+                                        mute_cl.store(true, Ordering::Release);
+                                    }
+                                }
+                            });
                         });
                     }
                 });
         });
 
+        if let Ok(guard) = latest_pointer_pos.lock() {
+            self.fs_last_pointer_pos = *guard;
+        }
+        if moved_now.load(Ordering::Acquire) {
+            self.fs_last_pointer_move = Instant::now();
+        }
+        self.fs_quality_menu_open = quality_menu_open_now.load(Ordering::Acquire);
+
         if toggle_play.load(Ordering::Acquire) {
             self.toggle_play(snap, ctx);
+        }
+        if prev_req.load(Ordering::Acquire) {
+            self.prev_track(snap, ctx);
+        }
+        if next_req.load(Ordering::Acquire) {
+            self.next_track(false, ctx);
+        }
+        if toggle_mute.load(Ordering::Acquire) {
+            if self.volume > 0.001 {
+                self.fs_pre_mute_volume = self.volume;
+                self.volume = 0.0;
+            } else {
+                self.volume = if self.fs_pre_mute_volume > 0.05 {
+                    self.fs_pre_mute_volume
+                } else {
+                    0.8
+                };
+            }
+            self.media.set_volume(self.volume);
+            self.prefs_dirty_at = Some(Instant::now() + Duration::from_millis(250));
+        }
+        if let Ok(guard) = new_volume.lock() {
+            if let Some(v) = *guard {
+                self.volume = v;
+                if v > 0.01 {
+                    self.fs_pre_mute_volume = v;
+                }
+                self.media.set_volume(self.volume);
+                self.prefs_dirty_at = Some(Instant::now() + Duration::from_millis(250));
+            }
         }
         let delta = seek_delta.load(Ordering::Acquire);
         if delta != 0 {
@@ -2900,6 +3261,23 @@ impl NadaApp {
         if let Ok(guard) = commit_seek.lock() {
             if let Some(target) = *guard {
                 self.media.seek(target);
+            }
+        }
+        if let Ok(guard) = chosen_quality.lock() {
+            if let Some(new_pref) = *guard {
+                if new_pref != self.video_quality {
+                    self.video_quality = new_pref;
+                    self.save_prefs();
+                    self.sync_auto_advance();
+                    if self.current_track().is_some() && self.want_video {
+                        let cur_snap = self.media.snapshot();
+                        self.start_current_track(
+                            cur_snap.position_secs,
+                            cur_snap.playing,
+                            ctx.clone(),
+                        );
+                    }
+                }
             }
         }
         if open_pip.load(Ordering::Acquire) {

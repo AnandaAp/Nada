@@ -58,6 +58,8 @@ pub enum IconKind {
     Shuffle,
     Queue,
     Pip,
+    Fullscreen,
+    ExitFullscreen,
     Volume,
     VolumeMuted,
 }
@@ -359,6 +361,38 @@ fn paint_icon(
                 Pos2::new(outer.right() - s * 0.22, outer.bottom() - s * 0.20),
             );
             painter.rect_filled(inner, CornerRadius::same(1), color);
+        }
+        IconKind::Fullscreen => {
+            let d = s * 0.68;
+            let arm = s * 0.42;
+            for (sx, sy) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let cx = center.x + sx * d;
+                let cy = center.y + sy * d;
+                painter.add(Shape::line(
+                    vec![
+                        Pos2::new(cx - sx * arm, cy),
+                        Pos2::new(cx, cy),
+                        Pos2::new(cx, cy - sy * arm),
+                    ],
+                    stroke,
+                ));
+            }
+        }
+        IconKind::ExitFullscreen => {
+            let d = s * 0.68;
+            let m = s * 0.24;
+            for (sx, sy) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let ix = center.x + sx * m;
+                let iy = center.y + sy * m;
+                painter.add(Shape::line(
+                    vec![
+                        Pos2::new(center.x + sx * d, iy),
+                        Pos2::new(ix, iy),
+                        Pos2::new(ix, center.y + sy * d),
+                    ],
+                    stroke,
+                ));
+            }
         }
         IconKind::Volume | IconKind::VolumeMuted => {
             let pts = vec![
@@ -682,6 +716,30 @@ pub enum CloseAction {
     Quit,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum VideoQualityPref {
+    #[default]
+    Auto,
+    P1080,
+    P720,
+    P480,
+    P360,
+}
+
+impl VideoQualityPref {
+    const ALL: [Self; 5] = [Self::Auto, Self::P1080, Self::P720, Self::P480, Self::P360];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::P1080 => "1080p",
+            Self::P720 => "720p",
+            Self::P480 => "480p",
+            Self::P360 => "360p",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct UserPrefs {
@@ -693,6 +751,7 @@ struct UserPrefs {
     queue_index: Option<usize>,
     close_action: Option<CloseAction>,
     autoplay: bool,
+    video_quality: VideoQualityPref,
 }
 
 impl Default for UserPrefs {
@@ -706,6 +765,7 @@ impl Default for UserPrefs {
             queue_index: None,
             close_action: None,
             autoplay: true,
+            video_quality: VideoQualityPref::Auto,
         }
     }
 }
@@ -799,8 +859,29 @@ struct AutoAdvanceState {
     repeat: RepeatMode,
     autoplay: bool,
     want_video: bool,
+    video_quality: VideoQualityPref,
     playback_id: u64,
     last_ended_session: u64,
+}
+
+fn target_video_height(pref: VideoQualityPref, bandwidth_bps: u64) -> u32 {
+    match pref {
+        VideoQualityPref::P1080 => 1080,
+        VideoQualityPref::P720 => 720,
+        VideoQualityPref::P480 => 480,
+        VideoQualityPref::P360 => 360,
+        VideoQualityPref::Auto => {
+            if bandwidth_bps == 0 || bandwidth_bps >= 5_000_000 {
+                1080
+            } else if bandwidth_bps >= 2_000_000 {
+                720
+            } else if bandwidth_bps >= 800_000 {
+                480
+            } else {
+                360
+            }
+        }
+    }
 }
 
 fn build_play_request(
@@ -809,6 +890,7 @@ fn build_play_request(
     want_video: bool,
     start_pos: f64,
     autoplay: bool,
+    target_height: u32,
 ) -> PlayRequest {
     let audio_candidates = streams
         .audio
@@ -821,22 +903,20 @@ fn build_play_request(
     let muxed_candidates = streams
         .muxed
         .into_iter()
-        .filter(|v| v.height <= 720)
+        .filter(|v| v.height <= 1080)
         .map(|v| StreamInput {
             url: v.url,
             mime: v.mime,
         })
         .collect();
-    // Prefer 360p-480p H.264 first for fast software decode on the 430px stage,
-    // falling back to 720p when lower resolutions are unavailable.
     let mut video_only_sorted: Vec<_> = streams
         .video_only
         .into_iter()
-        .filter(|v| v.height <= 720)
+        .filter(|v| v.height <= 1080)
         .collect();
     video_only_sorted.sort_by_key(|v| {
-        let penalty = if v.height <= 480 { 0u32 } else { 1000u32 };
-        let pref_dist = (v.height as i32 - 360).unsigned_abs();
+        let penalty = if v.height <= target_height { 0u32 } else { 1000u32 };
+        let pref_dist = (v.height as i32 - target_height as i32).unsigned_abs();
         (penalty, pref_dist)
     });
     let video_candidates = video_only_sorted
@@ -898,7 +978,9 @@ pub struct NadaApp {
     shuffle: bool,
     autoplay: bool,
     want_video: bool,
+    video_quality: VideoQualityPref,
     pip_open: bool,
+    fullscreen_open: bool,
     queue_open: bool,
     volume: f32,
     seeking_val: Option<f64>,
@@ -923,6 +1005,8 @@ pub struct NadaApp {
     prefs_path: PathBuf,
     prefs_dirty_at: Option<Instant>,
     header_height: f32,
+    last_scroll_y: f32,
+    header_collapsed: bool,
     window_hidden: bool,
     close_action: Option<CloseAction>,
     close_dialog_open: bool,
@@ -958,6 +1042,7 @@ impl NadaApp {
             repeat: prefs.repeat,
             autoplay: prefs.autoplay,
             want_video: false,
+            video_quality: prefs.video_quality,
             playback_id: 0,
             last_ended_session: 0,
         }));
@@ -1032,7 +1117,7 @@ impl NadaApp {
                         return;
                     };
 
-                    let (pid, track, want_video, queue_snapshot, autoplay_snapshot) = {
+                    let (pid, track, want_video, video_quality, queue_snapshot, autoplay_snapshot) = {
                         let mut pb = shared_pb.lock().unwrap();
                         if pb.playback_id != ended_session_id {
                             return;
@@ -1046,6 +1131,7 @@ impl NadaApp {
                             pb.playback_id,
                             track,
                             pb.want_video,
+                            pb.video_quality,
                             pb.queue.clone(),
                             pb.autoplay_queue.clone(),
                         )
@@ -1069,7 +1155,18 @@ impl NadaApp {
                             if shared_pb.lock().unwrap().playback_id != pid {
                                 return;
                             }
-                            media.play(build_play_request(pid, streams, want_video, 0.0, true));
+                            let target_h = target_video_height(
+                                video_quality,
+                                backend.proxy.estimated_bandwidth_bps(),
+                            );
+                            media.play(build_play_request(
+                                pid,
+                                streams,
+                                want_video,
+                                0.0,
+                                true,
+                                target_h,
+                            ));
                         }
                         Err(e) => {
                             let _ = ev_tx.send(AsyncEvent::AutoAdvanceError(format!(
@@ -1162,7 +1259,9 @@ impl NadaApp {
             shuffle: prefs.shuffle,
             autoplay: prefs.autoplay,
             want_video: false,
+            video_quality: prefs.video_quality,
             pip_open: false,
+            fullscreen_open: false,
             queue_open: false,
             volume: prefs.volume,
             seeking_val: None,
@@ -1185,6 +1284,8 @@ impl NadaApp {
             prefs_path,
             prefs_dirty_at: None,
             header_height: 140.0,
+            last_scroll_y: 0.0,
+            header_collapsed: false,
             window_hidden: false,
             close_action: prefs.close_action,
             close_dialog_open: false,
@@ -1225,6 +1326,7 @@ impl NadaApp {
             queue_index,
             close_action: self.close_action,
             autoplay: self.autoplay,
+            video_quality: self.video_quality,
         };
         if let Some(parent) = self.prefs_path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -1338,6 +1440,7 @@ impl NadaApp {
     fn load_home(&mut self, ctx: egui::Context) {
         self.view = ActiveView::Home;
         self.view_id = self.view_id.wrapping_add(1);
+        self.header_collapsed = false;
         self.status_text = None;
         let vid = self.view_id;
 
@@ -1367,6 +1470,7 @@ impl NadaApp {
         }
         self.view = ActiveView::Search;
         self.view_id = self.view_id.wrapping_add(1);
+        self.header_collapsed = false;
         let vid = self.view_id;
         self.results.clear();
         self.status_text = Some("Mencari…".to_string());
@@ -1392,6 +1496,7 @@ impl NadaApp {
             title: title.clone(),
         };
         self.view_id = self.view_id.wrapping_add(1);
+        self.header_collapsed = false;
         let vid = self.view_id;
         self.results.clear();
         self.status_text = Some("Memuat koleksi…".to_string());
@@ -1440,6 +1545,7 @@ impl NadaApp {
         pb.repeat = self.repeat;
         pb.autoplay = self.autoplay;
         pb.want_video = self.want_video;
+        pb.video_quality = self.video_quality;
         pb.playback_id = self.playback_id;
         pb.last_ended_session = self.last_ended_session;
     }
@@ -1516,6 +1622,7 @@ impl NadaApp {
         self.last_video_pts = -1.0;
         if !self.want_video {
             self.pip_open = false;
+            self.fullscreen_open = false;
             self.video_tex = None;
             self.video_blur_tex = None;
         }
@@ -1690,6 +1797,7 @@ impl NadaApp {
         if !self.want_video {
             // Hide the video player without interrupting or resetting active playback
             self.pip_open = false;
+            self.fullscreen_open = false;
             return;
         }
         // Only start the video stream if the current session wasn't already decoding video
@@ -1875,12 +1983,17 @@ impl NadaApp {
                     self.status_text = None;
                     match res {
                         Ok(streams) => {
+                            let target_h = target_video_height(
+                                self.video_quality,
+                                self.backend.proxy.estimated_bandwidth_bps(),
+                            );
                             self.media.play(build_play_request(
                                 playback_id,
                                 streams,
                                 self.want_video,
                                 start_pos,
                                 autoplay,
+                                target_h,
                             ));
                         }
                         Err(e) => {
@@ -1944,6 +2057,7 @@ impl NadaApp {
                     self.status_text = None;
                     if !self.want_video {
                         self.pip_open = false;
+                        self.fullscreen_open = false;
                         self.video_tex = None;
                         self.video_blur_tex = None;
                     }
@@ -2303,28 +2417,83 @@ impl NadaApp {
             StrokeKind::Inside,
         );
 
-        // Right-click context menu on video stage for PiP
+        let mut chosen_quality: Option<VideoQualityPref> = None;
+
+        // Right-click context menu on video stage for PiP, Fullscreen & video quality
         stage_resp.context_menu(|ui| {
-            if ui.button("Picture in Picture").clicked() {
-                self.pip_open = true;
+            if ui.button("Layar penuh").clicked() {
+                self.fullscreen_open = true;
+                self.pip_open = false;
                 ui.close();
             }
+            if ui.button("Picture in Picture").clicked() {
+                self.pip_open = true;
+                self.fullscreen_open = false;
+                ui.close();
+            }
+            ui.menu_button("Kualitas Video", |ui| {
+                for pref in VideoQualityPref::ALL {
+                    if ui
+                        .selectable_label(self.video_quality == pref, pref.label())
+                        .clicked()
+                    {
+                        chosen_quality = Some(pref);
+                        ui.close();
+                    }
+                }
+            });
         });
 
-        // Floating Glisse PiP button top-right (visible once stage is mostly open)
+        // Floating Glisse overlays (visible once stage is mostly open)
         if ease > 0.65 {
+            let active_res = self
+                .video_tex
+                .as_ref()
+                .map(|t| t.size_vec2().y.round() as u32)
+                .filter(|&h| h > 0);
+            let badge_text = match (self.video_quality, active_res) {
+                (VideoQualityPref::Auto, Some(h)) => format!("Auto · {h}p"),
+                (VideoQualityPref::Auto, None) => "Auto".to_string(),
+                (pref, _) => pref.label().to_string(),
+            };
+            let badge_rect = Rect::from_min_size(
+                Pos2::new(stage_rect.left() + 10.0, stage_rect.top() + 8.0),
+                Vec2::new(116.0, 26.0),
+            );
+            let mut badge_child = ui.new_child(egui::UiBuilder::new().max_rect(badge_rect));
+            badge_child.visuals_mut().widgets.inactive.weak_bg_fill =
+                Color32::from_rgba_unmultiplied(24, 24, 32, 195);
+            badge_child.visuals_mut().widgets.hovered.weak_bg_fill =
+                Color32::from_rgba_unmultiplied(34, 34, 43, 225);
+            badge_child.visuals_mut().widgets.active.weak_bg_fill =
+                Color32::from_rgba_unmultiplied(44, 44, 54, 235);
+            badge_child.menu_button(
+                RichText::new(badge_text).size(11.0).color(TEXT_PRIMARY),
+                |ui| {
+                    for pref in VideoQualityPref::ALL {
+                        if ui
+                            .selectable_label(self.video_quality == pref, pref.label())
+                            .clicked()
+                        {
+                            chosen_quality = Some(pref);
+                            ui.close();
+                        }
+                    }
+                },
+            );
+
             let pip_rect = Rect::from_min_size(
-                Pos2::new(stage_rect.right() - 42.0, stage_rect.top() + 8.0),
+                Pos2::new(stage_rect.right() - 80.0, stage_rect.top() + 8.0),
                 Vec2::new(32.0, 32.0),
             );
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(pip_rect));
+            let mut pip_child = ui.new_child(egui::UiBuilder::new().max_rect(pip_rect));
             let pip_variant = if self.pip_open {
                 GlisseVariant::ActiveTint(ACCENT_BRASS)
             } else {
                 GlisseVariant::Glass
             };
             if glisse_icon_button(
-                &mut child,
+                &mut pip_child,
                 "stage_pip_btn",
                 IconKind::Pip,
                 Vec2::new(32.0, 32.0),
@@ -2334,6 +2503,37 @@ impl NadaApp {
             .clicked()
             {
                 self.pip_open = !self.pip_open;
+            }
+
+            let fs_rect = Rect::from_min_size(
+                Pos2::new(stage_rect.right() - 42.0, stage_rect.top() + 8.0),
+                Vec2::new(32.0, 32.0),
+            );
+            let mut fs_child = ui.new_child(egui::UiBuilder::new().max_rect(fs_rect));
+            if glisse_icon_button(
+                &mut fs_child,
+                "stage_fs_btn",
+                IconKind::Fullscreen,
+                Vec2::new(32.0, 32.0),
+                GlisseVariant::Glass,
+            )
+            .on_hover_text("Layar penuh")
+            .clicked()
+            {
+                self.fullscreen_open = true;
+                self.pip_open = false;
+            }
+        }
+
+        if let Some(new_pref) = chosen_quality {
+            if new_pref != self.video_quality {
+                self.video_quality = new_pref;
+                self.save_prefs();
+                self.sync_auto_advance();
+                if self.current_track().is_some() && self.want_video {
+                    let snap = self.media.snapshot();
+                    self.start_current_track(snap.position_secs, snap.playing, ui.ctx().clone());
+                }
             }
         }
     }
@@ -2358,8 +2558,10 @@ impl NadaApp {
         let tex_opt = self.video_tex.clone();
         let is_playing = snap.playing;
         let close_pip = Arc::new(AtomicBool::new(false));
+        let open_fs = Arc::new(AtomicBool::new(false));
         let toggle_play = Arc::new(AtomicBool::new(false));
         let close_cl = close_pip.clone();
+        let open_fs_cl = open_fs.clone();
         let toggle_cl = toggle_play.clone();
 
         ctx.show_viewport_immediate(pip_id, builder, |ui, _class| {
@@ -2402,7 +2604,7 @@ impl NadaApp {
                     if ui.rect_contains_pointer(rect) {
                         let ctrl_rect = Rect::from_center_size(
                             Pos2::new(rect.center().x, rect.bottom() - 28.0),
-                            Vec2::new(80.0, 36.0),
+                            Vec2::new(124.0, 36.0),
                         );
                         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(ctrl_rect));
                         child.horizontal(|ui| {
@@ -2425,6 +2627,18 @@ impl NadaApp {
                             }
                             if glisse_icon_button(
                                 ui,
+                                "pip_fullscreen_btn",
+                                IconKind::Fullscreen,
+                                Vec2::new(36.0, 36.0),
+                                GlisseVariant::Glass,
+                            )
+                            .on_hover_text("Layar penuh")
+                            .clicked()
+                            {
+                                open_fs_cl.store(true, Ordering::Release);
+                            }
+                            if glisse_icon_button(
+                                ui,
                                 "pip_exit_btn",
                                 IconKind::Clear,
                                 Vec2::new(36.0, 36.0),
@@ -2443,8 +2657,233 @@ impl NadaApp {
         if toggle_play.load(Ordering::Acquire) {
             self.toggle_play(snap, ctx);
         }
-        if close_pip.load(Ordering::Acquire) {
+        if open_fs.load(Ordering::Acquire) {
             self.pip_open = false;
+            self.fullscreen_open = true;
+        } else if close_pip.load(Ordering::Acquire) {
+            self.pip_open = false;
+        }
+    }
+
+    fn render_fullscreen_viewport(&mut self, ctx: &egui::Context, snap: &MediaSnapshot) {
+        if !self.fullscreen_open || !self.want_video {
+            return;
+        }
+
+        let fs_id = ViewportId::from_hash_of("nada_fullscreen_viewport");
+        let title = self
+            .current_track()
+            .map(|t| format!("Nada — {}", t.name))
+            .unwrap_or_else(|| "Nada".to_string());
+
+        let builder = ViewportBuilder::default()
+            .with_title(title)
+            .with_fullscreen(true)
+            .with_decorations(false);
+
+        let tex_opt = self.video_tex.clone();
+        let is_playing = snap.playing;
+        let dur = self.effective_duration(snap);
+        let cur = self.seeking_val.unwrap_or(snap.position_secs).clamp(0.0, dur.max(0.0));
+
+        let exit_fs = Arc::new(AtomicBool::new(false));
+        let open_pip = Arc::new(AtomicBool::new(false));
+        let toggle_play = Arc::new(AtomicBool::new(false));
+        let seek_delta = Arc::new(std::sync::atomic::AtomicI32::new(0));
+        let pending_seek_val = Arc::new(Mutex::new(None::<f64>));
+        let commit_seek = Arc::new(Mutex::new(None::<f64>));
+        let clear_seeking = Arc::new(AtomicBool::new(false));
+
+        let exit_cl = exit_fs.clone();
+        let open_pip_cl = open_pip.clone();
+        let toggle_cl = toggle_play.clone();
+        let seek_delta_cl = seek_delta.clone();
+        let pending_cl = pending_seek_val.clone();
+        let commit_cl = commit_seek.clone();
+        let clear_cl = clear_seeking.clone();
+
+        ctx.show_viewport_immediate(fs_id, builder, |ui, _class| {
+            let fs_ctx = ui.ctx().clone();
+            fs_ctx.input(|i| {
+                if i.viewport().close_requested()
+                    || i.key_pressed(Key::Escape)
+                    || i.key_pressed(Key::F)
+                {
+                    exit_cl.store(true, Ordering::Release);
+                }
+                if i.key_pressed(Key::Space) {
+                    toggle_cl.store(true, Ordering::Release);
+                }
+                if i.key_pressed(Key::ArrowRight) {
+                    seek_delta_cl.store(5, Ordering::Release);
+                }
+                if i.key_pressed(Key::ArrowLeft) {
+                    seek_delta_cl.store(-5, Ordering::Release);
+                }
+            });
+
+            egui::CentralPanel::default()
+                .frame(Frame::new().fill(Color32::BLACK))
+                .show(ui, |ui| {
+                    let rect = ui.max_rect();
+                    let _ = ui.allocate_rect(rect, Sense::hover());
+                    let painter = ui.painter_at(rect);
+
+                    if let Some(tex) = &tex_opt {
+                        let ts = tex.size_vec2();
+                        if ts.x > 0.0 && ts.y > 0.0 {
+                            let scale = (rect.width() / ts.x).min(rect.height() / ts.y);
+                            let dst = Rect::from_center_size(rect.center(), ts * scale);
+                            painter.image(
+                                tex.id(),
+                                dst,
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                        }
+                    } else {
+                        painter.text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Memuat video…",
+                            FontId::proportional(14.0),
+                            TEXT_DIMMED,
+                        );
+                    }
+
+                    if ui.rect_contains_pointer(rect) {
+                        let bar_w = (rect.width() - 64.0).clamp(320.0, 680.0);
+                        let ctrl_rect = Rect::from_center_size(
+                            Pos2::new(rect.center().x, rect.bottom() - 38.0),
+                            Vec2::new(bar_w, 48.0),
+                        );
+                        painter.rect_filled(
+                            ctrl_rect,
+                            CornerRadius::same(16),
+                            Color32::from_rgba_unmultiplied(16, 16, 20, 212),
+                        );
+                        painter.rect_stroke(
+                            ctrl_rect,
+                            CornerRadius::same(16),
+                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 36)),
+                            StrokeKind::Inside,
+                        );
+
+                        let inner_rect = ctrl_rect.shrink2(Vec2::new(12.0, 7.0));
+                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner_rect));
+                        child.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let icon = if is_playing {
+                                IconKind::Pause
+                            } else {
+                                IconKind::Play
+                            };
+                            if glisse_icon_button(
+                                ui,
+                                "fs_play_toggle",
+                                icon,
+                                Vec2::new(34.0, 34.0),
+                                GlisseVariant::Filled(ACCENT_BRASS),
+                            )
+                            .clicked()
+                            {
+                                toggle_cl.store(true, Ordering::Release);
+                            }
+
+                            ui.label(
+                                RichText::new(format_time(cur))
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(TEXT_DIMMED),
+                            );
+
+                            let slider_w = (ui.available_width() - 134.0).max(100.0);
+                            let mut slider_pos = cur;
+                            let max_r = if dur > 0.5 { dur } else { 1.0 };
+                            let s_resp = studio_slider(
+                                ui,
+                                "fs_progress_slider",
+                                &mut slider_pos,
+                                0.0..=max_r,
+                                slider_w,
+                                ACCENT_BRASS,
+                            );
+                            if s_resp.dragged() || s_resp.changed() {
+                                if let Ok(mut guard) = pending_cl.lock() {
+                                    *guard = Some(slider_pos);
+                                }
+                            }
+                            if s_resp.drag_stopped()
+                                || (s_resp.changed() && !ui.input(|i| i.pointer.any_down()))
+                            {
+                                clear_cl.store(true, Ordering::Release);
+                                if let Ok(mut guard) = commit_cl.lock() {
+                                    *guard = Some(slider_pos);
+                                }
+                            }
+
+                            ui.label(
+                                RichText::new(format_time(dur))
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(TEXT_DIMMED),
+                            );
+
+                            if glisse_icon_button(
+                                ui,
+                                "fs_pip_btn",
+                                IconKind::Pip,
+                                Vec2::new(32.0, 32.0),
+                                GlisseVariant::Glass,
+                            )
+                            .on_hover_text("Picture in Picture")
+                            .clicked()
+                            {
+                                open_pip_cl.store(true, Ordering::Release);
+                            }
+
+                            if glisse_icon_button(
+                                ui,
+                                "fs_exit_btn",
+                                IconKind::ExitFullscreen,
+                                Vec2::new(32.0, 32.0),
+                                GlisseVariant::Glass,
+                            )
+                            .on_hover_text("Keluar layar penuh")
+                            .clicked()
+                            {
+                                exit_cl.store(true, Ordering::Release);
+                            }
+                        });
+                    }
+                });
+        });
+
+        if toggle_play.load(Ordering::Acquire) {
+            self.toggle_play(snap, ctx);
+        }
+        let delta = seek_delta.load(Ordering::Acquire);
+        if delta != 0 {
+            let target = (snap.position_secs + delta as f64).clamp(0.0, dur.max(0.0));
+            self.media.seek(target);
+        }
+        if clear_seeking.load(Ordering::Acquire) {
+            self.seeking_val = None;
+        } else if let Ok(guard) = pending_seek_val.lock() {
+            if let Some(v) = *guard {
+                self.seeking_val = Some(v);
+            }
+        }
+        if let Ok(guard) = commit_seek.lock() {
+            if let Some(target) = *guard {
+                self.media.seek(target);
+            }
+        }
+        if open_pip.load(Ordering::Acquire) {
+            self.fullscreen_open = false;
+            self.pip_open = true;
+        } else if exit_fs.load(Ordering::Acquire) {
+            self.fullscreen_open = false;
         }
     }
 
@@ -2775,7 +3214,7 @@ impl NadaApp {
     fn render_main_body(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
 
-        egui::ScrollArea::vertical()
+        let scroll_out = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 // Top scroll clearance so content starts clear of the floating header
@@ -2799,6 +3238,18 @@ impl NadaApp {
                 // Bottom scroll clearance so the last item can scroll clear of the floating dock
                 ui.add_space(146.0);
             });
+
+        let scroll_y = scroll_out.state.offset.y;
+        let delta = scroll_y - self.last_scroll_y;
+        if scroll_y <= 12.0 || (self.want_video && !self.pip_open) || ctx.egui_wants_keyboard_input()
+        {
+            self.header_collapsed = false;
+        } else if delta > 6.0 && scroll_y > 48.0 {
+            self.header_collapsed = true;
+        } else if delta < -6.0 {
+            self.header_collapsed = false;
+        }
+        self.last_scroll_y = scroll_y;
     }
 
     fn render_home_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
@@ -3859,7 +4310,7 @@ impl eframe::App for NadaApp {
             self.save_prefs();
         }
 
-        let video_inline = self.want_video && !self.pip_open;
+        let video_inline = self.want_video && !self.pip_open && !self.fullscreen_open;
         // Smooth cubic ease-out motion for video stage & ambient blur hide/show
         let video_t = ctx.animate_bool_with_time(Id::unique("video_stage_anim"), video_inline, 0.24);
         let video_ease = 1.0 - (1.0 - video_t).powi(3);
@@ -3873,15 +4324,25 @@ impl eframe::App for NadaApp {
             )
             .show(ui, |ui| {
                 self.render_main_body(ui);
+            });
 
-                // Smoothly fade the ambient blurred video backdrop over the background area
-                if video_ease > 0.005 {
-                    let body_rect = ui.max_rect();
-                    let painter = ui.painter_at(body_rect);
+        // Custom transparent title bar + Floating Liquid Glass Header & Player Dock
+        let screen = ctx.content_rect();
+        let dock_w = (screen.width() - 20.0).max(260.0);
+
+        // Smoothly fade the ambient blurred video backdrop and swallow pointer events over the background list
+        if video_ease > 0.005 {
+            egui::Area::new(Id::unique("video_blur_scrim"))
+                .order(Order::Middle)
+                .fixed_pos(screen.min)
+                .show(&ctx, |ui| {
+                    let (scrim_rect, _) =
+                        ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+                    let painter = ui.painter_at(scrim_rect);
                     if let Some(blur_tex) = &self.video_blur_tex {
                         painter.image(
                             blur_tex.id(),
-                            body_rect,
+                            scrim_rect,
                             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                             Color32::from_rgba_unmultiplied(
                                 255,
@@ -3891,8 +4352,8 @@ impl eframe::App for NadaApp {
                             ),
                         );
                         painter.rect_filled(
-                            body_rect,
-                            CornerRadius::ZERO,
+                            scrim_rect,
+                            CornerRadius::same(12),
                             Color32::from_rgba_unmultiplied(
                                 10,
                                 11,
@@ -3902,8 +4363,8 @@ impl eframe::App for NadaApp {
                         );
                     } else {
                         painter.rect_filled(
-                            body_rect,
-                            CornerRadius::ZERO,
+                            scrim_rect,
+                            CornerRadius::same(12),
                             Color32::from_rgba_unmultiplied(
                                 10,
                                 11,
@@ -3912,13 +4373,10 @@ impl eframe::App for NadaApp {
                             ),
                         );
                     }
-                }
-            });
+                });
+        }
 
-        // Custom transparent title bar + Floating Liquid Glass Header & Player Dock
-        let screen = ctx.content_rect();
-        let dock_w = (screen.width() - 20.0).max(260.0);
-        egui::Area::new(Id::unique("nada_titlebar"))
+        let titlebar_area = egui::Area::new(Id::unique("nada_titlebar"))
             .order(Order::Middle)
             .anchor(egui::Align2::CENTER_TOP, Vec2::ZERO)
             .constrain_to(screen)
@@ -3982,17 +4440,36 @@ impl eframe::App for NadaApp {
                 );
             });
 
-        let header_area = egui::Area::new(Id::unique("nada_floating_header"))
-            .order(Order::Middle)
-            .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 34.0))
-            .constrain_to(screen)
-            .show(&ctx, |ui| {
-                ui.set_width(dock_w);
-                self.render_header(ui);
-            });
-        self.header_height = header_area.response.rect.bottom() + 6.0;
+        let header_t = ctx.animate_bool_with_time(
+            Id::unique("header_collapse_anim"),
+            !self.header_collapsed,
+            0.22,
+        );
+        let header_ease = 1.0 - (1.0 - header_t).powi(3);
+        let header_y = 34.0 - (1.0 - header_ease) * (self.header_height + 10.0);
+        let header_layer = if header_ease > 0.01 {
+            let header_clip = Rect::from_min_max(
+                Pos2::new(screen.left(), screen.top() + 30.0),
+                screen.max,
+            );
+            let header_area = egui::Area::new(Id::unique("nada_floating_header"))
+                .order(Order::Middle)
+                .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, header_y))
+                .constrain(false)
+                .show(&ctx, |ui| {
+                    ui.set_clip_rect(ui.clip_rect().intersect(header_clip));
+                    ui.set_width(dock_w);
+                    self.render_header(ui);
+                });
+            if header_ease > 0.98 {
+                self.header_height = header_area.response.rect.bottom() + 6.0;
+            }
+            Some(header_area.response.layer_id)
+        } else {
+            None
+        };
 
-        egui::Area::new(Id::unique("nada_floating_dock"))
+        let dock_area = egui::Area::new(Id::unique("nada_floating_dock"))
             .order(Order::Middle)
             .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -10.0))
             .constrain_to(screen)
@@ -4005,10 +4482,19 @@ impl eframe::App for NadaApp {
                 self.render_player_dock(ui, &snap, video_ease);
             });
 
+        if video_ease > 0.005 && !self.queue_open && !self.close_dialog_open {
+            ctx.move_to_top(titlebar_area.response.layer_id);
+            if let Some(layer_id) = header_layer {
+                ctx.move_to_top(layer_id);
+            }
+            ctx.move_to_top(dock_area.response.layer_id);
+        }
+
         self.render_queue_drawer(&ctx);
         self.render_close_dialog(&ctx);
         self.render_toast(&ctx);
         self.render_pip_viewport(&ctx, &snap);
+        self.render_fullscreen_viewport(&ctx, &snap);
 
         // Bottom edge vertical resize handle for borderless window
         egui::Area::new(Id::unique("nada_bottom_resize"))
@@ -4028,7 +4514,7 @@ impl eframe::App for NadaApp {
             });
 
         if !self.window_hidden {
-            if video_t > 0.001 && video_t < 0.999 {
+            if (video_t > 0.001 && video_t < 0.999) || (header_t > 0.001 && header_t < 0.999) {
                 ctx.request_repaint_after(Duration::from_millis(16));
             } else if snap.loading {
                 ctx.request_repaint_after(Duration::from_millis(33));
@@ -4352,6 +4838,7 @@ mod tests {
             queue_index: Some(0),
             close_action: Some(CloseAction::MinimizeToTray),
             autoplay: true,
+            video_quality: VideoQualityPref::P720,
         };
         std::fs::write(&path, serde_json::to_string(&prefs).unwrap()).unwrap();
         let loaded = load_prefs(&path);
@@ -4361,8 +4848,9 @@ mod tests {
         assert_eq!(loaded.queue.len(), 1);
         assert_eq!(loaded.queue_index, Some(0));
         assert_eq!(loaded.close_action, Some(CloseAction::MinimizeToTray));
+        assert_eq!(loaded.video_quality, VideoQualityPref::P720);
 
-        // Out-of-bounds volume & queue_index get sanitized
+        // Out-of-bounds volume & queue_index get sanitized; missing video_quality defaults to Auto
         std::fs::write(
             &path,
             r#"{"volume": 2.5, "repeat": "All", "shuffle": false, "queue": [], "queue_index": 5}"#,
@@ -4372,8 +4860,26 @@ mod tests {
         assert_eq!(sanitized.volume, 1.0);
         assert_eq!(sanitized.repeat, RepeatMode::All);
         assert_eq!(sanitized.queue_index, None);
+        assert_eq!(sanitized.video_quality, VideoQualityPref::Auto);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn target_video_height_respects_pref_and_bandwidth() {
+        assert_eq!(target_video_height(VideoQualityPref::P1080, 100_000), 1080);
+        assert_eq!(target_video_height(VideoQualityPref::P720, 10_000_000), 720);
+        assert_eq!(target_video_height(VideoQualityPref::P480, 0), 480);
+        assert_eq!(target_video_height(VideoQualityPref::P360, 0), 360);
+
+        assert_eq!(target_video_height(VideoQualityPref::Auto, 0), 1080);
+        assert_eq!(target_video_height(VideoQualityPref::Auto, 5_000_000), 1080);
+        assert_eq!(target_video_height(VideoQualityPref::Auto, 4_999_999), 720);
+        assert_eq!(target_video_height(VideoQualityPref::Auto, 2_000_000), 720);
+        assert_eq!(target_video_height(VideoQualityPref::Auto, 1_999_999), 480);
+        assert_eq!(target_video_height(VideoQualityPref::Auto, 800_000), 480);
+        assert_eq!(target_video_height(VideoQualityPref::Auto, 799_999), 360);
+        assert_eq!(target_video_height(VideoQualityPref::Auto, 1), 360);
     }
 
     #[test]

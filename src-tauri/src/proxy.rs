@@ -199,6 +199,7 @@ pub struct StreamProxy {
     shutdown: tokio::sync::watch::Sender<bool>,
     _runtime: Arc<ProxyRuntime>,
     _log: Arc<ProxyLog>,
+    last_bandwidth_bps: Arc<AtomicU64>,
 }
 
 fn log_line(log: &Arc<ProxyLog>, line: String) {
@@ -243,6 +244,10 @@ impl StreamProxy {
 
     pub fn auth_token(&self) -> &str {
         &self.auth_token
+    }
+
+    pub fn estimated_bandwidth_bps(&self) -> u64 {
+        self.last_bandwidth_bps.load(Ordering::Relaxed)
     }
 
     pub fn start(log_path: PathBuf, cache_dir: PathBuf) -> Result<Self, String> {
@@ -326,12 +331,14 @@ impl StreamProxy {
             shutdown: shutdown_tx.clone(),
         });
 
+        let last_bandwidth_bps = Arc::new(AtomicU64::new(0));
         let semaphore = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
         let acc_registry = registry.clone();
         let acc_client = client.clone();
         let acc_log = log.clone();
         let acc_expected_host = Arc::new(format!("127.0.0.1:{port}"));
         let acc_auth_token = Arc::new(auth_token.clone());
+        let acc_bw = last_bandwidth_bps.clone();
 
         spawn_rt_handle.spawn(async move {
             let spawn_handle = tokio::runtime::Handle::current();
@@ -358,9 +365,10 @@ impl StreamProxy {
                                 let sd = shutdown_rx.clone();
                                 let eh = acc_expected_host.clone();
                                 let tok = acc_auth_token.clone();
+                                let bw = acc_bw.clone();
                                 spawn_handle.spawn(async move {
                                     let _permit = permit;
-                                    handle_connection(stream, reg, cli, lg, sd, eh, tok).await;
+                                    handle_connection(stream, reg, cli, lg, sd, eh, tok, bw).await;
                                 });
                             }
                             Err(_) => {
@@ -382,6 +390,7 @@ impl StreamProxy {
             shutdown: shutdown_tx,
             _runtime: runtime,
             _log: log,
+            last_bandwidth_bps,
         })
     }
 
@@ -750,6 +759,7 @@ async fn download_worker(
     client: reqwest::Client,
     log: Arc<ProxyLog>,
     mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    last_bandwidth_bps: Arc<AtomicU64>,
 ) {
     let _file_guard = session.file_guard.clone();
     log_line(
@@ -1185,6 +1195,8 @@ async fn download_worker(
         notify_progress(&session.progress);
 
         let mut bytes_written_this_attempt = 0u64;
+        let mut bw_window_bytes = 0u64;
+        let mut bw_window_start = Instant::now();
         let mut fatal_error: Option<String> = None;
 
         loop {
@@ -1280,6 +1292,16 @@ async fn download_worker(
                     offset += slice.len() as u64;
                     bytes_written_this_attempt += slice.len() as u64;
                     bytes_since_notify += slice.len() as u64;
+                    bw_window_bytes += slice.len() as u64;
+                    if bw_window_bytes >= 65_536 {
+                        let elapsed = bw_window_start.elapsed().as_secs_f64();
+                        if elapsed >= 0.05 {
+                            let bps = ((bw_window_bytes as f64 * 8.0) / elapsed) as u64;
+                            last_bandwidth_bps.store(bps, Ordering::Relaxed);
+                            bw_window_bytes = 0;
+                            bw_window_start = Instant::now();
+                        }
+                    }
                     consecutive_failures = 0;
 
                     let reached_total = total_size.is_some_and(|total| offset >= total);
@@ -1615,6 +1637,7 @@ async fn handle_connection(
     mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
     expected_host: Arc<String>,
     auth_token: Arc<String>,
+    last_bandwidth_bps: Arc<AtomicU64>,
 ) {
     let mut buf: Vec<u8> = Vec::with_capacity(4096);
     let mut tmp = [0u8; 4096];
@@ -1814,7 +1837,8 @@ async fn handle_connection(
             let c = client.clone();
             let l = log.clone();
             let sd = shutdown_rx.clone();
-            tokio::spawn(download_worker(s, c, l, sd));
+            let bw = last_bandwidth_bps.clone();
+            tokio::spawn(download_worker(s, c, l, sd, bw));
         }
 
         let head = req.method == "HEAD";

@@ -86,6 +86,103 @@ fn paint_rounded_image_tinted(
     painter.add(Shape::Rect(shape));
 }
 
+fn paint_video_skeleton(
+    painter: &egui::Painter,
+    ctx: &egui::Context,
+    rect: Rect,
+    radius: u8,
+    alpha_mul: f32,
+    has_frame: bool,
+    show_pill: bool,
+) {
+    if alpha_mul <= 0.01 || rect.width() < 8.0 || rect.height() < 8.0 {
+        return;
+    }
+
+    let t = ctx.input(|i| i.time) as f32;
+    let veil_alpha = if has_frame {
+        (128.0 * alpha_mul).round() as u8
+    } else {
+        (228.0 * alpha_mul).round() as u8
+    };
+    let base_col = if has_frame {
+        Color32::from_rgba_unmultiplied(10, 10, 15, veil_alpha)
+    } else {
+        Color32::from_rgba_unmultiplied(20, 21, 29, veil_alpha)
+    };
+    painter.rect_filled(rect, CornerRadius::same(radius), base_col);
+
+    // Sweeping diagonal shimmer band clipped to the video surface
+    let period = 1.45_f32;
+    let progress = (t % period) / period;
+    let band_w = (rect.width() * 0.42).max(90.0);
+    let skew = rect.height() * 0.28;
+    let travel = rect.width() + band_w + skew;
+    let band_left = rect.left() - band_w - skew + progress * travel;
+    let peak_alpha = ((if has_frame { 24.0 } else { 32.0 }) * alpha_mul).round() as u8;
+    let hi = Color32::from_rgba_unmultiplied(255, 255, 255, peak_alpha);
+
+    let clipped = painter.with_clip_rect(rect);
+    let mut mesh = egui::Mesh::default();
+    let x0 = band_left;
+    let x1 = band_left + band_w * 0.5;
+    let x2 = band_left + band_w;
+    let top = rect.top();
+    let bot = rect.bottom();
+    mesh.colored_vertex(Pos2::new(x0 + skew, top), Color32::TRANSPARENT);
+    mesh.colored_vertex(Pos2::new(x1 + skew, top), hi);
+    mesh.colored_vertex(Pos2::new(x2 + skew, top), Color32::TRANSPARENT);
+    mesh.colored_vertex(Pos2::new(x0, bot), Color32::TRANSPARENT);
+    mesh.colored_vertex(Pos2::new(x1, bot), hi);
+    mesh.colored_vertex(Pos2::new(x2, bot), Color32::TRANSPARENT);
+    mesh.add_triangle(0, 1, 4);
+    mesh.add_triangle(0, 4, 3);
+    mesh.add_triangle(1, 2, 5);
+    mesh.add_triangle(1, 5, 4);
+    clipped.add(Shape::mesh(mesh));
+
+    if show_pill {
+        let pill_rect = Rect::from_center_size(rect.center(), Vec2::new(144.0, 32.0));
+        painter.rect_filled(
+            pill_rect,
+            CornerRadius::same(16),
+            Color32::from_rgba_unmultiplied(18, 18, 24, (196.0 * alpha_mul).round() as u8),
+        );
+        painter.rect_stroke(
+            pill_rect,
+            CornerRadius::same(16),
+            Stroke::new(
+                1.0,
+                Color32::from_rgba_unmultiplied(255, 255, 255, (36.0 * alpha_mul).round() as u8),
+            ),
+            StrokeKind::Inside,
+        );
+        let pulse = (t * 4.2).sin() * 0.5 + 0.5;
+        let dot_a = ((135.0 + 115.0 * pulse) * alpha_mul).round() as u8;
+        let dot_pos = Pos2::new(pill_rect.left() + 18.0, pill_rect.center().y);
+        painter.circle_filled(
+            dot_pos,
+            3.5 + pulse * 0.8,
+            Color32::from_rgba_unmultiplied(ACCENT_GOLD.r(), ACCENT_GOLD.g(), ACCENT_GOLD.b(), dot_a),
+        );
+        let label = if has_frame { "Buffering…" } else { "Memuat video…" };
+        painter.text(
+            Pos2::new(pill_rect.left() + 30.0, pill_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(11.5),
+            Color32::from_rgba_unmultiplied(
+                TEXT_MAIN.r(),
+                TEXT_MAIN.g(),
+                TEXT_MAIN.b(),
+                (235.0 * alpha_mul).round() as u8,
+            ),
+        );
+    }
+
+    ctx.request_repaint_after(Duration::from_millis(16));
+}
+
 fn paint_icon(
     ui: &Ui,
     painter: &egui::Painter,
@@ -2398,7 +2495,7 @@ impl NadaApp {
             .set(bg_shape_idx, paint_floating_glass(inner.response.rect, 18, 238));
     }
 
-    fn render_video_stage(&mut self, ui: &mut Ui, ease: f32) {
+    fn render_video_stage(&mut self, ui: &mut Ui, ease: f32, is_loading: bool) {
         if ease <= 0.005 {
             return;
         }
@@ -2414,6 +2511,7 @@ impl NadaApp {
         painter.rect_filled(stage_rect, stage_r, Color32::from_rgba_unmultiplied(8, 8, 12, bg_a));
 
         let img_tint = Color32::from_rgba_unmultiplied(255, 255, 255, (255.0 * ease).round() as u8);
+        let has_frame = self.video_tex.is_some();
         if let Some(tex) = &self.video_tex {
             let tex_size = tex.size_vec2();
             if tex_size.x > 0.0 && tex_size.y > 0.0 {
@@ -2424,18 +2522,22 @@ impl NadaApp {
                 let draw_rect = Rect::from_center_size(stage_rect.center(), draw_size);
                 paint_rounded_image_tinted(&painter, draw_rect, tex.id(), 12, img_tint);
             }
-        } else if ease > 0.45 {
-            painter.text(
-                stage_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "Memuat video…",
-                FontId::proportional(12.0),
-                Color32::from_rgba_unmultiplied(
-                    TEXT_DIMMED.r(),
-                    TEXT_DIMMED.g(),
-                    TEXT_DIMMED.b(),
-                    (255.0 * ease).round() as u8,
-                ),
+        }
+        let skel_want = is_loading || !has_frame;
+        let skel_t = ui.ctx().animate_bool_with_time(
+            egui::Id::new("inline_video_skel"),
+            skel_want,
+            if skel_want { 0.16 } else { 0.22 },
+        );
+        if skel_t > 0.01 && ease > 0.35 {
+            paint_video_skeleton(
+                &painter,
+                ui.ctx(),
+                stage_rect,
+                12,
+                skel_t * ease,
+                has_frame,
+                ease > 0.65,
             );
         }
         painter.rect_stroke(
@@ -2590,6 +2692,7 @@ impl NadaApp {
 
         let tex_opt = self.video_tex.clone();
         let is_playing = snap.playing;
+        let is_loading = snap.loading;
         let close_pip = Arc::new(AtomicBool::new(false));
         let open_fs = Arc::new(AtomicBool::new(false));
         let toggle_play = Arc::new(AtomicBool::new(false));
@@ -2622,13 +2725,22 @@ impl NadaApp {
                                 Color32::WHITE,
                             );
                         }
-                    } else {
-                        painter.text(
-                            rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            "Picture in Picture",
-                            FontId::proportional(13.0),
-                            TEXT_DIMMED,
+                    }
+                    let pip_skel_want = is_loading || tex_opt.is_none();
+                    let pip_skel_t = pip_ctx.animate_bool_with_time(
+                        egui::Id::new("pip_video_skel"),
+                        pip_skel_want,
+                        if pip_skel_want { 0.16 } else { 0.22 },
+                    );
+                    if pip_skel_t > 0.01 {
+                        paint_video_skeleton(
+                            &painter,
+                            &pip_ctx,
+                            rect,
+                            0,
+                            pip_skel_t,
+                            tex_opt.is_some(),
+                            false,
                         );
                     }
 
@@ -2771,6 +2883,7 @@ impl NadaApp {
         let tex_opt = self.video_tex.clone();
         let is_playing = snap.playing;
         let is_loading = snap.loading;
+        let is_loading = snap.loading;
         let dur = self.effective_duration(snap);
         let cur = self.seeking_val.unwrap_or(snap.position_secs).clamp(0.0, dur.max(0.0));
         let is_seeking = self.seeking_val.is_some();
@@ -2878,13 +2991,22 @@ impl NadaApp {
                                 Color32::WHITE,
                             );
                         }
-                    } else {
-                        painter.text(
-                            rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            "Memuat video…",
-                            FontId::proportional(14.0),
-                            TEXT_DIMMED,
+                    }
+                    let fs_skel_want = is_loading || tex_opt.is_none();
+                    let fs_skel_t = fs_ctx.animate_bool_with_time(
+                        egui::Id::new("fs_video_skel"),
+                        fs_skel_want,
+                        if fs_skel_want { 0.16 } else { 0.22 },
+                    );
+                    if fs_skel_t > 0.01 {
+                        paint_video_skeleton(
+                            &painter,
+                            &fs_ctx,
+                            rect,
+                            0,
+                            fs_skel_t,
+                            tex_opt.is_some(),
+                            true,
                         );
                     }
 
@@ -4995,7 +5117,7 @@ impl eframe::App for NadaApp {
             .show(&ctx, |ui| {
                 ui.set_width(dock_w);
                 if video_ease > 0.005 {
-                    self.render_video_stage(ui, video_ease);
+                    self.render_video_stage(ui, video_ease, snap.loading);
                     ui.add_space(10.0 * video_ease);
                 }
                 self.render_player_dock(ui, &snap, video_ease);

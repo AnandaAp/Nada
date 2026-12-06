@@ -2607,7 +2607,7 @@ impl NadaApp {
                 .frame(Frame::new().fill(Color32::BLACK))
                 .show(ui, |ui| {
                     let rect = ui.max_rect();
-                    let _ = ui.allocate_rect(rect, Sense::hover());
+                    let video_resp = ui.allocate_rect(rect, Sense::click());
                     let painter = ui.painter_at(rect);
 
                     if let Some(tex) = &tex_opt {
@@ -2632,16 +2632,76 @@ impl NadaApp {
                         );
                     }
 
-                    // Overlay PiP controls while pointer is anywhere inside the PiP rect
-                    // (uses rect_contains_pointer so child buttons don't steal hover and cause flicker)
-                    if ui.rect_contains_pointer(rect) {
+                    let hud_hovered = ui.rect_contains_pointer(rect);
+                    let pill_hit = Rect::from_center_size(
+                        Pos2::new(rect.center().x, rect.bottom() - 32.0),
+                        Vec2::new(140.0, 52.0),
+                    );
+                    let pointer_in_pill =
+                        pip_ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| pill_hit.contains(p));
+                    if video_resp.double_clicked() && !pointer_in_pill {
+                        open_fs_cl.store(true, Ordering::Release);
+                    } else if video_resp.clicked() && !pointer_in_pill {
+                        toggle_cl.store(true, Ordering::Release);
+                    }
+
+                    let hud_want_visible = hud_hovered || !is_playing;
+                    let hud_t = pip_ctx.animate_bool_with_time(
+                        egui::Id::new("pip_hud_vis"),
+                        hud_want_visible,
+                        if hud_want_visible { 0.16 } else { 0.24 },
+                    );
+                    if hud_t > 0.0 && hud_t < 1.0 {
+                        pip_ctx.request_repaint_after(Duration::from_millis(16));
+                    }
+
+                    // Overlay PiP controls in a centered floating pill with Play/Pause at the center
+                    if hud_t > 0.01 {
+                        let hud_ease = 1.0 - (1.0 - hud_t).powi(3);
+                        let slide_y = (1.0 - hud_ease) * 8.0;
                         let ctrl_rect = Rect::from_center_size(
-                            Pos2::new(rect.center().x, rect.bottom() - 28.0),
-                            Vec2::new(124.0, 36.0),
+                            Pos2::new(rect.center().x, rect.bottom() - 32.0 + slide_y),
+                            Vec2::new(132.0, 48.0),
                         );
-                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(ctrl_rect));
-                        child.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
+
+                        painter.rect_filled(
+                            ctrl_rect.translate(Vec2::new(0.0, 4.0)).expand(1.5),
+                            CornerRadius::same(24),
+                            Color32::from_rgba_unmultiplied(0, 0, 0, (72.0 * hud_ease) as u8),
+                        );
+                        painter.rect_filled(
+                            ctrl_rect,
+                            CornerRadius::same(24),
+                            Color32::from_rgba_unmultiplied(18, 18, 23, (206.0 * hud_ease) as u8),
+                        );
+                        painter.rect_stroke(
+                            ctrl_rect,
+                            CornerRadius::same(24),
+                            Stroke::new(
+                                1.0,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, (38.0 * hud_ease) as u8),
+                            ),
+                            StrokeKind::Inside,
+                        );
+
+                        let inner_rect = ctrl_rect.shrink2(Vec2::new(10.0, 5.0));
+                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner_rect));
+                        child.set_opacity(hud_ease);
+                        child.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if glisse_icon_button(
+                                ui,
+                                "pip_fullscreen_btn",
+                                IconKind::Fullscreen,
+                                Vec2::new(32.0, 32.0),
+                                GlisseVariant::Glass,
+                            )
+                            .on_hover_text("Layar penuh")
+                            .clicked()
+                            {
+                                open_fs_cl.store(true, Ordering::Release);
+                            }
+
                             let icon = if is_playing {
                                 IconKind::Pause
                             } else {
@@ -2654,27 +2714,17 @@ impl NadaApp {
                                 Vec2::new(36.0, 36.0),
                                 GlisseVariant::Filled(ACCENT_BRASS),
                             )
+                            .on_hover_text("Play / Pause")
                             .clicked()
                             {
                                 toggle_cl.store(true, Ordering::Release);
                             }
-                            if glisse_icon_button(
-                                ui,
-                                "pip_fullscreen_btn",
-                                IconKind::Fullscreen,
-                                Vec2::new(36.0, 36.0),
-                                GlisseVariant::Glass,
-                            )
-                            .on_hover_text("Layar penuh")
-                            .clicked()
-                            {
-                                open_fs_cl.store(true, Ordering::Release);
-                            }
+
                             if glisse_icon_button(
                                 ui,
                                 "pip_exit_btn",
                                 IconKind::Clear,
-                                Vec2::new(36.0, 36.0),
+                                Vec2::new(32.0, 32.0),
                                 GlisseVariant::Glass,
                             )
                             .on_hover_text("Tutup PiP")

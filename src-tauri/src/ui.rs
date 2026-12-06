@@ -1002,6 +1002,8 @@ pub struct NadaApp {
     app_icon_tex: Option<TextureHandle>,
     last_video_pts: f64,
     toast: Option<(String, Instant)>,
+    last_toast_msg: String,
+    view_anim_at: Instant,
     prefs_path: PathBuf,
     prefs_dirty_at: Option<Instant>,
     header_height: f32,
@@ -1281,6 +1283,8 @@ impl NadaApp {
             app_icon_tex,
             last_video_pts: -1.0,
             toast: None,
+            last_toast_msg: String::new(),
+            view_anim_at: Instant::now(),
             prefs_path,
             prefs_dirty_at: None,
             header_height: 140.0,
@@ -1337,7 +1341,9 @@ impl NadaApp {
     }
 
     fn show_toast(&mut self, msg: impl Into<String>) {
-        self.toast = Some((msg.into(), Instant::now() + Duration::from_secs(3)));
+        let m = msg.into();
+        self.last_toast_msg = m.clone();
+        self.toast = Some((m, Instant::now() + Duration::from_secs(3)));
     }
 
     fn enqueue_track(&mut self, track: Track, play_next: bool, ctx: &egui::Context) {
@@ -1441,6 +1447,7 @@ impl NadaApp {
         self.view = ActiveView::Home;
         self.view_id = self.view_id.wrapping_add(1);
         self.header_collapsed = false;
+        self.view_anim_at = Instant::now();
         self.status_text = None;
         let vid = self.view_id;
 
@@ -1471,6 +1478,7 @@ impl NadaApp {
         self.view = ActiveView::Search;
         self.view_id = self.view_id.wrapping_add(1);
         self.header_collapsed = false;
+        self.view_anim_at = Instant::now();
         let vid = self.view_id;
         self.results.clear();
         self.status_text = Some("Mencari…".to_string());
@@ -1497,6 +1505,7 @@ impl NadaApp {
         };
         self.view_id = self.view_id.wrapping_add(1);
         self.header_collapsed = false;
+        self.view_anim_at = Instant::now();
         let vid = self.view_id;
         self.results.clear();
         self.status_text = Some("Memuat koleksi…".to_string());
@@ -2293,21 +2302,21 @@ impl NadaApp {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
-                                let tracks_v = if self.search_tab == SearchTab::Tracks {
-                                    GlisseVariant::Filled(GLASS_TERRACOTTA)
-                                } else {
-                                    GlisseVariant::Ghost
-                                };
-                                if glisse_button(
+                                let pill_bg_idx = ui.painter().add(Shape::Noop);
+                                let tab_t = ui.ctx().animate_bool_with_time(
+                                    Id::unique("search_tab_pill_anim"),
+                                    self.search_tab == SearchTab::Videos,
+                                    0.18,
+                                );
+                                let tab_ease = 1.0 - (1.0 - tab_t).powi(3);
+                                let resp_tracks = glisse_button(
                                     ui,
                                     "tab_tracks",
                                     "Lagu",
                                     Vec2::new(64.0, 24.0),
-                                    tracks_v,
-                                )
-                                .clicked()
-                                    && self.search_tab != SearchTab::Tracks
-                                {
+                                    GlisseVariant::Ghost,
+                                );
+                                if resp_tracks.clicked() && self.search_tab != SearchTab::Tracks {
                                     self.search_tab = SearchTab::Tracks;
                                     if !self.search_query.trim().is_empty() {
                                         self.trigger_search(ctx.clone());
@@ -2316,21 +2325,14 @@ impl NadaApp {
                                     }
                                 }
 
-                                let videos_v = if self.search_tab == SearchTab::Videos {
-                                    GlisseVariant::Filled(GLASS_TERRACOTTA)
-                                } else {
-                                    GlisseVariant::Ghost
-                                };
-                                if glisse_button(
+                                let resp_videos = glisse_button(
                                     ui,
                                     "tab_videos",
                                     "Video",
                                     Vec2::new(66.0, 24.0),
-                                    videos_v,
-                                )
-                                .clicked()
-                                    && self.search_tab != SearchTab::Videos
-                                {
+                                    GlisseVariant::Ghost,
+                                );
+                                if resp_videos.clicked() && self.search_tab != SearchTab::Videos {
                                     self.search_tab = SearchTab::Videos;
                                     if !self.search_query.trim().is_empty() {
                                         self.trigger_search(ctx.clone());
@@ -2338,6 +2340,27 @@ impl NadaApp {
                                         self.load_home(ctx.clone());
                                     }
                                 }
+
+                                let r0 = resp_tracks.rect;
+                                let r1 = resp_videos.rect;
+                                let pill_rect = Rect::from_min_max(
+                                    Pos2::new(
+                                        r0.left() + (r1.left() - r0.left()) * tab_ease,
+                                        r0.top(),
+                                    ),
+                                    Pos2::new(
+                                        r0.right() + (r1.right() - r0.right()) * tab_ease,
+                                        r0.bottom(),
+                                    ),
+                                );
+                                ui.painter().set(
+                                    pill_bg_idx,
+                                    Shape::rect_filled(
+                                        pill_rect,
+                                        CornerRadius::same(12),
+                                        GLASS_TERRACOTTA,
+                                    ),
+                                );
                             });
                         });
 
@@ -3218,7 +3241,10 @@ impl NadaApp {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 // Top scroll clearance so content starts clear of the floating header
-                ui.add_space(self.header_height);
+                let view_t =
+                    ((Instant::now() - self.view_anim_at).as_secs_f32() / 0.18).clamp(0.0, 1.0);
+                let view_ease = 1.0 - (1.0 - view_t).powi(3);
+                ui.add_space(self.header_height + (1.0 - view_ease) * 10.0);
                 if let Some(st) = &self.status_text {
                     Frame::new()
                         .inner_margin(Margin::symmetric(14, 4))
@@ -3352,16 +3378,21 @@ impl NadaApp {
                                 if resp.hovered() {
                                     ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                                 }
-                                let bg = if resp.hovered() {
-                                    Color32::from_rgb(38, 39, 50)
-                                } else {
-                                    Color32::from_rgb(24, 25, 33)
-                                };
-                                let border = if resp.hovered() {
-                                    Color32::from_rgba_unmultiplied(245, 158, 11, 95)
-                                } else {
-                                    Color32::from_rgba_unmultiplied(255, 255, 255, 14)
-                                };
+                                let hover_t = ui.ctx().animate_bool_with_time(
+                                    resp.id.with("card_hover"),
+                                    resp.hovered(),
+                                    0.12,
+                                );
+                                let bg = lerp_color(
+                                    Color32::from_rgb(24, 25, 33),
+                                    Color32::from_rgb(38, 39, 50),
+                                    hover_t,
+                                );
+                                let border = lerp_color(
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                    Color32::from_rgba_unmultiplied(245, 158, 11, 95),
+                                    hover_t,
+                                );
                                 let painter = ui.painter();
                                 painter.rect_filled(card_rect, CornerRadius::same(12), bg);
                                 painter.rect_stroke(
@@ -3547,12 +3578,15 @@ impl NadaApp {
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             }
 
+            let row_hover_t = ui.ctx().animate_bool_with_time(
+                Id::new(("track_row_hover", &track.id)),
+                resp.hovered(),
+                0.12,
+            );
             let fill = if is_playing {
                 Color32::from_rgba_unmultiplied(217, 119, 6, 22)
-            } else if resp.hovered() {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 12)
             } else {
-                Color32::TRANSPARENT
+                Color32::from_rgba_unmultiplied(255, 255, 255, (12.0 * row_hover_t).round() as u8)
             };
             let painter = ui.painter();
             painter.rect_filled(rect, CornerRadius::same(10), fill);
@@ -3667,20 +3701,29 @@ impl NadaApp {
         }
     }
 
-    fn render_queue_drawer(&mut self, ctx: &egui::Context) {
-        if !self.queue_open {
-            return;
+    fn render_queue_drawer(&mut self, ctx: &egui::Context) -> bool {
+        let queue_t = ctx.animate_bool_with_time(
+            Id::unique("queue_drawer_anim"),
+            self.queue_open,
+            0.22,
+        );
+        let ease = 1.0 - (1.0 - queue_t).powi(3);
+        let animating = queue_t > 0.001 && queue_t < 0.999;
+        if ease <= 0.005 {
+            return false;
         }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if self.queue_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.queue_open = false;
-            return;
+            return true;
         }
 
         let screen = ctx.content_rect();
         let drawer_w = 300.0f32.min(screen.width() - 24.0).max(220.0);
+        let target_x = screen.right() - drawer_w - 8.0;
+        let slide_x = target_x + (1.0 - ease) * (drawer_w + 20.0);
         let drawer_rect = Rect::from_min_max(
-            Pos2::new(screen.right() - drawer_w - 8.0, screen.top() + 8.0),
-            Pos2::new(screen.right() - 8.0, screen.bottom() - 8.0),
+            Pos2::new(slide_x, screen.top() + 8.0),
+            Pos2::new(slide_x + drawer_w, screen.bottom() - 8.0),
         );
 
         // Translucent dark scrim behind the sheet: click outside to dismiss
@@ -3689,9 +3732,12 @@ impl NadaApp {
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-                ui.painter()
-                    .rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(8, 8, 12, 168));
-                if resp.clicked() {
+                ui.painter().rect_filled(
+                    r,
+                    CornerRadius::ZERO,
+                    Color32::from_rgba_unmultiplied(8, 8, 12, (168.0 * ease).round() as u8),
+                );
+                if self.queue_open && resp.clicked() {
                     self.queue_open = false;
                 }
             });
@@ -3716,6 +3762,7 @@ impl NadaApp {
 
         let drawer_area = egui::Area::new(Id::unique("queue_drawer"))
             .order(Order::Foreground)
+            .constrain(false)
             .fixed_pos(drawer_rect.min)
             .show(ctx, |ui| {
                 ui.set_min_size(drawer_rect.size());
@@ -3898,19 +3945,20 @@ impl NadaApp {
                                         if repeat_off && sw_resp.hovered() {
                                             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                                         }
+                                        let sw_t = ui.ctx().animate_bool_with_time(
+                                            Id::unique("autoplay_switch_anim"),
+                                            ap_on,
+                                            0.16,
+                                        );
                                         let track_col = if !repeat_off {
                                             Color32::from_rgba_unmultiplied(60, 60, 72, 120)
-                                        } else if ap_on {
-                                            STATUS_JADE
                                         } else {
-                                            SURFACE_CARD
+                                            lerp_color(SURFACE_CARD, STATUS_JADE, sw_t)
                                         };
                                         ui.painter().rect_filled(sw_rect, CornerRadius::same(10), track_col);
-                                        let knob_x = if ap_on {
-                                            sw_rect.right() - 10.0
-                                        } else {
-                                            sw_rect.left() + 10.0
-                                        };
+                                        let knob_x = sw_rect.left()
+                                            + 10.0
+                                            + sw_t * (sw_rect.width() - 20.0);
                                         ui.painter().circle_filled(
                                             Pos2::new(knob_x, sw_rect.center().y),
                                             7.5,
@@ -4090,15 +4138,23 @@ impl NadaApp {
             self.queue_index = Some(idx);
             self.start_current_track(0.0, true, ctx.clone());
         }
+        animating
     }
 
-    fn render_close_dialog(&mut self, ctx: &egui::Context) {
-        if !self.close_dialog_open {
-            return;
+    fn render_close_dialog(&mut self, ctx: &egui::Context) -> bool {
+        let close_t = ctx.animate_bool_with_time(
+            Id::unique("close_dialog_anim"),
+            self.close_dialog_open,
+            0.18,
+        );
+        let ease = 1.0 - (1.0 - close_t).powi(3);
+        let animating = close_t > 0.001 && close_t < 0.999;
+        if ease <= 0.005 {
+            return false;
         }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if self.close_dialog_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.close_dialog_open = false;
-            return;
+            return true;
         }
 
         let screen = ctx.content_rect();
@@ -4107,9 +4163,12 @@ impl NadaApp {
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-                ui.painter()
-                    .rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(8, 8, 12, 176));
-                if resp.clicked() {
+                ui.painter().rect_filled(
+                    r,
+                    CornerRadius::ZERO,
+                    Color32::from_rgba_unmultiplied(8, 8, 12, (176.0 * ease).round() as u8),
+                );
+                if self.close_dialog_open && resp.clicked() {
                     self.close_dialog_open = false;
                 }
             });
@@ -4118,7 +4177,7 @@ impl NadaApp {
         let dialog_w = 344.0f32.min(screen.width() - 28.0).max(260.0);
         let dialog_area = egui::Area::new(Id::unique("close_confirm_dialog"))
             .order(Order::Foreground)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::new(0.0, (1.0 - ease) * 14.0))
             .constrain_to(screen)
             .show(ctx, |ui| {
                 ui.set_width(dialog_w);
@@ -4196,8 +4255,10 @@ impl NadaApp {
                             }
                         });
                     });
-                ui.painter()
-                    .set(bg_shape_idx, paint_floating_glass(inner.response.rect, 18, 246));
+                ui.painter().set(
+                    bg_shape_idx,
+                    paint_floating_glass(inner.response.rect, 18, (246.0 * ease).round() as u8),
+                );
             });
         ctx.move_to_top(dialog_area.response.layer_id);
 
@@ -4225,31 +4286,61 @@ impl NadaApp {
                 }
             }
         }
+        animating
     }
 
-    fn render_toast(&mut self, ctx: &egui::Context) {
-        let Some((msg, until)) = &self.toast else {
-            return;
-        };
-        if Instant::now() >= *until {
+    fn render_toast(&mut self, ctx: &egui::Context) -> bool {
+        let visible = self
+            .toast
+            .as_ref()
+            .is_some_and(|(_, until)| Instant::now() < *until);
+        if !visible {
             self.toast = None;
-            return;
+        }
+        let toast_t = ctx.animate_bool_with_time(Id::unique("toast_anim"), visible, 0.18);
+        let ease = 1.0 - (1.0 - toast_t).powi(3);
+        let animating = toast_t > 0.001 && toast_t < 0.999;
+        if ease <= 0.005 || self.last_toast_msg.is_empty() {
+            return false;
         }
         let screen = ctx.content_rect();
         egui::Area::new(Id::unique("toast_overlay"))
             .order(Order::Tooltip)
-            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -154.0))
+            .anchor(
+                egui::Align2::CENTER_BOTTOM,
+                Vec2::new(0.0, -154.0 + (1.0 - ease) * 14.0),
+            )
             .constrain_to(screen)
             .show(ctx, |ui| {
+                let a = (240.0 * ease).round() as u8;
+                let ta = (255.0 * ease).round() as u8;
                 Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(34, 34, 43, 240))
-                    .stroke(Stroke::new(1.0, ACCENT_BRASS))
+                    .fill(Color32::from_rgba_unmultiplied(34, 34, 43, a))
+                    .stroke(Stroke::new(
+                        1.0,
+                        Color32::from_rgba_unmultiplied(
+                            ACCENT_BRASS.r(),
+                            ACCENT_BRASS.g(),
+                            ACCENT_BRASS.b(),
+                            ta,
+                        ),
+                    ))
                     .corner_radius(CornerRadius::same(99))
                     .inner_margin(Margin::symmetric(14, 7))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(msg).size(12.0).color(TEXT_MAIN));
+                        ui.label(
+                            RichText::new(&self.last_toast_msg)
+                                .size(12.0)
+                                .color(Color32::from_rgba_unmultiplied(
+                                    TEXT_MAIN.r(),
+                                    TEXT_MAIN.g(),
+                                    TEXT_MAIN.b(),
+                                    ta,
+                                )),
+                        );
                     });
             });
+        animating
     }
 }
 
@@ -4490,9 +4581,10 @@ impl eframe::App for NadaApp {
             ctx.move_to_top(dock_area.response.layer_id);
         }
 
-        self.render_queue_drawer(&ctx);
-        self.render_close_dialog(&ctx);
-        self.render_toast(&ctx);
+        let queue_anim = self.render_queue_drawer(&ctx);
+        let close_anim = self.render_close_dialog(&ctx);
+        let toast_anim = self.render_toast(&ctx);
+        let view_anim = Instant::now().saturating_duration_since(self.view_anim_at) < Duration::from_millis(200);
         self.render_pip_viewport(&ctx, &snap);
         self.render_fullscreen_viewport(&ctx, &snap);
 
@@ -4514,7 +4606,13 @@ impl eframe::App for NadaApp {
             });
 
         if !self.window_hidden {
-            if (video_t > 0.001 && video_t < 0.999) || (header_t > 0.001 && header_t < 0.999) {
+            if (video_t > 0.001 && video_t < 0.999)
+                || (header_t > 0.001 && header_t < 0.999)
+                || queue_anim
+                || close_anim
+                || toast_anim
+                || view_anim
+            {
                 ctx.request_repaint_after(Duration::from_millis(16));
             } else if snap.loading {
                 ctx.request_repaint_after(Duration::from_millis(33));

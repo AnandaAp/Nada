@@ -2468,7 +2468,7 @@ impl NadaApp {
             badge_child.visuals_mut().widgets.active.weak_bg_fill =
                 Color32::from_rgba_unmultiplied(44, 44, 54, 235);
             badge_child.menu_button(
-                RichText::new(badge_text).size(11.0).color(TEXT_PRIMARY),
+                RichText::new(badge_text).size(11.0).color(TEXT_MAIN),
                 |ui| {
                     for pref in VideoQualityPref::ALL {
                         if ui
@@ -3239,7 +3239,7 @@ impl NadaApp {
                 ui.add_space(146.0);
             });
 
-        let scroll_y = scroll_out.state.offset.y;
+        let scroll_y = scroll_out.state.offset().y;
         let delta = scroll_y - self.last_scroll_y;
         if scroll_y <= 12.0 || (self.want_video && !self.pip_open) || ctx.egui_wants_keyboard_input()
         {

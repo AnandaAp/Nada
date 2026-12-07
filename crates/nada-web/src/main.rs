@@ -1,4 +1,4 @@
-use leptos::ev;
+﻿use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
 use nada_core::{
@@ -121,14 +121,14 @@ fn App() -> impl IntoView {
         ShelfData {
             key: "indonesia",
             title: "Lagu HITS Indonesia",
-            subtitle: "Daily Top Music Videos — Indonesia",
+            subtitle: "Daily Top Music Videos â€” Indonesia",
             loading: true,
             items: Vec::new(),
         },
         ShelfData {
             key: "international",
             title: "Chart Internasional",
-            subtitle: "Daily Top Music Videos — Global",
+            subtitle: "Daily Top Music Videos â€” Global",
             loading: true,
             items: Vec::new(),
         },
@@ -164,10 +164,10 @@ fn App() -> impl IntoView {
     let audio_ref = NodeRef::<html::Audio>::new();
     let video_ref = NodeRef::<html::Video>::new();
 
-    let show_toast = move |msg: impl Into<String>| {
+    let show_toast = move |msg: &str| {
         let next_seq = toast_seq.get_untracked().wrapping_add(1);
         set_toast_seq.set(next_seq);
-        set_toast_msg.set(Some(msg.into()));
+        set_toast_msg.set(Some(msg.to_string()));
         if let Some(win) = web_sys::window() {
             let cb = Closure::once(move || {
                 if toast_seq.get_untracked() == next_seq {
@@ -478,7 +478,7 @@ fn App() -> impl IntoView {
 
     let apply_quality = move |q: VideoQualityPref| {
         set_video_quality.set(q);
-        show_toast(format!("Kualitas video: {}", q.label()));
+        show_toast(&format!("Kualitas video: {}", q.label()));
         if let Some(streams) = active_streams.get_untracked() {
             let resume_at = current_time.get_untracked();
             if let Some(plan) = pick_media_plan(&streams, true, q) {

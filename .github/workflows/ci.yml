@@ -90,6 +90,9 @@ jobs:
           shared-key: 'nada-wasm'
           cache-on-failure: false
 
+      - name: Scope workspace to web crates for WASM build
+        run: sed -i '/"crates\/nada-server"/d; /"src-tauri"/d' Cargo.toml
+
       - name: Check nada-core & nada-web for wasm32-unknown-unknown
         run: cargo check -p nada-core -p nada-web --target wasm32-unknown-unknown --release
 

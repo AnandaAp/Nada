@@ -156,6 +156,7 @@ fn App() -> impl IntoView {
     let (media_plan, set_media_plan) = signal(Option::<MediaSourcePlan>::None);
     let (is_playing, set_is_playing) = signal(false);
     let (buffering, set_buffering) = signal(false);
+    let (video_stalled, set_video_stalled) = signal(false);
     let (current_time, set_current_time) = signal(0.0_f64);
     let (duration, set_duration) = signal(0.0_f64);
     let (volume, set_volume) = signal(initial_prefs.volume);
@@ -263,6 +264,7 @@ fn App() -> impl IntoView {
         set_error_msg.set(None);
         set_loading.set(true);
         set_buffering.set(true);
+        set_video_stalled.set(false);
 
         let cover_url = api::cover_proxy_url(track.cover.as_deref());
         browser::set_media_session_metadata(&track.name, &track.artist, &cover_url);
@@ -663,7 +665,63 @@ fn App() -> impl IntoView {
             </Show>
 
             <Show when=move || video_src().is_some()>
+                {move || {
+                    let cover = queue_state
+                        .get()
+                        .current_track()
+                        .map(|t| api::cover_proxy_url(t.cover.as_deref()))
+                        .unwrap_or_default();
+                    view! {
+                        <div class="video-ambient-backdrop" aria-hidden="true">
+                            <Show when=move || !cover.is_empty()>
+                                <img class="video-ambient-img" src=cover.clone() alt="" />
+                            </Show>
+                            <div class="video-ambient-scrim"></div>
+                        </div>
+                    }
+                }}
                 <div class="video-stage">
+                    <div class="video-overlay-top-left">
+                        <span class="video-quality-pill">{active_quality_badge}</span>
+                        <div class="video-quality-menu">
+                            {VideoQualityPref::ALL.into_iter().map(|q| {
+                                view! {
+                                    <button
+                                        class=move || if video_quality.get() == q { "quality-chip active" } else { "quality-chip" }
+                                        on:click=move |_| apply_quality(q)
+                                    >
+                                        {q.label()}
+                                    </button>
+                                }
+                            }).collect_view()}
+                        </div>
+                    </div>
+                    <div class="video-overlay-top-right">
+                        <button
+                            class="video-icon-btn"
+                            title="Picture-in-Picture"
+                            on:click=move |_| {
+                                if let Some(v) = video_ref.get() {
+                                    if !browser::request_video_pip(&v) {
+                                        show_toast("PiP tidak didukung browser ini");
+                                    }
+                                }
+                            }
+                        >
+                            {icons::icon_pip()}
+                        </button>
+                        <button
+                            class="video-icon-btn"
+                            title="Fullscreen (F)"
+                            on:click=move |_| {
+                                if let Some(v) = video_ref.get() {
+                                    let _ = browser::request_video_fullscreen(&v);
+                                }
+                            }
+                        >
+                            {icons::icon_fullscreen()}
+                        </button>
+                    </div>
                     <Show when=move || buffering.get()>
                         <div class="video-buffering-pill">
                             <span class="brand-dot"/>
@@ -679,8 +737,43 @@ fn App() -> impl IntoView {
                         on:playing=move |_| {
                             set_buffering.set(false);
                             set_is_playing.set(true);
+                            if video_stalled.get_untracked()
+                                && matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. }))
+                            {
+                                set_video_stalled.set(false);
+                                if let Some(a) = audio_ref.get() {
+                                    if let Some(v) = video_ref.get() {
+                                        a.set_current_time(v.current_time());
+                                    }
+                                    let _ = a.play();
+                                }
+                            }
                         }
-                        on:waiting=move |_| set_buffering.set(true)
+                        on:canplay=move |_| {
+                            if video_stalled.get_untracked()
+                                && matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. }))
+                            {
+                                set_video_stalled.set(false);
+                                set_buffering.set(false);
+                                if let Some(a) = audio_ref.get() {
+                                    if let Some(v) = video_ref.get() {
+                                        a.set_current_time(v.current_time());
+                                    }
+                                    let _ = a.play();
+                                }
+                            }
+                        }
+                        on:waiting=move |_| {
+                            set_buffering.set(true);
+                            if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. })) {
+                                set_video_stalled.set(true);
+                                if let Some(a) = audio_ref.get() {
+                                    if !a.paused() {
+                                        let _ = a.pause();
+                                    }
+                                }
+                            }
+                        }
                         on:timeupdate=move |_| {
                             if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::MuxedVideo { .. })) {
                                 if let Some(el) = video_ref.get() {
@@ -696,48 +789,6 @@ fn App() -> impl IntoView {
                             }
                         }
                     />
-                    <div class="video-hud">
-                        <div class="video-hud-group">
-                            <span class="shelf-sub">{active_quality_badge}</span>
-                            {VideoQualityPref::ALL.into_iter().map(|q| {
-                                view! {
-                                    <button
-                                        class=move || if video_quality.get() == q { "quality-chip active" } else { "quality-chip" }
-                                        on:click=move |_| apply_quality(q)
-                                    >
-                                        {q.label()}
-                                    </button>
-                                }
-                            }).collect_view()}
-                        </div>
-                        <div class="video-hud-group">
-                            <button
-                                class="btn"
-                                title="Picture-in-Picture"
-                                on:click=move |_| {
-                                    if let Some(v) = video_ref.get() {
-                                        if !browser::request_video_pip(&v) {
-                                            show_toast("PiP tidak didukung browser ini");
-                                        }
-                                    }
-                                }
-                            >
-                                {icons::icon_pip()}
-                                "PiP"
-                            </button>
-                            <button
-                                class="btn"
-                                title="Fullscreen (F)"
-                                on:click=move |_| {
-                                    if let Some(v) = video_ref.get() {
-                                        let _ = browser::request_video_fullscreen(&v);
-                                    }
-                                }
-                            >
-                                {icons::icon_fullscreen()}
-                            </button>
-                        </div>
-                    </div>
                 </div>
             </Show>
 
@@ -747,23 +798,36 @@ fn App() -> impl IntoView {
                     src=move || audio_src().unwrap_or_default()
                     autoplay=true
                     on:playing=move |_| {
-                        set_buffering.set(false);
-                        set_is_playing.set(true);
-                        if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. })) {
-                            if let Some(v) = video_ref.get() {
-                                let _ = v.play();
+                        if !video_stalled.get_untracked() {
+                            set_buffering.set(false);
+                            set_is_playing.set(true);
+                            if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. })) {
+                                if let Some(v) = video_ref.get() {
+                                    let _ = v.play();
+                                }
                             }
                         }
                     }
                     on:pause=move |_| {
-                        set_is_playing.set(false);
-                        if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. })) {
-                            if let Some(v) = video_ref.get() {
-                                let _ = v.pause();
+                        if !video_stalled.get_untracked() {
+                            set_is_playing.set(false);
+                            if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. })) {
+                                if let Some(v) = video_ref.get() {
+                                    let _ = v.pause();
+                                }
                             }
                         }
                     }
-                    on:waiting=move |_| set_buffering.set(true)
+                    on:waiting=move |_| {
+                        set_buffering.set(true);
+                        if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. })) {
+                            if let Some(v) = video_ref.get() {
+                                if !v.paused() {
+                                    let _ = v.pause();
+                                }
+                            }
+                        }
+                    }
                     on:timeupdate=move |_| {
                         if let Some(a) = audio_ref.get() {
                             let t = a.current_time();

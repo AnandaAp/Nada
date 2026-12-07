@@ -1,7 +1,7 @@
-﻿!include "MUI2.nsh"
+!include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.2.7"
+  !define VERSION "0.3.0"
 !endif
 
 !ifndef EXE_PATH

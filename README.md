@@ -164,7 +164,7 @@ Nada also includes a standalone Rust WASM Web-UI (`crates/nada-web`, Leptos CSR)
 
 ### Version
 
-The current Rust package version is `0.2.3`.
+The current Rust package version is `0.3.0`.
 
 ### License
 

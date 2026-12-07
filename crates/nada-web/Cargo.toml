@@ -19,10 +19,12 @@ web-sys = { version = "0.3", features = [
     "Window",
     "Document",
     "Element",
+    "EventTarget",
     "HtmlAudioElement",
     "HtmlVideoElement",
     "HtmlMediaElement",
     "HtmlInputElement",
+    "KeyboardEvent",
     "Storage",
     "Event",
 ] }

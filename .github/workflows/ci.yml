@@ -1,4 +1,4 @@
-name: CI
+﻿name: CI
 
 on:
   workflow_call:
@@ -99,3 +99,10 @@ jobs:
       - name: Build deployable WASM Web-UI bundle
         working-directory: crates/nada-web
         run: trunk build --release
+
+      - name: Upload Web-UI WASM dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nada-web-dist
+          path: crates/nada-web/dist
+          retention-days: 7

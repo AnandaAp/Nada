@@ -2,11 +2,17 @@ use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
 use nada_core::{
-    format_duration, HomeItem, QueueState, RepeatMode, SearchTab, StreamsResponse, Track,
+    format_duration, target_video_height, HomeItem, RepeatMode, SearchTab, StreamsResponse, Track,
+    VideoQualityPref,
 };
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
 mod api;
+mod browser;
+mod icons;
+mod storage;
 
 #[derive(Clone, PartialEq, Eq)]
 enum ActiveView {
@@ -20,23 +26,86 @@ struct ShelfData {
     key: &'static str,
     title: &'static str,
     subtitle: &'static str,
+    loading: bool,
     items: Vec<HomeItem>,
 }
 
-fn pick_playable_url(streams: &StreamsResponse, want_video: bool) -> Option<(String, bool)> {
-    if want_video {
-        if let Some(m) = streams.muxed.first() {
-            return Some((m.url.clone(), true));
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum MediaSourcePlan {
+    AudioOnly { audio_url: String },
+    MuxedVideo { video_url: String, quality: String },
+    SplitDash { video_url: String, audio_url: String, quality: String },
+}
+
+fn pick_media_plan(
+    streams: &StreamsResponse,
+    want_video: bool,
+    quality_pref: VideoQualityPref,
+) -> Option<MediaSourcePlan> {
+    if !want_video {
+        if let Some(a) = streams.audio.first() {
+            return Some(MediaSourcePlan::AudioOnly {
+                audio_url: a.url.clone(),
+            });
+        }
+        return streams.muxed.first().map(|m| MediaSourcePlan::MuxedVideo {
+            video_url: m.url.clone(),
+            quality: m.quality.clone(),
+        });
+    }
+
+    let target_h = target_video_height(quality_pref, 0);
+
+    // Prefer DASH split stream (video_only + audio) when higher quality is available
+    if let Some(best_audio) = streams.audio.first() {
+        let mut candidates: Vec<_> = streams
+            .video_only
+            .iter()
+            .filter(|v| v.height <= 1080)
+            .collect();
+        candidates.sort_by_key(|v| {
+            let penalty = if v.height <= target_h { 0u32 } else { 1000u32 };
+            let dist = (v.height as i32 - target_h as i32).unsigned_abs();
+            (penalty, dist)
+        });
+        if let Some(best_vid) = candidates.first() {
+            if best_vid.height >= 480 {
+                return Some(MediaSourcePlan::SplitDash {
+                    video_url: best_vid.url.clone(),
+                    audio_url: best_audio.url.clone(),
+                    quality: format!("{}p", best_vid.height),
+                });
+            }
         }
     }
-    if let Some(a) = streams.audio.first() {
-        return Some((a.url.clone(), false));
+
+    // Fallback to muxed video stream
+    let mut muxed: Vec<_> = streams.muxed.iter().filter(|v| v.height <= 1080).collect();
+    muxed.sort_by_key(|v| {
+        let penalty = if v.height <= target_h { 0u32 } else { 1000u32 };
+        let dist = (v.height as i32 - target_h as i32).unsigned_abs();
+        (penalty, dist)
+    });
+    if let Some(m) = muxed.first() {
+        return Some(MediaSourcePlan::MuxedVideo {
+            video_url: m.url.clone(),
+            quality: if m.height > 0 {
+                format!("{}p", m.height)
+            } else {
+                m.quality.clone()
+            },
+        });
     }
-    streams.muxed.first().map(|m| (m.url.clone(), true))
+
+    streams.audio.first().map(|a| MediaSourcePlan::AudioOnly {
+        audio_url: a.url.clone(),
+    })
 }
 
 #[component]
 fn App() -> impl IntoView {
+    let initial_prefs = storage::load_prefs();
+
     let (auth_token, set_auth_token) = signal(api::load_auth_token());
     let (show_auth, set_show_auth) = signal(false);
     let (view, set_view) = signal(ActiveView::Home);
@@ -45,54 +114,119 @@ fn App() -> impl IntoView {
     let (results, set_results) = signal(Vec::<Track>::new());
     let (loading, set_loading) = signal(false);
     let (error_msg, set_error_msg) = signal(Option::<String>::None);
+    let (toast_msg, set_toast_msg) = signal(Option::<String>::None);
+    let (toast_seq, set_toast_seq) = signal(0u64);
 
     let (shelves, set_shelves) = signal(vec![
         ShelfData {
             key: "indonesia",
             title: "Lagu HITS Indonesia",
             subtitle: "Daily Top Music Videos — Indonesia",
+            loading: true,
             items: Vec::new(),
         },
         ShelfData {
             key: "international",
             title: "Chart Internasional",
             subtitle: "Daily Top Music Videos — Global",
+            loading: true,
             items: Vec::new(),
         },
         ShelfData {
             key: "releases",
             title: "Rilisan Baru",
             subtitle: "Album & Single Terbaru",
+            loading: true,
             items: Vec::new(),
         },
         ShelfData {
             key: "community",
             title: "Playlist Komunitas",
             subtitle: "Trending Community Playlists",
+            loading: true,
             items: Vec::new(),
         },
     ]);
 
-    let (queue_state, set_queue_state) = signal(QueueState {
-        autoplay: true,
-        ..QueueState::default()
-    });
+    let (queue_state, set_queue_state) = signal(initial_prefs.into_queue_state());
     let (queue_open, set_queue_open) = signal(false);
-    let (want_video, set_want_video) = signal(false);
-    let (stream_url, set_stream_url) = signal(Option::<String>::None);
-    let (is_video_stream, set_is_video_stream) = signal(false);
+    let (want_video, set_want_video) = signal(initial_prefs.want_video);
+    let (video_quality, set_video_quality) = signal(initial_prefs.video_quality);
+    let (active_streams, set_active_streams) = signal(Option::<StreamsResponse>::None);
+    let (media_plan, set_media_plan) = signal(Option::<MediaSourcePlan>::None);
     let (is_playing, set_is_playing) = signal(false);
+    let (buffering, set_buffering) = signal(false);
     let (current_time, set_current_time) = signal(0.0_f64);
     let (duration, set_duration) = signal(0.0_f64);
-    let (volume, set_volume) = signal(0.85_f64);
+    let (volume, set_volume) = signal(initial_prefs.volume);
+    let (pre_mute_volume, set_pre_mute_volume) = signal(initial_prefs.volume.max(0.2));
 
     let audio_ref = NodeRef::<html::Audio>::new();
     let video_ref = NodeRef::<html::Video>::new();
 
-    // Load home shelves on startup
+    let show_toast = move |msg: impl Into<String>| {
+        let next_seq = toast_seq.get_untracked().wrapping_add(1);
+        set_toast_seq.set(next_seq);
+        set_toast_msg.set(Some(msg.into()));
+        if let Some(win) = web_sys::window() {
+            let cb = Closure::once(move || {
+                if toast_seq.get_untracked() == next_seq {
+                    set_toast_msg.set(None);
+                }
+            });
+            let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(
+                cb.as_ref().unchecked_ref(),
+                2800,
+            );
+            cb.forget();
+        }
+    };
+
+    // Persist preferences to localStorage whenever state changes
+    Effect::new(move |_| {
+        let qs = queue_state.get();
+        let prefs = storage::WebPrefs {
+            volume: volume.get(),
+            repeat: qs.repeat,
+            shuffle: qs.shuffle,
+            autoplay: qs.autoplay,
+            want_video: want_video.get(),
+            video_quality: video_quality.get(),
+            queue: qs.queue,
+            original_queue: qs.original_queue,
+            queue_index: qs.queue_index,
+        };
+        storage::save_prefs(&prefs);
+    });
+
+    // Update Media Session playbackState
+    Effect::new(move |_| {
+        browser::set_media_session_playback_state(is_playing.get());
+    });
+
+    // Keep volume synced on active HTML5 media elements
+    Effect::new(move |_| {
+        let v = volume.get();
+        if let Some(el) = audio_ref.get() {
+            el.set_volume(v);
+        }
+        if let Some(el) = video_ref.get() {
+            let muted = matches!(media_plan.get(), Some(MediaSourcePlan::SplitDash { .. }));
+            el.set_muted(muted);
+            if !muted {
+                el.set_volume(v);
+            }
+        }
+    });
+
     let load_home = move || {
         let tok = auth_token.get_untracked();
         let keys = ["indonesia", "international", "releases", "community"];
+        set_shelves.update(|list| {
+            for s in list.iter_mut() {
+                s.loading = true;
+            }
+        });
         for key in keys {
             let tok = tok.clone();
             spawn_local(async move {
@@ -101,10 +235,16 @@ fn App() -> impl IntoView {
                         set_shelves.update(|list| {
                             if let Some(s) = list.iter_mut().find(|s| s.key == key) {
                                 s.items = sec.items;
+                                s.loading = false;
                             }
                         });
                     }
                     Err(e) => {
+                        set_shelves.update(|list| {
+                            if let Some(s) = list.iter_mut().find(|s| s.key == key) {
+                                s.loading = false;
+                            }
+                        });
                         if e.contains("401") {
                             set_show_auth.set(true);
                         }
@@ -119,32 +259,46 @@ fn App() -> impl IntoView {
         load_home();
     });
 
-    let start_track_at = move |tracks: Vec<Track>, index: usize| {
-        let Some(track) = tracks.get(index).cloned() else {
-            return;
-        };
-        set_queue_state.update(|qs| qs.set_queue(tracks, index));
+    let resolve_and_play = move |track: Track| {
         set_error_msg.set(None);
         set_loading.set(true);
+        set_buffering.set(true);
+
+        let cover_url = api::cover_proxy_url(track.cover.as_deref());
+        browser::set_media_session_metadata(&track.name, &track.artist, &cover_url);
+
         let tok = auth_token.get_untracked();
         let video_pref = want_video.get_untracked() || track.video;
+        let q_pref = video_quality.get_untracked();
         let vid = track.id.clone();
 
         spawn_local(async move {
             match api::fetch_streams(&vid, &tok).await {
                 Ok(streams) => {
-                    if let Some((url, is_vid)) = pick_playable_url(&streams, video_pref) {
-                        set_is_video_stream.set(is_vid);
-                        set_stream_url.set(Some(url));
+                    if let Some(plan) = pick_media_plan(&streams, video_pref, q_pref) {
+                        set_active_streams.set(Some(streams));
+                        set_media_plan.set(Some(plan));
                         set_is_playing.set(true);
                     } else {
                         set_error_msg.set(Some("Tidak ada stream yang dapat diputar.".to_string()));
+                        set_buffering.set(false);
                     }
                 }
-                Err(e) => set_error_msg.set(Some(e)),
+                Err(e) => {
+                    set_error_msg.set(Some(e));
+                    set_buffering.set(false);
+                }
             }
             set_loading.set(false);
         });
+    };
+
+    let start_track_at = move |tracks: Vec<Track>, index: usize| {
+        let Some(track) = tracks.get(index).cloned() else {
+            return;
+        };
+        set_queue_state.update(|qs| qs.set_queue(tracks, index));
+        resolve_and_play(track);
     };
 
     let play_index = move |idx: usize| {
@@ -153,24 +307,55 @@ fn App() -> impl IntoView {
             return;
         };
         set_queue_state.update(|q| q.queue_index = Some(idx));
-        set_loading.set(true);
-        let tok = auth_token.get_untracked();
-        let video_pref = want_video.get_untracked() || track.video;
-        let vid = track.id.clone();
+        resolve_and_play(track);
+    };
 
-        spawn_local(async move {
-            match api::fetch_streams(&vid, &tok).await {
-                Ok(streams) => {
-                    if let Some((url, is_vid)) = pick_playable_url(&streams, video_pref) {
-                        set_is_video_stream.set(is_vid);
-                        set_stream_url.set(Some(url));
-                        set_is_playing.set(true);
+    let set_playback = move |play: bool| {
+        match media_plan.get_untracked() {
+            Some(MediaSourcePlan::SplitDash { .. }) => {
+                if let Some(a) = audio_ref.get() {
+                    if play { let _ = a.play(); } else { let _ = a.pause(); }
+                }
+                if let Some(v) = video_ref.get() {
+                    if play { let _ = v.play(); } else { let _ = v.pause(); }
+                }
+            }
+            Some(MediaSourcePlan::MuxedVideo { .. }) => {
+                if let Some(v) = video_ref.get() {
+                    if play { let _ = v.play(); } else { let _ = v.pause(); }
+                }
+            }
+            Some(MediaSourcePlan::AudioOnly { .. }) => {
+                if let Some(a) = audio_ref.get() {
+                    if play { let _ = a.play(); } else { let _ = a.pause(); }
+                }
+            }
+            None => {
+                if play {
+                    if let Some(idx) = queue_state.get_untracked().queue_index {
+                        play_index(idx);
+                        return;
                     }
                 }
-                Err(e) => set_error_msg.set(Some(e)),
             }
-            set_loading.set(false);
-        });
+        }
+        set_is_playing.set(play);
+    };
+
+    let seek_to = move |target: f64| {
+        let dur = duration.get_untracked();
+        let clamped = if dur > 0.0 {
+            target.clamp(0.0, dur)
+        } else {
+            target.max(0.0)
+        };
+        set_current_time.set(clamped);
+        if let Some(a) = audio_ref.get() {
+            a.set_current_time(clamped);
+        }
+        if let Some(v) = video_ref.get() {
+            v.set_current_time(clamped);
+        }
     };
 
     let on_next = move |manual: bool| {
@@ -182,10 +367,7 @@ fn App() -> impl IntoView {
                 let tok = auth_token.get_untracked();
                 spawn_local(async move {
                     if let Ok(radio_tracks) = api::fetch_radio(&cur.id, &tok).await {
-                        if let Some(first_new) = radio_tracks
-                            .into_iter()
-                            .find(|t| t.id != cur.id)
-                        {
+                        if let Some(first_new) = radio_tracks.into_iter().find(|t| t.id != cur.id) {
                             let mut new_idx = 0;
                             set_queue_state.update(|q| {
                                 q.queue.push(first_new);
@@ -200,30 +382,120 @@ fn App() -> impl IntoView {
     };
 
     let on_prev = move || {
+        if current_time.get_untracked() > 3.0 {
+            seek_to(0.0);
+            return;
+        }
         let qs = queue_state.get_untracked();
         if let Some(prev_idx) = qs.prev_index() {
             play_index(prev_idx);
         }
     };
 
-    let toggle_play = move |_| {
-        let playing = is_playing.get_untracked();
-        if is_video_stream.get_untracked() {
-            if let Some(el) = video_ref.get() {
-                if playing {
-                    let _ = el.pause();
-                } else {
-                    let _ = el.play();
+    // Register Media Session OS/Lock-screen controls once
+    Effect::new(move |_| {
+        let cb_play = Closure::<dyn Fn()>::new(move || set_playback(true));
+        let cb_pause = Closure::<dyn Fn()>::new(move || set_playback(false));
+        let cb_prev = Closure::<dyn Fn()>::new(move || on_prev());
+        let cb_next = Closure::<dyn Fn()>::new(move || on_next(true));
+        browser::register_media_session_handlers(
+            cb_play.as_ref().unchecked_ref(),
+            cb_pause.as_ref().unchecked_ref(),
+            cb_prev.as_ref().unchecked_ref(),
+            cb_next.as_ref().unchecked_ref(),
+        );
+        cb_play.forget();
+        cb_pause.forget();
+        cb_prev.forget();
+        cb_next.forget();
+    });
+
+    // Global keyboard shortcuts matching desktop Nada (Space, Left/Right, R, S, M, F)
+    Effect::new(move |_| {
+        let Some(win) = web_sys::window() else { return };
+        let on_keydown = Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| {
+            if browser::is_typing_in_input() || e.ctrl_key() || e.alt_key() || e.meta_key() {
+                return;
+            }
+            match e.key().as_str() {
+                " " => {
+                    e.prevent_default();
+                    let next = !is_playing.get_untracked();
+                    set_playback(next);
+                }
+                "ArrowRight" => {
+                    e.prevent_default();
+                    seek_to(current_time.get_untracked() + 5.0);
+                }
+                "ArrowLeft" => {
+                    e.prevent_default();
+                    seek_to(current_time.get_untracked() - 5.0);
+                }
+                "r" | "R" => {
+                    let mut next_mode = RepeatMode::Off;
+                    set_queue_state.update(|q| {
+                        q.repeat = q.repeat.next();
+                        next_mode = q.repeat;
+                    });
+                    let label = match next_mode {
+                        RepeatMode::Off => "Repeat: Mati",
+                        RepeatMode::All => "Repeat: Semua",
+                        RepeatMode::One => "Repeat: Satu",
+                    };
+                    show_toast(label);
+                }
+                "s" | "S" => {
+                    let seed = (js_sys::Date::now() as u64) ^ 0x517c_c1b7_2722_0a95;
+                    let mut active = false;
+                    set_queue_state.update(|q| {
+                        q.toggle_shuffle(seed);
+                        active = q.shuffle;
+                    });
+                    show_toast(if active { "Shuffle aktif" } else { "Shuffle mati" });
+                }
+                "m" | "M" => {
+                    let cur = volume.get_untracked();
+                    if cur > 0.001 {
+                        set_pre_mute_volume.set(cur);
+                        set_volume.set(0.0);
+                        show_toast("Mute");
+                    } else {
+                        set_volume.set(pre_mute_volume.get_untracked().max(0.2));
+                        show_toast("Unmute");
+                    }
+                }
+                "f" | "F" => {
+                    if let Some(v) = video_ref.get() {
+                        let _ = browser::request_video_fullscreen(&v);
+                    }
+                }
+                _ => {}
+            }
+        });
+        let _ = win.add_event_listener_with_callback("keydown", on_keydown.as_ref().unchecked_ref());
+        on_keydown.forget();
+    });
+
+    let apply_quality = move |q: VideoQualityPref| {
+        set_video_quality.set(q);
+        show_toast(format!("Kualitas video: {}", q.label()));
+        if let Some(streams) = active_streams.get_untracked() {
+            let resume_at = current_time.get_untracked();
+            if let Some(plan) = pick_media_plan(&streams, true, q) {
+                set_media_plan.set(Some(plan));
+                set_buffering.set(true);
+                if resume_at > 0.5 {
+                    if let Some(win) = web_sys::window() {
+                        let cb = Closure::once(move || seek_to(resume_at));
+                        let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(
+                            cb.as_ref().unchecked_ref(),
+                            250,
+                        );
+                        cb.forget();
+                    }
                 }
             }
-        } else if let Some(el) = audio_ref.get() {
-            if playing {
-                let _ = el.pause();
-            } else {
-                let _ = el.play();
-            }
         }
-        set_is_playing.set(!playing);
     };
 
     let on_search_submit = move |e: ev::SubmitEvent| {
@@ -272,31 +544,44 @@ fn App() -> impl IntoView {
 
     let on_seek = move |e: ev::Event| {
         let val = event_target_value(&e).parse::<f64>().unwrap_or(0.0);
-        set_current_time.set(val);
-        if is_video_stream.get_untracked() {
-            if let Some(el) = video_ref.get() {
-                el.set_current_time(val);
-            }
-        } else if let Some(el) = audio_ref.get() {
-            el.set_current_time(val);
-        }
+        seek_to(val);
     };
 
     let on_volume = move |e: ev::Event| {
         let val = event_target_value(&e).parse::<f64>().unwrap_or(0.85).clamp(0.0, 1.0);
         set_volume.set(val);
-        if let Some(el) = audio_ref.get() {
-            el.set_volume(val);
+        if val > 0.01 {
+            set_pre_mute_volume.set(val);
         }
-        if let Some(el) = video_ref.get() {
-            el.set_volume(val);
-        }
+    };
+
+    let video_src = move || match media_plan.get() {
+        Some(MediaSourcePlan::MuxedVideo { video_url, .. })
+        | Some(MediaSourcePlan::SplitDash { video_url, .. }) => Some(video_url),
+        _ => None,
+    };
+
+    let audio_src = move || match media_plan.get() {
+        Some(MediaSourcePlan::AudioOnly { audio_url })
+        | Some(MediaSourcePlan::SplitDash { audio_url, .. }) => Some(audio_url),
+        _ => None,
+    };
+
+    let active_quality_badge = move || match media_plan.get() {
+        Some(MediaSourcePlan::SplitDash { quality, .. }) => format!("{quality} DASH"),
+        Some(MediaSourcePlan::MuxedVideo { quality, .. }) => quality,
+        _ => String::new(),
     };
 
     view! {
         <div class="app-shell">
+            <Show when=move || toast_msg.get().is_some()>
+                <div class="toast">{move || toast_msg.get().unwrap_or_default()}</div>
+            </Show>
+
             <header class="topbar">
                 <button class="brand" on:click=move |_| set_view.set(ActiveView::Home)>
+                    <span class="brand-dot"/>
                     "NADA"
                 </button>
                 <form class="search-form" on:submit=on_search_submit>
@@ -307,16 +592,44 @@ fn App() -> impl IntoView {
                         prop:value=move || search_query.get()
                         on:input=move |e| set_search_query.set(event_target_value(&e))
                     />
-                    <button class="btn btn-accent" type="submit">"Cari"</button>
+                    <button class="btn btn-accent" type="submit" title="Cari">
+                        {icons::icon_search()}
+                    </button>
                 </form>
                 <button
                     class=move || if want_video.get() { "btn btn-active" } else { "btn" }
-                    on:click=move |_| set_want_video.update(|v| *v = !*v)
+                    title="Toggle mode Video"
+                    on:click=move |_| {
+                        let next = !want_video.get_untracked();
+                        set_want_video.set(next);
+                        show_toast(if next { "Mode Video aktif" } else { "Mode Audio aktif" });
+                        if let Some(streams) = active_streams.get_untracked() {
+                            let resume_at = current_time.get_untracked();
+                            if let Some(plan) = pick_media_plan(&streams, next, video_quality.get_untracked()) {
+                                set_media_plan.set(Some(plan));
+                                if resume_at > 0.5 {
+                                    if let Some(win) = web_sys::window() {
+                                        let cb = Closure::once(move || seek_to(resume_at));
+                                        let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(
+                                            cb.as_ref().unchecked_ref(),
+                                            250,
+                                        );
+                                        cb.forget();
+                                    }
+                                }
+                            }
+                        }
+                    }
                 >
-                    {move || if want_video.get() { "Video: ON" } else { "Audio" }}
+                    {icons::icon_video()}
+                    <span>{move || if want_video.get() { "Video" } else { "Audio" }}</span>
                 </button>
-                <button class="btn" on:click=move |_| set_show_auth.update(|v| *v = !*v)>
-                    "Token"
+                <button
+                    class="btn"
+                    title="Bearer Token"
+                    on:click=move |_| set_show_auth.update(|v| *v = !*v)
+                >
+                    {icons::icon_key()}
                 </button>
             </header>
 
@@ -335,6 +648,7 @@ fn App() -> impl IntoView {
                             api::save_auth_token(&auth_token.get_untracked());
                             set_show_auth.set(false);
                             set_error_msg.set(None);
+                            show_toast("Token tersimpan");
                             load_home();
                         }
                     >
@@ -349,40 +663,124 @@ fn App() -> impl IntoView {
                 </div>
             </Show>
 
-            <Show when=move || is_video_stream.get() && stream_url.get().is_some()>
+            <Show when=move || video_src().is_some()>
                 <div class="video-stage">
+                    <Show when=move || buffering.get()>
+                        <div class="video-buffering-pill">
+                            <span class="brand-dot"/>
+                            "Memuat video..."
+                        </div>
+                    </Show>
                     <video
                         node_ref=video_ref
-                        src=move || stream_url.get().unwrap_or_default()
+                        src=move || video_src().unwrap_or_default()
                         autoplay=true
-                        controls=true
                         playsinline=true
+                        muted=move || matches!(media_plan.get(), Some(MediaSourcePlan::SplitDash { .. }))
+                        on:playing=move |_| {
+                            set_buffering.set(false);
+                            set_is_playing.set(true);
+                        }
+                        on:waiting=move |_| set_buffering.set(true)
                         on:timeupdate=move |_| {
-                            if let Some(el) = video_ref.get() {
-                                set_current_time.set(el.current_time());
-                                let d = el.duration();
-                                if d.is_finite() { set_duration.set(d); }
+                            if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::MuxedVideo { .. })) {
+                                if let Some(el) = video_ref.get() {
+                                    set_current_time.set(el.current_time());
+                                    let d = el.duration();
+                                    if d.is_finite() { set_duration.set(d); }
+                                }
                             }
                         }
-                        on:ended=move |_| on_next(false)
+                        on:ended=move |_| {
+                            if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::MuxedVideo { .. })) {
+                                on_next(false);
+                            }
+                        }
                     />
+                    <div class="video-hud">
+                        <div class="video-hud-group">
+                            <span class="shelf-sub">{active_quality_badge}</span>
+                            {VideoQualityPref::ALL.into_iter().map(|q| {
+                                view! {
+                                    <button
+                                        class=move || if video_quality.get() == q { "quality-chip active" } else { "quality-chip" }
+                                        on:click=move |_| apply_quality(q)
+                                    >
+                                        {q.label()}
+                                    </button>
+                                }
+                            }).collect_view()}
+                        </div>
+                        <div class="video-hud-group">
+                            <button
+                                class="btn"
+                                title="Picture-in-Picture"
+                                on:click=move |_| {
+                                    if let Some(v) = video_ref.get() {
+                                        if !browser::request_video_pip(&v) {
+                                            show_toast("PiP tidak didukung browser ini");
+                                        }
+                                    }
+                                }
+                            >
+                                {icons::icon_pip()}
+                                "PiP"
+                            </button>
+                            <button
+                                class="btn"
+                                title="Fullscreen (F)"
+                                on:click=move |_| {
+                                    if let Some(v) = video_ref.get() {
+                                        let _ = browser::request_video_fullscreen(&v);
+                                    }
+                                }
+                            >
+                                {icons::icon_fullscreen()}
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </Show>
 
-            <Show when=move || !is_video_stream.get()>
+            <Show when=move || audio_src().is_some()>
                 <audio
                     node_ref=audio_ref
-                    src=move || stream_url.get().unwrap_or_default()
+                    src=move || audio_src().unwrap_or_default()
                     autoplay=true
-                    on:timeupdate=move |_| {
-                        if let Some(el) = audio_ref.get() {
-                            set_current_time.set(el.current_time());
-                            let d = el.duration();
-                            if d.is_finite() { set_duration.set(d); }
+                    on:playing=move |_| {
+                        set_buffering.set(false);
+                        set_is_playing.set(true);
+                        if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. })) {
+                            if let Some(v) = video_ref.get() {
+                                let _ = v.play();
+                            }
                         }
                     }
-                    on:play=move |_| set_is_playing.set(true)
-                    on:pause=move |_| set_is_playing.set(false)
+                    on:pause=move |_| {
+                        set_is_playing.set(false);
+                        if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. })) {
+                            if let Some(v) = video_ref.get() {
+                                let _ = v.pause();
+                            }
+                        }
+                    }
+                    on:waiting=move |_| set_buffering.set(true)
+                    on:timeupdate=move |_| {
+                        if let Some(a) = audio_ref.get() {
+                            let t = a.current_time();
+                            set_current_time.set(t);
+                            let d = a.duration();
+                            if d.is_finite() { set_duration.set(d); }
+                            // Drift correction for DASH Split Video + Audio (Audio-Master Sync)
+                            if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. })) {
+                                if let Some(v) = video_ref.get() {
+                                    if (v.current_time() - t).abs() > 0.30 {
+                                        v.set_current_time(t);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     on:ended=move |_| on_next(false)
                 />
             </Show>
@@ -400,19 +798,35 @@ fn App() -> impl IntoView {
                                             <h2 class="shelf-title">{shelf.title}</h2>
                                             <span class="shelf-sub">{shelf.subtitle}</span>
                                         </div>
-                                        <div class="card-grid">
-                                            {shelf.items.into_iter().map(|item| {
-                                                let cover = api::cover_proxy_url(item.cover.as_deref());
-                                                let item_click = item.clone();
-                                                view! {
-                                                    <button class="card" on:click=move |_| open_home_item(item_click.clone())>
-                                                        <img class="card-cover" src=cover loading="lazy" alt=item.name.clone() />
-                                                        <div class="card-name">{item.name}</div>
-                                                        <div class="card-artist">{item.artist}</div>
-                                                    </button>
-                                                }
-                                            }).collect_view()}
-                                        </div>
+                                        {if shelf.loading && shelf.items.is_empty() {
+                                            view! {
+                                                <div class="card-grid">
+                                                    {(0..4).map(|_| view! {
+                                                        <div class="skeleton-card">
+                                                            <div class="skeleton-box"/>
+                                                            <div class="skeleton-line"/>
+                                                            <div class="skeleton-line short"/>
+                                                        </div>
+                                                    }).collect_view()}
+                                                </div>
+                                            }.into_any()
+                                        } else {
+                                            view! {
+                                                <div class="card-grid">
+                                                    {shelf.items.into_iter().map(|item| {
+                                                        let cover = api::cover_proxy_url(item.cover.as_deref());
+                                                        let item_click = item.clone();
+                                                        view! {
+                                                            <button class="card" on:click=move |_| open_home_item(item_click.clone())>
+                                                                <img class="card-cover" src=cover loading="lazy" alt=item.name.clone() />
+                                                                <div class="card-name">{item.name}</div>
+                                                                <div class="card-artist">{item.artist}</div>
+                                                            </button>
+                                                        }
+                                                    }).collect_view()}
+                                                </div>
+                                            }.into_any()
+                                        }}
                                     </section>
                                 }
                             }
@@ -430,7 +844,7 @@ fn App() -> impl IntoView {
                             <div class="shelf-header">
                                 <h2 class="shelf-title">{heading}</h2>
                                 <button class="btn" on:click=move |_| set_view.set(ActiveView::Home)>
-                                    "Kembali ke Beranda"
+                                    "Beranda"
                                 </button>
                             </div>
                             <Show when=move || is_search>
@@ -537,31 +951,61 @@ fn App() -> impl IntoView {
 
                     <div class="dock-controls">
                         <button
-                            class=move || if queue_state.get().shuffle { "btn btn-active" } else { "btn" }
+                            class=move || if queue_state.get().shuffle { "btn btn-icon btn-active" } else { "btn btn-icon" }
+                            title="Shuffle (S)"
                             on:click=move |_| {
                                 let seed = (js_sys::Date::now() as u64) ^ 0x517c_c1b7_2722_0a95;
-                                set_queue_state.update(|q| q.toggle_shuffle(seed));
+                                let mut active = false;
+                                set_queue_state.update(|q| {
+                                    q.toggle_shuffle(seed);
+                                    active = q.shuffle;
+                                });
+                                show_toast(if active { "Shuffle aktif" } else { "Shuffle mati" });
                             }
                         >
-                            "Shuf"
+                            {icons::icon_shuffle()}
                         </button>
-                        <button class="btn" on:click=move |_| on_prev()>"Prev"</button>
-                        <button class="btn btn-accent" on:click=toggle_play>
-                            {move || if is_playing.get() { "Pause" } else { "Play" }}
+                        <button class="btn btn-icon" title="Sebelumnya" on:click=move |_| on_prev()>
+                            {icons::icon_prev()}
                         </button>
-                        <button class="btn" on:click=move |_| on_next(true)>"Next"</button>
                         <button
-                            class=move || if queue_state.get().repeat != RepeatMode::Off { "btn btn-active" } else { "btn" }
-                            on:click=move |_| set_queue_state.update(|q| q.repeat = q.repeat.next())
+                            class="btn btn-play btn-accent"
+                            title="Play / Pause (Space)"
+                            on:click=move |_| set_playback(!is_playing.get_untracked())
                         >
-                            {move || match queue_state.get().repeat {
-                                RepeatMode::Off => "Rep",
-                                RepeatMode::All => "Rep All",
-                                RepeatMode::One => "Rep 1",
-                            }}
+                            {move || if is_playing.get() { icons::icon_pause().into_any() } else { icons::icon_play().into_any() }}
                         </button>
-                        <button class="btn" on:click=move |_| set_queue_open.update(|v| *v = !*v)>
-                            "Queue"
+                        <button class="btn btn-icon" title="Berikutnya" on:click=move |_| on_next(true)>
+                            {icons::icon_next()}
+                        </button>
+                        <button
+                            class=move || if queue_state.get().repeat != RepeatMode::Off { "btn btn-icon btn-active" } else { "btn btn-icon" }
+                            title="Repeat (R)"
+                            on:click=move |_| {
+                                let mut next_mode = RepeatMode::Off;
+                                set_queue_state.update(|q| {
+                                    q.repeat = q.repeat.next();
+                                    next_mode = q.repeat;
+                                });
+                                let label = match next_mode {
+                                    RepeatMode::Off => "Repeat: Mati",
+                                    RepeatMode::All => "Repeat: Semua",
+                                    RepeatMode::One => "Repeat: Satu",
+                                };
+                                show_toast(label);
+                            }
+                        >
+                            {icons::icon_repeat()}
+                            <Show when=move || queue_state.get().repeat == RepeatMode::One>
+                                <span class="repeat-badge">"1"</span>
+                            </Show>
+                        </button>
+                        <button
+                            class=move || if queue_open.get() { "btn btn-icon btn-active" } else { "btn btn-icon" }
+                            title="Antrean"
+                            on:click=move |_| set_queue_open.update(|v| *v = !*v)
+                        >
+                            {icons::icon_queue()}
                         </button>
                     </div>
                 </div>
@@ -577,15 +1021,32 @@ fn App() -> impl IntoView {
                         on:input=on_seek
                     />
                     <span>{move || format_duration(duration.get())}</span>
-                    <input
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.02"
-                        style="max-width: 84px;"
-                        prop:value=move || volume.get().to_string()
-                        on:input=on_volume
-                    />
+                    <div class="volume-box">
+                        <button
+                            class="btn btn-icon"
+                            title="Mute / Unmute (M)"
+                            on:click=move |_| {
+                                let cur = volume.get_untracked();
+                                if cur > 0.001 {
+                                    set_pre_mute_volume.set(cur);
+                                    set_volume.set(0.0);
+                                } else {
+                                    set_volume.set(pre_mute_volume.get_untracked().max(0.2));
+                                }
+                            }
+                        >
+                            {move || icons::icon_volume(volume.get() <= 0.001)}
+                        </button>
+                        <input
+                            class="volume-slider"
+                            type="range"
+                            min="0"
+                            max="1"
+                            step="0.02"
+                            prop:value=move || volume.get().to_string()
+                            on:input=on_volume
+                        />
+                    </div>
                 </div>
             </footer>
         </div>

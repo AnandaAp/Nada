@@ -121,14 +121,14 @@ fn App() -> impl IntoView {
         ShelfData {
             key: "indonesia",
             title: "Lagu HITS Indonesia",
-            subtitle: "Daily Top Music Videos â€” Indonesia",
+            subtitle: "Daily Top Music Videos - Indonesia",
             loading: true,
             items: Vec::new(),
         },
         ShelfData {
             key: "international",
             title: "Chart Internasional",
-            subtitle: "Daily Top Music Videos â€” Global",
+            subtitle: "Daily Top Music Videos - Global",
             loading: true,
             items: Vec::new(),
         },

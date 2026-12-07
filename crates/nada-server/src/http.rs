@@ -297,7 +297,10 @@ async fn stream_proxy_forward(
     }
 
     let upstream_url = format!("http://127.0.0.1:{}/s/{token}", state.backend.proxy.port());
-    let mut req = state.http_client.get(&upstream_url);
+    let mut req = state
+        .http_client
+        .get(&upstream_url)
+        .header("X-Nada-Proxy-Token", state.backend.proxy.auth_token());
     if let Some(range) = headers.get(header::RANGE) {
         req = req.header(header::RANGE, range);
     }

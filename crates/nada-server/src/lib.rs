@@ -202,7 +202,7 @@ impl Backend {
                     .await
                     .map_err(|e| e.to_string())?;
                 let value: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-                parse_community_home(&value)?
+                parse_community_home(&value).unwrap_or_default()
             }
             "releases" => q
                 .music_new_albums()
@@ -315,7 +315,14 @@ impl Backend {
     }
 
     pub async fn streams(&self, video_id: &str) -> Result<StreamsResponse, String> {
-        if let Ok(resolved) = streams::resolve_streams(&self.bg, &self.proxy, video_id).await {
+        let resolved = match streams::resolve_streams(&self.bg, &self.proxy, video_id).await {
+            Ok(r) => Some(r),
+            Err(e) => {
+                eprintln!("[nada-server] resolve_streams failed for {video_id}: {e}");
+                None
+            }
+        };
+        if let Some(resolved) = resolved {
             let audio: Vec<AudioOption> = resolved
                 .audio
                 .into_iter()

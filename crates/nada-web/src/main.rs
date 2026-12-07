@@ -790,7 +790,7 @@ fn App() -> impl IntoView {
                     <div>
                         <For
                             each=move || shelves.get()
-                            key=|s| s.key
+                            key=|s| (s.key, s.loading, s.items.len())
                             children=move |shelf| {
                                 view! {
                                     <section class="shelf">

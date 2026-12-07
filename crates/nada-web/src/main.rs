@@ -673,9 +673,11 @@ fn App() -> impl IntoView {
                         .unwrap_or_default();
                     view! {
                         <div class="video-ambient-backdrop" aria-hidden="true">
-                            <Show when=move || !cover.is_empty()>
-                                <img class="video-ambient-img" src=cover.clone() alt="" />
-                            </Show>
+                            {if !cover.is_empty() {
+                                Some(view! { <img class="video-ambient-img" src=cover alt="" /> })
+                            } else {
+                                None
+                            }}
                             <div class="video-ambient-scrim"></div>
                         </div>
                     }

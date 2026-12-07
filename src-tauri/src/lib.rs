@@ -1,4 +1,4 @@
-﻿use std::path::PathBuf;
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{mpsc, Arc};
 
@@ -14,6 +14,7 @@ pub use nada_server::{
 };
 
 pub mod media;
+pub mod remote;
 pub mod ui;
 
 fn load_embedded_icons() -> (Option<egui::IconData>, Option<Icon>) {
@@ -321,14 +322,9 @@ pub fn run() {
         .expect("failed to build tokio runtime");
 
     let backend = Arc::new(
-        Backend::init_with_runtime(storage_dir, rt.handle().clone())
-            .expect("failed to initialize Nada native backend"),
+        remote::DesktopBackend::init_from_env_or_local(storage_dir, rt.handle().clone())
+            .expect("failed to initialize Nada backend"),
     );
-
-    let bg_warm = backend.bg.clone();
-    rt.spawn(async move {
-        let _ = bg_warm.ensure_initialized().await;
-    });
 
     let (egui_icon, tray_icon_img) = load_embedded_icons();
     let (tray_tx, tray_rx) = mpsc::channel::<ui::TrayCmd>();

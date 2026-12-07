@@ -207,3 +207,22 @@ cargo test --manifest-path C:\Users\anand\StudioProjects\LocalMachine\nada\src-t
 - **Pengujian via GitHub Actions CI**: Jika ingin mengetes `cargo` (`cargo test` dan `cargo check --release` di `windows-latest`), bisa langsung gunakan [.github/workflows/ci.yml](.github/workflows/ci.yml) dengan cara push branch / buka Pull Request ke `main` (catatan: `paths-ignore` mengabaikan `**.md` dan `docs/**`), lalu tinggal observe hasil akhirnya lewat `gh run list --workflow=ci.yml` / `gh run watch` / `gh run view`.
 - **Pemeriksaan Kebersihan**: Pastikan `git status --porcelain` hanya memuat berkas yang memang dimaksudkan untuk diubah.
 - **Sinkronisasi Dokumentasi saat Bump Version**: Setiap kali melakukan bump version, selalu review `README.md` dan `AGENT.md` lalu perbarui seperlunya jika ada perubahan baru pada rilis/changes terbaru.
+
+---
+
+## Multi-Target Cargo Workspace Architecture (Desktop + Rust WASM Web-UI + Termux Server)
+
+Nada now operates as a 4-crate Cargo Workspace sharing a single source of truth for domain models, playback state logic, and the YouTube/BotGuard/Proxy engine:
+
+| Crate / Path | Target | Responsibility |
+|---|---|---|
+| `crates/nada-core` | Native + `wasm32-unknown-unknown` | Shared DTOs (`Track`, `HomeSection`, `StreamsResponse`, etc.), `QueueState` (queue/shuffle/repeat), video quality selection, and cover host allowlist. |
+| `crates/nada-server` | Native (Windows / Linux / Termux Android) | Shared `Backend` (`rustypipe`, `bg_engine`, `streams`, `proxy`) + Axum HTTP server (`/health`, `/api/*`, `/s/{token}`, `/api/cover`, static SPA serving) configurable via `NADA_BIND`, `NADA_STORAGE_DIR`, `NADA_CACHE_DIR`, `NADA_WEB_DIR`, `NADA_AUTH_TOKEN`, `NADA_WORKERS`. |
+| `crates/nada-web` | Rust WASM (`wasm32-unknown-unknown`) | Leptos 0.7 CSR Web-UI with iLaras v2.0 + Glisse Liquid Glass CSS, `localStorage` persistence, Media Session API, keyboard shortcuts, DASH split-stream sync, quality selector, PiP, and Fullscreen. Built via `trunk build --release`. |
+| `src-tauri` (`nada`) | Native Desktop (Windows) | Pure Rust `eframe`/`egui` desktop player with `DesktopBackend` (runs `nada-server` in-process locally by default, or connects as a thin client when `NADA_SERVER_URL` is set). |
+| `scripts/termux/` | Termux Android | Build (`install-and-build.sh`), Termux:Boot (`start-nada-server.sh`), and Caddy reverse proxy (`Caddyfile.example`) scripts. |
+
+### Multi-Target Verification (GitHub Actions `.github/workflows/ci.yml`)
+- **Windows Desktop + Server**: `cargo test -p nada-core -p nada-server -p nada` + `cargo check --release -p nada -p nada-server`
+- **Linux / Termux Server**: `cargo test -p nada-core -p nada-server` + `cargo check --release -p nada-server`
+- **Rust WASM Web-UI**: `cargo check -p nada-core -p nada-web --target wasm32-unknown-unknown --release` + `trunk build --release` (uploads `nada-web-dist` artifact)

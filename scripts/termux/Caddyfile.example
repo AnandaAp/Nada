@@ -1,0 +1,7 @@
+# Example Caddy v2 snippet for exposing Nada Web-UI & API from Termux
+nada.example.com {
+    reverse_proxy 127.0.0.1:8787 {
+        # Disable response buffering so /s/{token} audio/video streams start immediately
+        flush_interval -1
+    }
+}

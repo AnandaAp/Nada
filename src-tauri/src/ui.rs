@@ -13,7 +13,8 @@ use egui::{
 };
 
 use crate::media::{MediaEngine, MediaSnapshot, PlayRequest, StreamInput};
-use crate::{Backend, HomeItem, StreamsResponse, Track};
+use crate::remote::DesktopBackend;
+use crate::{HomeItem, StreamsResponse, Track};
 use tray_icon::menu::CheckMenuItem;
 
 // ============================================================================
@@ -1044,7 +1045,7 @@ pub enum TrayCmd {
 }
 
 pub struct NadaApp {
-    backend: Arc<Backend>,
+    backend: Arc<DesktopBackend>,
     rt: tokio::runtime::Handle,
     media: Arc<MediaEngine>,
     shared_pb: Arc<Mutex<AutoAdvanceState>>,
@@ -1119,7 +1120,7 @@ pub struct NadaApp {
 impl NadaApp {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
-        backend: Arc<Backend>,
+        backend: Arc<DesktopBackend>,
         rt: tokio::runtime::Handle,
         tray_rx: mpsc::Receiver<TrayCmd>,
         tray_tooltip_cb: Option<Box<dyn Fn(&str) + Send>>,
@@ -1260,7 +1261,7 @@ impl NadaApp {
                             }
                             let target_h = target_video_height(
                                 video_quality,
-                                backend.proxy.estimated_bandwidth_bps(),
+                                backend.estimated_bandwidth_bps(),
                             );
                             media.play(build_play_request(
                                 pid,
@@ -1284,7 +1285,7 @@ impl NadaApp {
         let media = Arc::new(MediaEngine::start(
             Some(repaint_cb),
             Some(on_ended_cb),
-            backend.proxy.auth_token().to_string(),
+            backend.proxy_auth_token(),
         ));
         let _ = media_slot.set(media.clone());
         media.set_volume(prefs.volume);
@@ -2099,7 +2100,7 @@ impl NadaApp {
                         Ok(streams) => {
                             let target_h = target_video_height(
                                 self.video_quality,
-                                self.backend.proxy.estimated_bandwidth_bps(),
+                                self.backend.estimated_bandwidth_bps(),
                             );
                             self.media.play(build_play_request(
                                 playback_id,

@@ -894,31 +894,98 @@ fn App() -> impl IntoView {
             }}
 
             <Show when=move || queue_open.get()>
-                <div class="queue-drawer">
-                    <div class="shelf-header">
-                        <h3 class="shelf-title">"Antrean"</h3>
-                        <button class="btn" on:click=move |_| set_queue_open.set(false)>"Tutup"</button>
+                <div class="queue-backdrop" on:click=move |_| set_queue_open.set(false)></div>
+                <aside class="queue-drawer" aria-label="Antrean">
+                    <div class="queue-header">
+                        <div>
+                            <h3 class="queue-title">"Antrean"</h3>
+                            <div class="queue-count">
+                                {move || format!("{} lagu", queue_state.get().queue.len())}
+                            </div>
+                        </div>
+                        <button
+                            class="queue-close"
+                            title="Tutup"
+                            aria-label="Tutup antrean"
+                            on:click=move |_| set_queue_open.set(false)
+                        >
+                            "×"
+                        </button>
                     </div>
-                    <div class="track-list">
+                    <div class="queue-list">
                         {move || {
                             let qs = queue_state.get();
-                            qs.queue.into_iter().enumerate().map(|(idx, track)| {
-                                let active = qs.queue_index == Some(idx);
+                            if qs.queue.is_empty() {
                                 view! {
-                                    <button
-                                        class=if active { "track-row playing" } else { "track-row" }
-                                        on:click=move |_| play_index(idx)
-                                    >
-                                        <div class="track-meta">
-                                            <div class="card-name">{track.name}</div>
-                                            <div class="card-artist">{track.artist}</div>
-                                        </div>
-                                    </button>
-                                }
-                            }).collect_view()
+                                    <div class="queue-empty">"Antrean masih kosong"</div>
+                                }.into_any()
+                            } else {
+                                qs.queue.into_iter().enumerate().map(|(idx, track)| {
+                                    let active = qs.queue_index == Some(idx);
+                                    let cover = api::cover_proxy_url(track.cover.as_deref());
+                                    view! {
+                                        <button
+                                            class=if active { "queue-item playing" } else { "queue-item" }
+                                            on:click=move |_| play_index(idx)
+                                        >
+                                            <img class="queue-thumb" src=cover loading="lazy" alt=track.name.clone() />
+                                            <div class="track-meta">
+                                                <div class="queue-item-title">{track.name}</div>
+                                                <div class="queue-item-artist">{track.artist}</div>
+                                            </div>
+                                        </button>
+                                    }
+                                }).collect_view().into_any()
+                            }
                         }}
                     </div>
-                </div>
+                    <div class="queue-footer">
+                        <div class="queue-autoplay-info">
+                            <div class="queue-autoplay-label">"Autoplay"</div>
+                            <div class="queue-autoplay-sub">
+                                {move || {
+                                    if queue_state.get().repeat != RepeatMode::Off {
+                                        "Nonaktif saat mode Repeat aktif"
+                                    } else {
+                                        "Putar lagu berikutnya otomatis"
+                                    }
+                                }}
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            role="switch"
+                            aria-checked=move || {
+                                let qs = queue_state.get();
+                                if qs.autoplay && qs.repeat == RepeatMode::Off { "true" } else { "false" }
+                            }
+                            disabled=move || queue_state.get().repeat != RepeatMode::Off
+                            class=move || {
+                                let qs = queue_state.get();
+                                if qs.repeat != RepeatMode::Off {
+                                    "toggle-switch is-disabled"
+                                } else if qs.autoplay {
+                                    "toggle-switch is-on"
+                                } else {
+                                    "toggle-switch"
+                                }
+                            }
+                            on:click=move |_| {
+                                if queue_state.get_untracked().repeat != RepeatMode::Off {
+                                    return;
+                                }
+                                let mut next = false;
+                                set_queue_state.update(|q| {
+                                    q.autoplay = !q.autoplay;
+                                    next = q.autoplay;
+                                });
+                                show_toast(if next { "Autoplay aktif" } else { "Autoplay mati" });
+                            }
+                        >
+                            <span class="toggle-knob"></span>
+                        </button>
+                    </div>
+                </aside>
             </Show>
 
             <footer class="player-dock">

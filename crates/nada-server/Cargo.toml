@@ -22,4 +22,5 @@ dirs = "7"
 
 [target.'cfg(windows)'.dependencies]
 wry = { version = "0.53", default-features = false }
+raw-window-handle = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }

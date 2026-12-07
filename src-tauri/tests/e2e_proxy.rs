@@ -431,6 +431,8 @@ fn collect_rust_sources(include_build_rs: bool) -> Vec<(PathBuf, String)> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut out = Vec::new();
     walk_rs(&manifest_dir.join("src"), &mut out);
+    walk_rs(&manifest_dir.join("../crates/nada-core/src"), &mut out);
+    walk_rs(&manifest_dir.join("../crates/nada-server/src"), &mut out);
     if include_build_rs {
         let build_rs = manifest_dir.join("build.rs");
         if build_rs.exists() {

@@ -430,6 +430,79 @@ html, body {
   flex: 1;
 }
 
+@keyframes dockReveal {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dockPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.45);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(245, 158, 11, 0);
+    transform: scale(1.06);
+  }
+}
+
+.dock-now-loaded {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  animation: dockReveal 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dock-skeleton-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  background: linear-gradient(
+    110deg,
+    rgba(255, 255, 255, 0.05) 25%,
+    rgba(255, 255, 255, 0.14) 50%,
+    rgba(255, 255, 255, 0.05) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.25s linear infinite;
+}
+
+.dock-skeleton-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+  animation: dockReveal 0.18s ease-out;
+}
+
+.dock-skeleton-title {
+  width: min(190px, 68%);
+  height: 13px;
+  border-radius: 6px;
+  margin-bottom: 0;
+}
+
+.dock-skeleton-artist {
+  width: min(120px, 44%);
+  height: 10px;
+  border-radius: 5px;
+  margin-bottom: 0;
+}
+
+.btn-play.is-loading {
+  animation: dockPulse 1.2s ease-in-out infinite;
+}
+
 .dock-controls {
   display: flex;
   align-items: center;

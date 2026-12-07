@@ -926,16 +926,28 @@ fn App() -> impl IntoView {
                     <div class="dock-now">
                         {move || {
                             if let Some(t) = queue_state.get().current_track().cloned() {
-                                let cover = api::cover_proxy_url(t.cover.as_deref());
-                                view! {
-                                    <>
-                                        <img class="track-thumb" src=cover alt=t.name.clone() />
-                                        <div class="track-meta">
-                                            <div class="card-name">{t.name}</div>
-                                            <div class="card-artist">{t.artist}</div>
+                                if buffering.get() {
+                                    view! {
+                                        <div class="dock-now-loaded" aria-busy="true">
+                                            <div class="dock-skeleton-thumb"></div>
+                                            <div class="dock-skeleton-meta">
+                                                <div class="skeleton-line dock-skeleton-title"></div>
+                                                <div class="skeleton-line dock-skeleton-artist"></div>
+                                            </div>
                                         </div>
-                                    </>
-                                }.into_any()
+                                    }.into_any()
+                                } else {
+                                    let cover = api::cover_proxy_url(t.cover.as_deref());
+                                    view! {
+                                        <div class="dock-now-loaded">
+                                            <img class="track-thumb" src=cover alt=t.name.clone() />
+                                            <div class="track-meta">
+                                                <div class="card-name">{t.name}</div>
+                                                <div class="card-artist">{t.artist}</div>
+                                            </div>
+                                        </div>
+                                    }.into_any()
+                                }
                             } else {
                                 view! {
                                     <div class="track-meta">
@@ -969,7 +981,7 @@ fn App() -> impl IntoView {
                             {icons::icon_prev()}
                         </button>
                         <button
-                            class="btn btn-play btn-accent"
+                            class=move || if buffering.get() { "btn btn-play btn-accent is-loading" } else { "btn btn-play btn-accent" }
                             title="Play / Pause (Space)"
                             on:click=move |_| set_playback(!is_playing.get_untracked())
                         >

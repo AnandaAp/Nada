@@ -151,6 +151,17 @@ Release assets may include:
 
 If NSIS is unavailable, the release workflow attempts installation through WinGet and Chocolatey, then falls back to a portable NSIS package.
 
+### Web-UI (Rust WASM) & Termux Server
+
+Nada also includes a standalone Rust WASM Web-UI (`crates/nada-web`, Leptos CSR) backed by a shared HTTP/stream server (`crates/nada-server`) and shared business logic (`crates/nada-core`). Both the Web-UI and the Windows desktop app (via `NADA_SERVER_URL`) can connect to the same `nada-server` instance.
+
+- Step-by-step Termux Android deployment & Termux:Boot setup: [`scripts/termux/README.md`](scripts/termux/README.md)
+- Quick install on Termux:
+  ```bash
+  bash <(curl -fsSL https://raw.githubusercontent.com/AnandaAp/Nada/main/scripts/termux/install-and-build.sh)
+  ```
+- Download the prebuilt `nada-web-dist` WASM bundle from GitHub Actions (`CI`) and extract it to `~/.local/share/nada/web/`.
+
 ### Version
 
 The current Rust package version is `0.2.3`.
@@ -259,6 +270,17 @@ Workflow rilis menghasilkan:
 - `SHA256SUMS.txt`
 
 Release dapat dibuat lewat tag `vX.Y.Z` atau GitHub Actions workflow dispatch.
+
+### Web-UI (Rust WASM) & Server Termux
+
+Nada juga menyediakan Web-UI Rust WASM standalone (`crates/nada-web`, Leptos CSR) yang dilayani oleh backend bersama (`crates/nada-server`) dengan business logic tunggal (`crates/nada-core`). Baik Web-UI maupun aplikasi desktop Windows (lewat `NADA_SERVER_URL`) bisa terhubung ke satu instance `nada-server` yang sama.
+
+- Panduan lengkap deploy di Termux Android & Termux:Boot: [`scripts/termux/README.md`](scripts/termux/README.md)
+- Instalasi cepat di Termux:
+  ```bash
+  bash <(curl -fsSL https://raw.githubusercontent.com/AnandaAp/Nada/main/scripts/termux/install-and-build.sh)
+  ```
+- Unduh artifact `nada-web-dist` dari GitHub Actions (`CI`) lalu ekstrak ke `~/.local/share/nada/web/`.
 
 ### Lisensi
 

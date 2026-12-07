@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_DIR="${NADA_REPO_DIR:-$HOME/Nada}"
-BRANCH="${NADA_BRANCH:-feat/web-ui-wasm-workspace}"
+BRANCH="${NADA_BRANCH:-main}"
 INSTALL_BIN="$HOME/.local/bin/nada-server"
 WEB_DIR="$HOME/.local/share/nada/web"
 

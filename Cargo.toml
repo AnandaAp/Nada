@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/nada-core",
+    "crates/nada-server",
+    "crates/nada-web",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.2.7"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
+
+[profile.release.package.rust_h264]
+opt-level = 3
+
+[profile.release.package.symphonia]
+opt-level = 3
+
+[profile.release.package.symphonia-opus]
+opt-level = 3
+
+[profile.release.package.image]
+opt-level = 3

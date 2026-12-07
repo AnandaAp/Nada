@@ -1,0 +1,25 @@
+[package]
+name = "nada-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Unified backend engine & HTTP/stream server for Nada (Desktop & Web WASM)"
+
+[dependencies]
+nada-core = { path = "../nada-core" }
+axum = "0.8"
+tower-http = { version = "0.6", features = ["cors", "fs"] }
+rquickjs = "0.9"
+base64 = "0.23"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rustypipe = { git = "https://codeberg.org/ThetaDev/rustypipe", rev = "71712e4eda5d78516fa9a5a7c3ab85daf1dc0bbc", default-features = false, features = ["rustls-tls-webpki-roots"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "sync", "time", "signal"] }
+tiny_http = "0.12"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json", "stream"] }
+getrandom = "0.3"
+dirs = "7"
+
+[target.'cfg(windows)'.dependencies]
+wry = { version = "0.53", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }

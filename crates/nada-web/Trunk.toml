@@ -1,0 +1,16 @@
+[build]
+target = "index.html"
+dist = "dist"
+public_url = "/"
+
+[[proxy]]
+backend = "http://127.0.0.1:8787/api/"
+rewrite = "/api/"
+
+[[proxy]]
+backend = "http://127.0.0.1:8787/s/"
+rewrite = "/s/"
+
+[[proxy]]
+backend = "http://127.0.0.1:8787/health"
+rewrite = "/health"

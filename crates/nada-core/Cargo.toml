@@ -1,0 +1,10 @@
+[package]
+name = "nada-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared domain models and playback business logic for Nada (Desktop & Web WASM)"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -2,9 +2,11 @@ name: CI
 
 on:
   workflow_call:
+  workflow_dispatch:
   push:
     branches:
       - main
+      - 'feat/**'
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -16,8 +18,8 @@ on:
       - 'docs/**'
 
 jobs:
-  test:
-    name: Test & Verify
+  test-windows:
+    name: Test & Verify (Windows Desktop + Server)
     runs-on: windows-latest
 
     steps:
@@ -30,14 +32,70 @@ jobs:
       - name: Setup Rust cache
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: './src-tauri'
+          workspaces: '.'
           shared-key: 'nada-windows'
           cache-on-failure: false
 
       - name: Run Rust unit & integration tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test -p nada-core -p nada-server -p nada
 
       - name: Check native Rust release build (dry-run)
         env:
           NADA_JNN_KEY: ${{ secrets.NADA_JNN_KEY }}
-        run: cargo check --release --manifest-path src-tauri/Cargo.toml
+        run: cargo check --release -p nada -p nada-server
+
+  test-linux-server:
+    name: Test & Verify (Linux/Termux Server)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Setup Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: '.'
+          shared-key: 'nada-linux-server'
+          cache-on-failure: false
+
+      - name: Run nada-core & nada-server tests
+        run: cargo test -p nada-core -p nada-server
+
+      - name: Check nada-server release build (Linux)
+        env:
+          NADA_JNN_KEY: ${{ secrets.NADA_JNN_KEY }}
+        run: cargo check --release -p nada-server
+
+  build-web-wasm:
+    name: Build & Verify (Rust WASM Web-UI)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Rust toolchain (wasm32-unknown-unknown)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Setup Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: '.'
+          shared-key: 'nada-wasm'
+          cache-on-failure: false
+
+      - name: Check nada-core & nada-web for wasm32-unknown-unknown
+        run: cargo check -p nada-core -p nada-web --target wasm32-unknown-unknown --release
+
+      - name: Install Trunk
+        uses: taiki-e/install-action@trunk
+
+      - name: Build deployable WASM Web-UI bundle
+        working-directory: crates/nada-web
+        run: trunk build --release

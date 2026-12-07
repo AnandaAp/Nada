@@ -1,11 +1,11 @@
-!include "MUI2.nsh"
+﻿!include "MUI2.nsh"
 
 !ifndef VERSION
   !define VERSION "0.2.7"
 !endif
 
 !ifndef EXE_PATH
-  !define EXE_PATH "src-tauri\target\release\nada.exe"
+  !define EXE_PATH "target\release\nada.exe"
 !endif
 
 !ifndef ICON_PATH

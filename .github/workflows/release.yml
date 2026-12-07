@@ -1,4 +1,4 @@
-name: Release
+﻿name: Release
 
 on:
   push:
@@ -46,7 +46,7 @@ jobs:
       - name: Restore Rust cache from CI
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: './src-tauri'
+          workspaces: '.'
           shared-key: 'nada-windows'
           save-if: 'false'
           cache-on-failure: false
@@ -115,7 +115,7 @@ jobs:
           # Sign standalone nada.exe BEFORE embedding into NSIS installer so installed binary is signed too
           $signtool = (Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1).FullName
           $thumbprint = $env:CERT_THUMBPRINT
-          $exe = (Resolve-Path "src-tauri/target/release/nada.exe").Path
+          $exe = (Resolve-Path "target/release/nada.exe").Path
           Write-Host "Signing $exe with timestamp..."
           & $signtool sign /sha1 $thumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /d "Nada Desktop Player" /du "https://github.com/AnandaAp/Nada" $exe
           if ($LASTEXITCODE -ne 0) {
@@ -174,7 +174,7 @@ jobs:
           # 1. Package signed standalone portable binary
           $portableFolder = "release-extra/Nada-v$version-portable"
           New-Item -ItemType Directory -Force -Path $portableFolder
-          Copy-Item "src-tauri/target/release/nada.exe" "$portableFolder/nada.exe"
+          Copy-Item "target/release/nada.exe" "$portableFolder/nada.exe"
           Copy-Item "src-tauri/icons/icon.ico" "$portableFolder/icon.ico"
           Copy-Item "LICENSE" "$portableFolder/LICENSE" -ErrorAction SilentlyContinue
           Copy-Item "README.md" "$portableFolder/README.md" -ErrorAction SilentlyContinue
@@ -278,7 +278,7 @@ jobs:
             - **Public Certificate**: `Nada-PublicCert.cer`
             - **Checksums**: `SHA256SUMS.txt`
 
-            > **Windows SmartScreen note**: Because this open-source release is not signed with a paid EV certificate, Windows SmartScreen may show *"Windows protected your PC"* on first run. Click **More info → Run anyway** (or verify against `SHA256SUMS.txt`).
+            > **Windows SmartScreen note**: Because this open-source release is not signed with a paid EV certificate, Windows SmartScreen may show *"Windows protected your PC"* on first run. Click **More info â†’ Run anyway** (or verify against `SHA256SUMS.txt`).
           files: |
             release-extra/*.exe
             release-extra/Nada-*-windows-portable.zip

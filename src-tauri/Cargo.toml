@@ -10,6 +10,8 @@ edition = "2021"
 winres = "0.1"
 
 [dependencies]
+nada-core = { path = "../crates/nada-core" }
+nada-server = { path = "../crates/nada-server" }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "clipboard"] }
 egui = "0.37"
 tray-icon = "0.27"
@@ -21,37 +23,15 @@ symphonia = { version = "0.6", default-features = false, features = ["aac", "iso
 symphonia-core = "0.6"
 symphonia-opus = "0.1"
 rust_h264 = "0.6"
-rquickjs = "0.9"
-base64 = "0.23"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Includes the upstream visitor-data panic fix not yet published on crates.io.
-rustypipe = { git = "https://codeberg.org/ThetaDev/rustypipe", rev = "71712e4eda5d78516fa9a5a7c3ab85daf1dc0bbc", default-features = false, features = ["rustls-tls-webpki-roots"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "sync", "time"] }
-tiny_http = "0.12"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
 getrandom = "0.3"
 
+[dev-dependencies]
+rustypipe = { git = "https://codeberg.org/ThetaDev/rustypipe", rev = "71712e4eda5d78516fa9a5a7c3ab85daf1dc0bbc", default-features = false, features = ["rustls-tls-webpki-roots"] }
+
 [target.'cfg(windows)'.dependencies]
-wry = { version = "0.53", default-features = false }
 raw-window-handle = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
-
-[profile.release]
-codegen-units = 1
-lto = true
-opt-level = "s"
-panic = "abort"
-strip = true
-
-[profile.release.package.rust_h264]
-opt-level = 3
-
-[profile.release.package.symphonia]
-opt-level = 3
-
-[profile.release.package.symphonia-opus]
-opt-level = 3
-
-[profile.release.package.image]
-opt-level = 3

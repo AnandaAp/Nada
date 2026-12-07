@@ -32,22 +32,62 @@ pub fn cover_proxy_url(raw: Option<&str>) -> String {
     }
 }
 
+fn format_http_error(status: u16, body: &str) -> String {
+    match status {
+        401 => return "Akses ditolak (401), masukkan Bearer token di pengaturan".to_string(),
+        404 => return "Data tidak ditemukan (404)".to_string(),
+        429 => return "Terlalu banyak permintaan (429), coba lagi sebentar".to_string(),
+        502 => return "Server tidak terjangkau (502), periksa koneksi atau coba lagi".to_string(),
+        503 => return "Layanan sedang sibuk (503), coba lagi sebentar".to_string(),
+        504 => return "Waktu tunggu server habis (504), coba lagi".to_string(),
+        _ => {}
+    }
+
+    let trimmed = body.trim();
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        if let Some(msg) = val
+            .get("error")
+            .or_else(|| val.get("message"))
+            .and_then(|v| v.as_str())
+        {
+            let clean = msg.trim();
+            if !clean.is_empty() {
+                let short: String = clean.chars().take(160).collect();
+                return format!("{short} ({status})");
+            }
+        }
+    }
+
+    let lower = trimmed.to_ascii_lowercase();
+    let looks_like_html = lower.starts_with("<!doctype")
+        || lower.starts_with("<html")
+        || lower.contains("<head>")
+        || lower.contains("<body>");
+
+    if trimmed.is_empty() || looks_like_html || trimmed.len() > 160 {
+        format!("Permintaan gagal (HTTP {status})")
+    } else {
+        format!("{trimmed} ({status})")
+    }
+}
+
 async fn get_json<T: serde::de::DeserializeOwned>(url: &str, token: &str) -> Result<T, String> {
     let mut req = Request::get(url);
     if !token.trim().is_empty() {
         req = req.header("Authorization", &format!("Bearer {}", token.trim()));
     }
-    let resp = req.send().await.map_err(|e| format!("Network error: {e}"))?;
-    if resp.status() == 401 {
-        return Err("Unauthorized (401): masukkan Bearer token di pengaturan.".to_string());
-    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|_| "Koneksi ke server terputus, periksa jaringan lalu coba lagi".to_string())?;
     if !resp.ok() {
+        let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
-        return Err(format!("HTTP {}: {text}", resp.status()));
+        return Err(format_http_error(status, &text));
     }
     resp.json::<T>()
         .await
-        .map_err(|e| format!("JSON decode error: {e}"))
+        .map_err(|_| "Respons server tidak valid, coba muat ulang".to_string())
 }
 
 pub async fn fetch_home_section(section: &str, token: &str) -> Result<HomeSection, String> {

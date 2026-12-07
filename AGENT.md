@@ -106,6 +106,7 @@ cargo test --manifest-path C:\Users\anand\StudioProjects\LocalMachine\nada\src-t
 - **Passing Criteria**: All unit and integration tests pass with `0 failed`.
 - **GitHub Actions CI Testing (Recommended for Remote / Cross-Platform Verification)**: To test `cargo` (`cargo test` and `cargo check --release` on `windows-latest`), you can trigger [.github/workflows/ci.yml](.github/workflows/ci.yml) directly by pushing a branch / opening a Pull Request targeting `main` (note: `paths-ignore` skips `**.md` and `docs/**`), then observe the final result via `gh run list --workflow=ci.yml` / `gh run watch` / `gh run view`.
 - **Cleanliness Check**: Verify `git status --porcelain` contains only intended edits and no stray artifacts.
+- **Version Bump Documentation Sync**: Every time the version is bumped, review `README.md` and `AGENT.md` and update them accordingly if the latest changes introduce new features, UI flows, shortcuts, or architectural updates.
 
 ---
 
@@ -205,3 +206,4 @@ cargo test --manifest-path C:\Users\anand\StudioProjects\LocalMachine\nada\src-t
 - **Kriteria Lolos**: Seluruh unit test dan integration test lulus (`0 failed`).
 - **Pengujian via GitHub Actions CI**: Jika ingin mengetes `cargo` (`cargo test` dan `cargo check --release` di `windows-latest`), bisa langsung gunakan [.github/workflows/ci.yml](.github/workflows/ci.yml) dengan cara push branch / buka Pull Request ke `main` (catatan: `paths-ignore` mengabaikan `**.md` dan `docs/**`), lalu tinggal observe hasil akhirnya lewat `gh run list --workflow=ci.yml` / `gh run watch` / `gh run view`.
 - **Pemeriksaan Kebersihan**: Pastikan `git status --porcelain` hanya memuat berkas yang memang dimaksudkan untuk diubah.
+- **Sinkronisasi Dokumentasi saat Bump Version**: Setiap kali melakukan bump version, selalu review `README.md` dan `AGENT.md` lalu perbarui seperlunya jika ada perubahan baru pada rilis/changes terbaru.

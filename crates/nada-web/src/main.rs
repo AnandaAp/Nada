@@ -580,9 +580,8 @@ fn App() -> impl IntoView {
             </Show>
 
             <header class="topbar">
-                <button class="brand" on:click=move |_| set_view.set(ActiveView::Home)>
-                    <span class="brand-dot"/>
-                    "NADA"
+                <button class="brand" title="Beranda" on:click=move |_| set_view.set(ActiveView::Home)>
+                    <img class="brand-logo" src="logo.png" alt="Nada" />
                 </button>
                 <form class="search-form" on:submit=on_search_submit>
                     <input

@@ -57,23 +57,29 @@ html, body {
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-weight: 800;
-  font-size: 16px;
-  letter-spacing: 0.06em;
-  color: var(--accent-gold);
+  justify-content: center;
   cursor: pointer;
-  padding: 6px 10px;
+  padding: 2px;
   border-radius: 10px;
   border: none;
   background: transparent;
+  transition: transform 0.12s ease, opacity 0.15s ease;
 }
 
-.brand-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent-gold);
+.brand:hover {
+  opacity: 0.9;
+}
+
+.brand:active {
+  transform: scale(0.95);
+}
+
+.brand-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  object-fit: contain;
+  display: block;
 }
 
 .search-form {

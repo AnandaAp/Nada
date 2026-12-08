@@ -350,9 +350,11 @@ html, body {
 .video-ambient-backdrop {
   position: fixed;
   inset: 0;
-  z-index: -1;
+  z-index: 20;
   pointer-events: none;
   overflow: hidden;
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
   animation: dockReveal 0.35s ease-out;
 }
 
@@ -362,14 +364,15 @@ html, body {
   width: 124%;
   height: 124%;
   object-fit: cover;
-  filter: blur(64px) saturate(150%) brightness(0.42);
+  opacity: 0.45;
+  filter: blur(64px) saturate(150%) brightness(0.48);
   transform: scale(1.08);
 }
 
 .video-ambient-scrim {
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle at 50% 45%, rgba(17, 17, 16, 0.42), rgba(12, 12, 14, 0.82));
+  background: radial-gradient(circle at 50% 45%, rgba(17, 17, 16, 0.32), rgba(12, 12, 14, 0.72));
 }
 
 .bottom-dock-stack {

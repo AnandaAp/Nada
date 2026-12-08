@@ -506,26 +506,17 @@ html, body {
   z-index: 3;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 16px;
-  border-radius: 999px;
-  background: rgba(16, 16, 22, 0.84);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-main);
-  backdrop-filter: blur(12px);
+  justify-content: center;
   pointer-events: none;
 }
 
 .video-spinner {
-  width: 16px;
-  height: 16px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.2);
+  border: 3px solid rgba(255, 255, 255, 0.22);
   border-top-color: var(--accent-gold);
   animation: nadaSpin 0.75s linear infinite;
-  flex-shrink: 0;
 }
 
 .player-dock {

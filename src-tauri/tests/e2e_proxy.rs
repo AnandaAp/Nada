@@ -1091,7 +1091,14 @@ fn t2_f3_02_10_file_lru_eviction_preserves_active_reader() {
             Some(total as u64),
             Some("audio/mp4"),
         );
-        let bytes = client.get(&ui).send().unwrap().bytes().unwrap();
+        let mut resp = client.get(&ui).send().unwrap();
+        if resp.status() == reqwest::StatusCode::GATEWAY_TIMEOUT {
+            std::thread::sleep(Duration::from_millis(50));
+            resp = client.get(&ui).send().unwrap();
+        }
+        let status = resp.status();
+        let bytes = resp.bytes().unwrap();
+        assert_eq!(status, reqwest::StatusCode::OK, "LRU track {i} failed: {}", String::from_utf8_lossy(&bytes));
         assert_eq!(bytes.len(), total);
     }
 

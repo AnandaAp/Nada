@@ -2526,7 +2526,7 @@ impl NadaApp {
         }
         let skel_want = is_loading || !has_frame;
         let skel_t = ui.ctx().animate_bool_with_time(
-            egui::Id::new("inline_video_skel"),
+            egui::Id::unique("inline_video_skel"),
             skel_want,
             if skel_want { 0.16 } else { 0.22 },
         );
@@ -2729,7 +2729,7 @@ impl NadaApp {
                     }
                     let pip_skel_want = is_loading || tex_opt.is_none();
                     let pip_skel_t = pip_ctx.animate_bool_with_time(
-                        egui::Id::new("pip_video_skel"),
+                        egui::Id::unique("pip_video_skel"),
                         pip_skel_want,
                         if pip_skel_want { 0.16 } else { 0.22 },
                     );
@@ -2760,7 +2760,7 @@ impl NadaApp {
 
                     let hud_want_visible = hud_hovered || !is_playing;
                     let hud_t = pip_ctx.animate_bool_with_time(
-                        egui::Id::new("pip_hud_vis"),
+                        egui::Id::unique("pip_hud_vis"),
                         hud_want_visible,
                         if hud_want_visible { 0.16 } else { 0.24 },
                     );
@@ -2995,7 +2995,7 @@ impl NadaApp {
                     }
                     let fs_skel_want = is_loading || tex_opt.is_none();
                     let fs_skel_t = fs_ctx.animate_bool_with_time(
-                        egui::Id::new("fs_video_skel"),
+                        egui::Id::unique("fs_video_skel"),
                         fs_skel_want,
                         if fs_skel_want { 0.16 } else { 0.22 },
                     );
@@ -3060,7 +3060,7 @@ impl NadaApp {
 
                     let anim_dur = if hud_want_visible { 0.18 } else { 0.28 };
                     let hud_t = fs_ctx.animate_bool_with_time(
-                        egui::Id::new("fs_hud_vis"),
+                        egui::Id::unique("fs_hud_vis"),
                         hud_want_visible,
                         anim_dur,
                     );
@@ -3816,7 +3816,7 @@ impl NadaApp {
                 ui.add_space(146.0);
             });
 
-        let scroll_y = scroll_out.state.offset().y;
+        let scroll_y = scroll_out.state.clamped_offset().y;
         let delta = scroll_y - self.last_scroll_y;
         if scroll_y <= 12.0 || (self.want_video && !self.pip_open) || ctx.egui_wants_keyboard_input()
         {
@@ -4130,7 +4130,7 @@ impl NadaApp {
             }
 
             let row_hover_t = ui.ctx().animate_bool_with_time(
-                Id::new(("track_row_hover", &track.id)),
+                Id::unique(("track_row_hover", &track.id)),
                 resp.hovered(),
                 0.12,
             );

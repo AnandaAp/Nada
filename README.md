@@ -31,21 +31,17 @@ The codebase includes:
 ### Current architecture
 
 ```text
-Native egui/eframe UI (src-tauri/src/ui.rs)
-                 |
-                 v
-+------------------------------------------------+
-| Nada Rust Backend                              |
-| lib.rs | bg_engine.rs | media.rs | streams.rs |
-| RustyPipe search/playback/radio integration    |
-+----------------------+-------------------------+
-                       |
-                       v
-+------------------------------------------------+
-| Local Stream Proxy (src-tauri/src/proxy.rs)    |
-| Range requests | disk cache | ALR handling     |
-| 127.0.0.1 ephemeral port                       |
-+------------------------------------------------+
++-----------------------------------+    +-----------------------------------+
+| Windows Desktop UI (src-tauri)    |    | Rust WASM Web-UI (crates/nada-web)|
+| Native egui/eframe + MediaEngine  |    | Leptos 0.7 CSR + HTML5 Video/Audio|
++-----------------+-----------------+    +-----------------+-----------------+
+                  |                                        | HTTP/JSON + /s/{token}
+                  v                                        v
++----------------------------------------------------------------------------+
+| Nada Backend & Stream Proxy (crates/nada-server + crates/nada-core)        |
+| Axum API (/api/*, /s/{token}, /api/cover) | StreamProxy | BgEngine         |
+| RustyPipe (github.com/AnandaAp/rustypipe) | QuickJS / WebView2 / POT       |
++----------------------------------------------------------------------------+
 ```
 
 The proxy accepts standard HTTP range requests and serves cached media in chunks. It supports resumable downloads, reconnect recovery, temporary cache eviction, and media types for audio/video playback.
@@ -124,20 +120,23 @@ src-tauri/target/release/nada.exe
 
 ### Tests
 
-Run all backend tests:
+Run all workspace tests:
 
 ```powershell
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo test -p nada-core -p nada-server -p nada
 ```
 
-The test suite currently covers UI formatting, proxy range handling, HTTP mock behavior, cache lifecycle, callback transport, and RustyPipe security helpers.
+The test suite currently covers shared domain/queue logic, UI formatting, proxy range handling, HTTP mock behavior, cache lifecycle, callback transport, and RustyPipe security helpers.
 
 ### CI and releases
 
 The repository uses GitHub Actions for continuous integration and Windows releases.
 
-- `.github/workflows/ci.yml` runs Rust tests and a release-mode `cargo check` on Windows
-- `.github/workflows/release.yml` builds, signs, packages, checksums, and publishes assets
+- `.github/workflows/ci.yml` runs 3 jobs:
+  - `Test & Verify (Windows Desktop + Server)`: `cargo test -p nada-core -p nada-server -p nada` and `cargo check --release -p nada -p nada-server`
+  - `Test & Verify (Linux/Termux Server)`: `cargo test -p nada-core -p nada-server` and `cargo check --release -p nada-server`
+  - `Build & Verify (Rust WASM Web-UI)`: `cargo check` for `wasm32-unknown-unknown` and `trunk build --release`, uploading `nada-web-dist`
+- `.github/workflows/release.yml` gates on `ci.yml`, then builds, signs, packages, checksums, and publishes assets
 - Tagging `vX.Y.Z` or manually dispatching the release workflow publishes a GitHub Release
 
 Release assets may include:
@@ -155,6 +154,8 @@ If NSIS is unavailable, the release workflow attempts installation through WinGe
 
 Nada also includes a standalone Rust WASM Web-UI (`crates/nada-web`, Leptos CSR) backed by a shared HTTP/stream server (`crates/nada-server`) and shared business logic (`crates/nada-core`). Both the Web-UI and the Windows desktop app (via `NADA_SERVER_URL`) can connect to the same `nada-server` instance.
 
+- Floating video stage stacked cleanly above the bottom player dock, ambient blur backdrop with background click lock, centered buffering spinner, and DASH audio-video buffering sync
+- Sanitized error banner with retry/dismiss controls and Media Session / keyboard shortcuts (`Space`, `ArrowLeft`/`ArrowRight`, `M`, `F`, `R`, `S`)
 - Step-by-step Termux Android deployment & Termux:Boot setup: [`scripts/termux/README.md`](scripts/termux/README.md)
 - Quick install on Termux:
   ```bash
@@ -199,17 +200,17 @@ Implementasi codebase saat ini mencakup:
 ### Arsitektur
 
 ```text
-UI Native egui/eframe
-        |
-        v
-Backend Rust
-lib.rs + bg_engine.rs + media.rs + streams.rs
-        |
-        v
-RustyPipe (YouTube Music)
-        |
-        v
-Proxy HTTP lokal 127.0.0.1:<port>
++-----------------------------------+    +-----------------------------------+
+| UI Desktop Windows (src-tauri)    |    | Web-UI Rust WASM (crates/nada-web)|
+| egui/eframe + MediaEngine         |    | Leptos 0.7 CSR + HTML5 Video/Audio|
++-----------------+-----------------+    +-----------------+-----------------+
+                  |                                        | HTTP/JSON + /s/{token}
+                  v                                        v
++----------------------------------------------------------------------------+
+| Backend & Proksi Stream (crates/nada-server + crates/nada-core)            |
+| Axum API (/api/*, /s/{token}, /api/cover) | StreamProxy | BgEngine         |
+| RustyPipe (github.com/AnandaAp/rustypipe) | QuickJS / WebView2 / POT       |
++----------------------------------------------------------------------------+
 ```
 
 Beranda memakai beberapa shelf: Lagu HITS Indonesia, chart internasional, rilisan baru, dan playlist komunitas. Hasil pencarian dapat dibuka sebagai track maupun koleksi playlist/album.
@@ -256,7 +257,7 @@ src-tauri/target/release/nada.exe
 ### Pengujian
 
 ```powershell
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo test -p nada-core -p nada-server -p nada
 ```
 
 ### Rilis
@@ -275,6 +276,8 @@ Release dapat dibuat lewat tag `vX.Y.Z` atau GitHub Actions workflow dispatch.
 
 Nada juga menyediakan Web-UI Rust WASM standalone (`crates/nada-web`, Leptos CSR) yang dilayani oleh backend bersama (`crates/nada-server`) dengan business logic tunggal (`crates/nada-core`). Baik Web-UI maupun aplikasi desktop Windows (lewat `NADA_SERVER_URL`) bisa terhubung ke satu instance `nada-server` yang sama.
 
+- Video stage mengambang sejajar di atas player dock, ambient blur backdrop yang mengunci klik item di belakangnya, spinner buffering di tengah video, dan sinkronisasi buffering audio-video DASH
+- Banner error yang sudah disanitasi (tanpa HTML mentah) + kontrol Muat ulang, Media Session API, dan pintasan keyboard
 - Panduan lengkap deploy di Termux Android & Termux:Boot: [`scripts/termux/README.md`](scripts/termux/README.md)
 - Instalasi cepat di Termux:
   ```bash

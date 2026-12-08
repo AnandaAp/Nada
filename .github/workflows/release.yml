@@ -278,7 +278,7 @@ jobs:
             - **Public Certificate**: `Nada-PublicCert.cer`
             - **Checksums**: `SHA256SUMS.txt`
 
-            > **Windows SmartScreen note**: Because this open-source release is not signed with a paid EV certificate, Windows SmartScreen may show *"Windows protected your PC"* on first run. Click **More info â†’ Run anyway** (or verify against `SHA256SUMS.txt`).
+            > **Windows SmartScreen note**: Because this open-source release is not signed with a paid EV certificate, Windows SmartScreen may show *"Windows protected your PC"* on first run. Click **More info -> Run anyway** (or verify against `SHA256SUMS.txt`).
           files: |
             release-extra/*.exe
             release-extra/Nada-*-windows-portable.zip

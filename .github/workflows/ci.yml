@@ -101,10 +101,12 @@ jobs:
 
       - name: Build deployable WASM Web-UI bundle
         working-directory: crates/nada-web
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: none
         run: trunk build --release
 
       - name: Upload Web-UI WASM dist artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nada-web-dist
           path: crates/nada-web/dist

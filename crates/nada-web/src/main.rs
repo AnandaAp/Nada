@@ -1021,9 +1021,9 @@ fn App() -> impl IntoView {
                             </button>
                         </div>
                         <Show when=move || buffering.get()>
-                            <div class="video-buffering-pill">
-                                <span class="brand-dot"/>
-                                "Memuat video"
+                            <div class="video-buffering-overlay" role="status" aria-live="polite">
+                                <span class="video-spinner" aria-hidden="true"></span>
+                                <span>{move || if video_stalled.get() { "Buffering..." } else { "Memuat video..." }}</span>
                             </div>
                         </Show>
                         <video

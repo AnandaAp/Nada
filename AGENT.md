@@ -106,9 +106,10 @@ In thin-client mode, `DesktopBackend` (`src-tauri/src/remote.rs`) maps the same 
 
 ### 5. Verification & Testing Protocol
 
-All changes must be verified through GitHub Actions only. Do **not** run local `cargo build` / `test` / `check` / `run` on this development computer, and never treat local Rust output as acceptance evidence. Keep the repository free of a local `target/` build cache.
+All code changes must be verified through GitHub Actions only. Markdown-only changes are exempt (see below). Do **not** run local `cargo build` / `test` / `check` / `run` on this development computer, and never treat local Rust output as acceptance evidence. Keep the repository free of a local `target/` build cache.
 
-- **CI-only verification**: [.github/workflows/ci.yml](.github/workflows/ci.yml) triggers on `workflow_call`, `workflow_dispatch`, `push` to `main`/`feat/**`, and `pull_request` to `main`. Push the change or open a PR to `main`, or dispatch the workflow manually. Because `paths-ignore` skips `**.md` and `docs/**`, a docs-only change must be dispatched with `gh workflow run ci.yml --ref <branch>` (or `--ref main` after merge).
+- **CI-only verification (code changes)**: [.github/workflows/ci.yml](.github/workflows/ci.yml) triggers on `workflow_call`, `workflow_dispatch`, `push` to `main`/`feat/**`, and `pull_request` to `main`. Push the change or open a PR to `main` so CI runs; `workflow_dispatch` remains available to manually verify code when needed.
+- **Markdown-only changes are exempt**: `README.md`, `AGENT.md`, and `docs/**` changes do not require a GitHub Actions run. `paths-ignore` deliberately skips `**.md` and `docs/**`, so CI is intentionally not triggered for them.
 - **Required jobs**: All three must pass for the exact commit:
   - `Test & Verify (Windows Desktop + Server)`: `cargo test -p nada-core -p nada-server -p nada` and `cargo check --release -p nada -p nada-server`
   - `Test & Verify (Linux/Termux Server)`: `cargo test -p nada-core -p nada-server` and `cargo check --release -p nada-server`
@@ -216,9 +217,10 @@ Dalam mode thin client, `DesktopBackend` (`src-tauri/src/remote.rs`) memetakan o
 
 ### 5. Protokol Verifikasi & Pengujian
 
-Semua perubahan wajib diverifikasi hanya melalui GitHub Actions. **Jangan** menjalankan `cargo build` / `test` / `check` / `run` secara lokal di komputer pengembangan ini, dan jangan pernah menganggap output Rust lokal sebagai bukti penerimaan. Jaga repositori bebas dari cache build `target/` lokal.
+Semua perubahan kode wajib diverifikasi hanya melalui GitHub Actions. Perubahan khusus markdown dikecualikan (lihat di bawah). **Jangan** menjalankan `cargo build` / `test` / `check` / `run` secara lokal di komputer pengembangan ini, dan jangan pernah menganggap output Rust lokal sebagai bukti penerimaan. Jaga repositori bebas dari cache build `target/` lokal.
 
-- **Verifikasi hanya lewat CI**: [.github/workflows/ci.yml](.github/workflows/ci.yml) dipicu oleh `workflow_call`, `workflow_dispatch`, `push` ke `main`/`feat/**`, dan `pull_request` ke `main`. Push perubahan atau buka PR ke `main`, atau dispatch workflow secara manual. Karena `paths-ignore` mengabaikan `**.md` dan `docs/**`, perubahan khusus dokumen harus di-dispatch dengan `gh workflow run ci.yml --ref <branch>` (atau `--ref main` setelah merge).
+- **Verifikasi hanya lewat CI (perubahan kode)**: [.github/workflows/ci.yml](.github/workflows/ci.yml) dipicu oleh `workflow_call`, `workflow_dispatch`, `push` ke `main`/`feat/**`, dan `pull_request` ke `main`. Push perubahan atau buka PR ke `main` agar CI berjalan; `workflow_dispatch` tetap tersedia untuk memverifikasi kode secara manual bila diperlukan.
+- **Perubahan khusus markdown dikecualikan**: perubahan pada `README.md`, `AGENT.md`, dan `docs/**` tidak memerlukan run GitHub Actions. `paths-ignore` sengaja mengabaikan `**.md` dan `docs/**`, sehingga CI memang tidak dipicu untuk perubahan tersebut.
 - **Job wajib**: Ketiganya harus lulus untuk commit yang tepat:
   - `Test & Verify (Windows Desktop + Server)`: `cargo test -p nada-core -p nada-server -p nada` dan `cargo check --release -p nada -p nada-server`
   - `Test & Verify (Linux/Termux Server)`: `cargo test -p nada-core -p nada-server` dan `cargo check --release -p nada-server`

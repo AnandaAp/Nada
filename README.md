@@ -138,12 +138,12 @@ cargo test -p nada-core -p nada-server -p nada
 
 The test suite currently covers shared domain/queue logic, UI formatting, proxy range handling, HTTP mock behavior, cache lifecycle, callback transport, and RustyPipe security helpers.
 
-**Verification policy:** changes are accepted only when the GitHub Actions run for the exact commit is green. Local `cargo` output is not acceptance evidence.
+**Verification policy:** code changes are accepted only when the GitHub Actions run for the exact commit is green. Local `cargo` output is not acceptance evidence. Markdown-only changes are exempt from CI verification.
 
 - Do **not** run local `cargo build` / `test` / `check` / `run` on the development computer for verification.
 - All three CI jobs must pass with `0 failed`: `Test & Verify (Windows Desktop + Server)`, `Test & Verify (Linux/Termux Server)`, and `Build & Verify (Rust WASM Web-UI)`.
 - Inspect the run for a commit with `gh run list --commit <sha>` (or `gh run list --workflow=ci.yml`), then `gh run view <run-id>`.
-- `.github/workflows/ci.yml` ignores `**.md` and `docs/**`, so a docs-only change does not auto-trigger CI. After pushing, dispatch it manually with `gh workflow run ci.yml --ref <branch>` (or `--ref main` after merge), then find and inspect the run.
+- Markdown-only changes (e.g. `README.md`, `AGENT.md`, `docs/**`) do not need a GitHub Actions run. `.github/workflows/ci.yml` deliberately uses `paths-ignore` for `**.md` and `docs/**`, so CI is intentionally not triggered for them.
 - Keep the working tree free of a local `target/` build cache.
 
 ### CI and releases
@@ -326,12 +326,12 @@ cargo test -p nada-core -p nada-server -p nada
 
 Cakupan test mencakup logika domain/antrean bersama, format UI, penanganan range proksi, perilaku mock HTTP, siklus cache, transport callback, dan helper keamanan RustyPipe.
 
-**Kebijakan verifikasi:** perubahan hanya diterima jika run GitHub Actions untuk commit yang tepat berstatus hijau. Output `cargo` lokal bukan bukti penerimaan.
+**Kebijakan verifikasi:** perubahan kode hanya diterima jika run GitHub Actions untuk commit yang tepat berstatus hijau. Output `cargo` lokal bukan bukti penerimaan. Perubahan khusus markdown dikecualikan dari verifikasi CI.
 
 - **Jangan** menjalankan `cargo build` / `test` / `check` / `run` secara lokal di komputer pengembangan untuk verifikasi.
 - Ketiga job CI wajib lulus dengan `0 failed`: `Test & Verify (Windows Desktop + Server)`, `Test & Verify (Linux/Termux Server)`, dan `Build & Verify (Rust WASM Web-UI)`.
 - Periksa run untuk sebuah commit dengan `gh run list --commit <sha>` (atau `gh run list --workflow=ci.yml`), lalu `gh run view <run-id>`.
-- `.github/workflows/ci.yml` mengabaikan `**.md` dan `docs/**`, sehingga perubahan khusus dokumen tidak memicu CI otomatis. Setelah push, dispatch manual dengan `gh workflow run ci.yml --ref <branch>` (atau `--ref main` setelah merge), lalu cari dan periksa run-nya.
+- Perubahan khusus markdown (mis. `README.md`, `AGENT.md`, `docs/**`) tidak memerlukan run GitHub Actions. `.github/workflows/ci.yml` sengaja memakai `paths-ignore` untuk `**.md` dan `docs/**`, sehingga CI memang tidak dipicu untuk perubahan tersebut.
 - Jaga working tree bebas dari cache build `target/` lokal.
 
 ### Rilis

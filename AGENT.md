@@ -121,6 +121,20 @@ All code changes must be verified through GitHub Actions only. Markdown-only cha
 
 ---
 
+### 6. Release Notes Updates
+
+When a GitHub release is already published and later commits land on `main`, update the release description by appending a short post-release section; never replace the existing body.
+
+- **Trigger**: use this when asked to update a published release description (for example after commits landed post-tag), or when an existing release must reflect later work.
+- **Preserve and append**: keep the existing release body, asset list, and notes intact. Append rather than replace, using a section titled `Post-release updates (after <tag>)`. Edit with `gh release edit <tag> --notes-file <file>` and verify with `gh release view <tag>`.
+- **Determine the cutoff**: resolve the tag commit/date with `git rev-parse <tag>^{commit}` and the release `publishedAt`; summarize only commits after it (`git log <tag>..main`).
+- **Include only meaningful `feat`/`fix` changes** that affect users or behavior.
+- **Exclude** markdown/docs-only changes, CI, tests, chore/dependency plumbing, and style-only commits; add no comments or noise.
+- **State the binary caveat**: post-tag changes are **not included in the released binaries** for that tag.
+- Keep the section short and factual; no marketing filler.
+
+---
+
 <a name="bahasa-indonesia"></a>
 ## Bahasa Indonesia
 
@@ -229,6 +243,20 @@ Semua perubahan kode wajib diverifikasi hanya melalui GitHub Actions. Perubahan 
 - **Kriteria lolos**: Run CI untuk commit tersebut melaporkan `0 failed` pada ketiga job.
 - **Pemeriksaan kebersihan**: Pastikan `git status --porcelain` hanya memuat berkas yang memang dimaksudkan untuk diubah, tanpa artefak liar atau cache `target/` lokal.
 - **Sinkronisasi dokumentasi saat bump version**: Setiap kali melakukan bump version, selalu review `README.md` dan `AGENT.md` lalu perbarui seperlunya jika ada perubahan baru pada rilis/perubahan terbaru.
+
+---
+
+### 6. Pembaruan Catatan Rilis
+
+Saat sebuah rilis GitHub sudah dipublikasikan dan commit baru masuk ke `main`, perbarui deskripsi rilis dengan menambahkan bagian pasca-rilis yang singkat; jangan pernah mengganti isi yang sudah ada.
+
+- **Pemicu**: gunakan aturan ini saat diminta memperbarui deskripsi rilis yang sudah dipublikasikan (misalnya setelah commit masuk pasca-tag), atau saat rilis yang ada perlu mencerminkan pekerjaan setelahnya.
+- **Pertahankan dan tambahkan**: jaga isi rilis, daftar aset, dan catatan yang ada tetap utuh. Tambahkan, jangan ganti, dengan bagian berjudul `Pembaruan pasca-rilis (setelah <tag>)`. Edit dengan `gh release edit <tag> --notes-file <file>` dan verifikasi dengan `gh release view <tag>`.
+- **Tentukan batas**: tentukan commit/tanggal tag dengan `git rev-parse <tag>^{commit}` dan `publishedAt` rilis; ringkas hanya commit setelahnya (`git log <tag>..main`).
+- **Sertakan hanya perubahan `feat`/`fix` yang bermakna** dan memengaruhi pengguna atau perilaku.
+- **Kecualikan** perubahan khusus markdown/dokumen, CI, test, chore/dependency, dan commit gaya saja; tanpa komentar atau noise.
+- **Nyatakan catatan biner**: perubahan pasca-tag **tidak termasuk dalam biner rilis** untuk tag tersebut.
+- Jaga bagian tetap singkat dan faktual; tanpa bahasa pemasaran.
 
 ---
 

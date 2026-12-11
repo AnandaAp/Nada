@@ -40,12 +40,12 @@ Autonomous agents must **NEVER** violate the following five core invariants unde
 #### Invariant 2: Zero External Binary Policy
 - **NO Companion Sidecars**: Strictly prohibited from adding helper sidecar executables such as `rustypipe-botguard.exe`, `yt-dlp.exe`, or `ffmpeg.exe`.
 - **NO Bundled Runtimes**: Neither Node.js, Deno, nor Python runtimes may be packaged into the release distribution.
-- **Pure Native Stack**: UI, media decoding, scraping, stream caching, and BotGuard/cipher execution must run natively via Rust crates (`eframe`/`egui`, `rodio`/`symphonia`/`rust_h264`, `rquickjs` and Windows `wry` WebView2 host, `rustypipe`, `tokio`, `tiny_http`, `reqwest` with `rustls-tls`).
+- **Pure Native Stack**: UI, media decoding, scraping, stream caching, and BotGuard/cipher execution must run natively via Rust crates (`eframe`/`egui`, `rodio`/`symphonia`/`rust_h264`, `rquickjs` plus the Windows `wry` WebView2 host as the preferred JS engine with a QuickJS fallback, `rustypipe`, `tokio`, `tiny_http`, `reqwest` with `rustls-tls`).
 
 #### Invariant 3: Continuous Stream-Caching Proxy Protocols
 - **Elimination of the 1:04 Cutoff**: Direct unsegmented YouTube CDN connections drop around 1:04 due to upstream throttling and missing Proof-of-Origin tokens.
-- **Local Proxy Architecture**: `src-tauri/src/proxy.rs` (`StreamProxy`) runs an internal Tokio TCP HTTP server bound to `127.0.0.1:0` (4 Tokio worker threads, `MAX_CONCURRENT_CONNECTIONS = 128`).
-- **Authenticated Stream Resolution & Range Buffering**: `src-tauri/src/streams.rs` resolves streams via `BgEngine` (or `ClientType::Ios` fallback in `src-tauri/src/lib.rs`), and `download_worker` in `proxy.rs` streams ranges sequentially to an ephemeral disk cache (`%LOCALAPPDATA%/com.anand.nada/stream_cache/`).
+- **Local Proxy Architecture**: `crates/nada-server/src/proxy.rs` (`StreamProxy`) runs an internal Tokio TCP HTTP server bound to `127.0.0.1:0` (4 Tokio worker threads, `MAX_CONCURRENT_CONNECTIONS = 128`).
+- **Authenticated Stream Resolution & Range Buffering**: `crates/nada-server/src/streams.rs` resolves streams via `BgEngine` through the client ladder (`VISIONOS` first on non-Windows, then `WebRemix`, `Mweb`, `Ios`), with the `ClientType::Ios` fallback in `Backend::streams` (`crates/nada-server/src/lib.rs`). `download_worker` in `proxy.rs` streams ranges sequentially to an ephemeral disk cache (`%LOCALAPPDATA%/com.anand.nada/stream_cache/`, overridable via `NADA_STORAGE_DIR` / `NADA_CACHE_DIR`) and retries once without the `pot=` parameter after an upstream `403`.
 - **Synchronized Range Serving**: `CacheRangeReader` serves `206 Partial Content` responses to `HttpRangeSource` (`src-tauri/src/media.rs`) using `Condvar` / `tokio::sync::watch` notifications when reads catch up to the active download.
 - **Ephemerality**: Active cache files are bounded by LRU eviction (`MAX_DOWNLOADED_LRU = 10`), and `stream_cache` is wiped on application launch (`Backend::init`).
 
@@ -69,18 +69,21 @@ Autonomous agents must **NEVER** violate the following five core invariants unde
 
 | Path | Layer / Module | Primary Responsibility |
 |---|---|---|
-| `crates/nada-core/src/` | Shared Domain | Shared DTOs (`Track`, `HomeSection`, `StreamsResponse`), `QueueState`, `MediaSourcePlan`, `VideoQualityPref`, cover host allowlist. |
-| `crates/nada-server/src/lib.rs` | Backend & Axum Server | `Backend` (`RustyPipe`, `StreamProxy`, `BgEngine`), Axum HTTP routes (`/health`, `/api/*`, `/s/{token}`, `/api/cover`), static SPA serving. |
+| `crates/nada-core/src/` | Shared Domain | Shared DTOs (`Track`, `HomeSection`, `StreamsResponse`, `HealthResponse`, `ApiError`), `QueueState`, `VideoQualityPref`, `RepeatMode`, `SearchTab`, stream URL relativization (`relativize_streams`), cover host allowlist. |
+| `crates/nada-server/src/lib.rs` | Backend & Server Core | `Backend` (`RustyPipe`, `StreamProxy`, `BgEngine`), storage/cache directory resolution (`NADA_STORAGE_DIR`, `NADA_CACHE_DIR`), and the `ClientType::Ios` stream fallback. |
+| `crates/nada-server/src/http.rs` | HTTP API | Axum router/handlers (`/health`, `/api/*`, `/s/{token}`, `/api/cover`), optional Bearer auth for `/api/*`, CORS, cover-host allowlist, and static SPA serving. |
+| `crates/nada-server/src/main.rs` | Standalone Server Entry | Env-driven binary (`NADA_BIND`, `NADA_WORKERS`, `NADA_AUTH_TOKEN`, `NADA_WEB_DIR`) that serves the Axum app for Linux/Termux or remote use. |
 | `crates/nada-server/src/proxy.rs` | Streaming Proxy | Local Tokio HTTP server (`127.0.0.1:0`), `download_worker`, `CacheRangeReader`, ephemeral `.tmp` LRU cache (`MAX_DOWNLOADED_LRU = 10`). |
 | `crates/nada-server/src/streams.rs` | Stream Resolver | Candidate extraction, signature cipher parsing, `poToken` attachment, proxy registration. |
 | `crates/nada-server/src/bg_engine.rs` | BotGuard & JS Engine | `BgEngine`, authenticated `CallbackBridge` (`tiny_http`), `QuickJsHost` (`rquickjs`), `WebView2JsHost` (`wry`), `base.js` deobfuscator patching. |
-| `crates/nada-web/src/` | Rust WASM Web-UI | Leptos 0.7 CSR Web-UI (`main.rs`, `api.rs`, `browser.rs`, `storage.rs`, `icons.rs`) + `style.css` (iLaras v2.0 + Glisse Liquid Glass). |
+| `crates/nada-web/src/` | Rust WASM Web-UI | Leptos 0.7 CSR Web-UI (`main.rs`, `api.rs`, `browser.rs`, `storage.rs`, `icons.rs`) + `style.css` (iLaras v2.0 + Glisse Liquid Glass). `MediaSourcePlan` (audio-only / muxed / split DASH selection) is defined in `main.rs`. |
 | `src-tauri/src/main.rs` | Binary Entry | Windows GUI subsystem attribute (`windows_subsystem = "windows"` in release) and call to `nada::run()`. |
-| `src-tauri/src/lib.rs` | Desktop Host | `DesktopBackend` (in-process `nada-server` or `NADA_SERVER_URL` thin client), `eframe::run_native` viewport setup, `tray-icon`, single-instance wake listener. |
-| `src-tauri/src/ui.rs` | Native Desktop UI | `NadaApp` (`eframe::App`), iLaras v2.0 + Glisse Liquid Glass rendering, search/home/queue, inline video stage, PiP viewport, shortcuts. |
+| `src-tauri/src/lib.rs` | Desktop Host | `run()` entry, `eframe::run_native` viewport setup (fixed 430 px width, borderless, transparent), `tray-icon` menu, close-to-tray handling, run-at-startup, single-instance wake listener. |
+| `src-tauri/src/remote.rs` | Desktop Backend Facade | `DesktopBackend` (in-process `nada-server` by default, or `NADA_SERVER_URL` thin client with optional `NADA_AUTH_TOKEN`), `RemoteBackend` calling `/api/*`, stream URL resolution. |
+| `src-tauri/src/ui.rs` | Native Desktop UI | `NadaApp` (`eframe::App`), iLaras v2.0 + Glisse Liquid Glass rendering, search/home/collections, queue drawer with Autoplay, quality selector, inline video stage, PiP and fullscreen viewports, keyboard shortcuts, close dialog. |
 | `src-tauri/src/media.rs` | Media Playback Engine | `MediaEngine`, `HttpRangeSource`, `rodio` + `symphonia` audio playback, `rust_h264` video decoding, `AudioClock` sync. |
 | `src-tauri/build.rs` | Build Script | Resolves `NADA_JNN_KEY` (env or `.env`) and embeds PE icons on Windows (`winres`). |
-| `Cargo.toml` | Workspace Manifest | 4-member workspace (`nada-core`, `nada-server`, `nada-web`, `src-tauri`), `rustypipe` pinned to `github.com/AnandaAp/rustypipe` (`rev = 71712e4`), release profile (`opt-level = "s"`, `lto = true`, `strip = true`). |
+| `Cargo.toml` | Workspace Manifest | 4-member workspace (`nada-core`, `nada-server`, `nada-web`, `src-tauri`), workspace version `0.3.0`, `rustypipe` pinned to `github.com/AnandaAp/rustypipe` (`rev = 71712e4`), release profile (`opt-level = "s"`, `lto = true`, `strip = true`, `panic = "abort"`, `codegen-units = 1`). |
 | `src-tauri/tests/` | Integration Tests | Proxy E2E (`e2e_proxy.rs`) and `rustypipe` transport tests (`rustypipe_visitor_data.rs`). |
 | `.github/workflows/ci.yml` | GitHub Actions CI | Multi-target CI: Windows Desktop+Server tests/check, Linux/Termux Server tests/check, and WASM Web-UI `trunk build --release` (`CARGO_PROFILE_RELEASE_STRIP=none`). |
 | `.github/workflows/release.yml` | GitHub Actions Release | Runs CI gate, builds & signs Windows binary & NSIS installer, portable zip, WinGet manifests, and `SHA256SUMS.txt`. |
@@ -89,7 +92,7 @@ Autonomous agents must **NEVER** violate the following five core invariants unde
 
 ### 4. Internal Backend Interface (`Backend` & `MediaEngine`)
 
-All UI-to-backend calls execute natively inside Rust (`NadaApp` spawns Tokio tasks via `rt.spawn(...)` and receives `AsyncEvent` messages over `mpsc`):
+`Backend` lives in `crates/nada-server/src/lib.rs` and is re-exported by the desktop crate. All UI-to-backend calls execute natively inside Rust (`NadaApp` spawns Tokio tasks via `rt.spawn(...)` and receives `AsyncEvent` messages over `mpsc`):
 - `Backend::home_section(&self, section: &str) -> Result<HomeSection, String>` (`"community"`, `"releases"`, `"indonesia"`, `"international"`)
 - `Backend::collection_tracks(&self, id: &str, kind: &str) -> Result<Vec<Track>, String>` (`"album"`, `"playlist"`)
 - `Backend::search(&self, query: &str, kind: &str) -> Result<Vec<Track>, String>` (`"tracks"`, `"videos"`)
@@ -97,19 +100,23 @@ All UI-to-backend calls execute natively inside Rust (`NadaApp` spawns Tokio tas
 - `Backend::radio(&self, video_id: &str) -> Result<Vec<Track>, String>`
 - `MediaEngine::{play, set_paused, seek, set_volume, stop, snapshot}`: Asynchronous command channel + shared `MediaSnapshot` for UI rendering.
 
+In thin-client mode, `DesktopBackend` (`src-tauri/src/remote.rs`) maps the same operations to `GET /api/home`, `/api/collection`, `/api/search`, `/api/streams`, and `/api/radio` on the configured `NADA_SERVER_URL`, sending `Authorization: Bearer <NADA_AUTH_TOKEN>` when a token is set.
+
 ---
 
 ### 5. Verification & Testing Protocol
 
-Before committing or proposing any change, an AI agent must run and pass:
+All changes must be verified through GitHub Actions only. Do **not** run local `cargo build` / `test` / `check` / `run` on this development computer, and never treat local Rust output as acceptance evidence. Keep the repository free of a local `target/` build cache.
 
-```powershell
-cargo test -p nada-core -p nada-server -p nada
-```
-- **Passing Criteria**: All unit and integration tests pass with `0 failed`.
-- **GitHub Actions CI Testing (Recommended for Remote / Cross-Platform Verification)**: To test `cargo` (`cargo test` and `cargo check --release` on `windows-latest`), you can trigger [.github/workflows/ci.yml](.github/workflows/ci.yml) directly by pushing a branch / opening a Pull Request targeting `main` (note: `paths-ignore` skips `**.md` and `docs/**`), then observe the final result via `gh run list --workflow=ci.yml` / `gh run watch` / `gh run view`.
-- **Cleanliness Check**: Verify `git status --porcelain` contains only intended edits and no stray artifacts.
-- **Version Bump Documentation Sync**: Every time the version is bumped, review `README.md` and `AGENT.md` and update them accordingly if the latest changes introduce new features, UI flows, shortcuts, or architectural updates.
+- **CI-only verification**: [.github/workflows/ci.yml](.github/workflows/ci.yml) triggers on `workflow_call`, `workflow_dispatch`, `push` to `main`/`feat/**`, and `pull_request` to `main`. Push the change or open a PR to `main`, or dispatch the workflow manually. Because `paths-ignore` skips `**.md` and `docs/**`, a docs-only change must be dispatched with `gh workflow run ci.yml --ref <branch>` (or `--ref main` after merge).
+- **Required jobs**: All three must pass for the exact commit:
+  - `Test & Verify (Windows Desktop + Server)`: `cargo test -p nada-core -p nada-server -p nada` and `cargo check --release -p nada -p nada-server`
+  - `Test & Verify (Linux/Termux Server)`: `cargo test -p nada-core -p nada-server` and `cargo check --release -p nada-server`
+  - `Build & Verify (Rust WASM Web-UI)`: `cargo check` for `wasm32-unknown-unknown` and `trunk build --release`
+- **Checking results**: `gh run list --commit <sha>` (or `gh run list --workflow=ci.yml`), then `gh run view <run-id>`.
+- **Passing criteria**: The CI run for the commit reports `0 failed` across all three jobs.
+- **Cleanliness check**: Verify `git status --porcelain` contains only intended edits, with no stray artifacts or local `target/` cache.
+- **Version bump documentation sync**: Every time the version is bumped, review `README.md` and `AGENT.md` and update them accordingly if the latest changes introduce new features, UI flows, shortcuts, or architectural updates.
 
 ---
 
@@ -143,12 +150,12 @@ AI Agent **DILARANG KERAS** melanggar kelima invarian inti berikut dalam situasi
 #### Invarian 2: Kebijakan Bebas Biner Eksternal (Zero External Binary Policy)
 - **TANPA Sidecar Tambahan**: Dilarang menambahkan biner pendamping seperti `rustypipe-botguard.exe`, `yt-dlp.exe`, atau `ffmpeg.exe`.
 - **TANPA Runtime Eksternal**: Tidak boleh membundel runtime Node.js, Deno, maupun Python ke dalam distribusi rilis.
-- **Eksekusi Native Murni**: Seluruh UI, dekode media, scraping, proksi streaming, dan eksekusi BotGuard/cipher dijalankan murni oleh crate Rust (`eframe`/`egui`, `rodio`/`symphonia`/`rust_h264`, `rquickjs` serta host WebView2 Windows via `wry`, `rustypipe`, `tokio`, `tiny_http`, `reqwest` dengan `rustls-tls`).
+- **Eksekusi Native Murni**: Seluruh UI, dekode media, scraping, proksi streaming, dan eksekusi BotGuard/cipher dijalankan murni oleh crate Rust (`eframe`/`egui`, `rodio`/`symphonia`/`rust_h264`, `rquickjs` serta host WebView2 Windows via `wry` sebagai mesin JS utama dengan fallback QuickJS, `rustypipe`, `tokio`, `tiny_http`, `reqwest` dengan `rustls-tls`).
 
 #### Invarian 3: Protokol Proksi Caching Streaming Kontinu
 - **Mengatasi Pemutusan 1:04**: Koneksi langsung tanpa segmentasi ke CDN YouTube terputus sekitar menit 1:04 akibat throttling upstream dan ketiadaan token Proof-of-Origin.
-- **Arsitektur Proksi Lokal**: `src-tauri/src/proxy.rs` (`StreamProxy`) menjalankan server TCP HTTP internal berbasis Tokio pada `127.0.0.1:0` (4 worker thread Tokio, `MAX_CONCURRENT_CONNECTIONS = 128`).
-- **Resolusi Stream & Buffering Disk Sementara**: `src-tauri/src/streams.rs` me-resolve stream via `BgEngine` (atau fallback `ClientType::Ios` di `src-tauri/src/lib.rs`), lalu `download_worker` menulis potongan range berurutan ke `%LOCALAPPDATA%/com.anand.nada/stream_cache/`.
+- **Arsitektur Proksi Lokal**: `crates/nada-server/src/proxy.rs` (`StreamProxy`) menjalankan server TCP HTTP internal berbasis Tokio pada `127.0.0.1:0` (4 worker thread Tokio, `MAX_CONCURRENT_CONNECTIONS = 128`).
+- **Resolusi Stream & Buffering Disk Sementara**: `crates/nada-server/src/streams.rs` me-resolve stream via `BgEngine` melalui rangkaian klien (`VISIONOS` lebih dulu di non-Windows, lalu `WebRemix`, `Mweb`, `Ios`), dengan fallback `ClientType::Ios` di `Backend::streams` (`crates/nada-server/src/lib.rs`). `download_worker` di `proxy.rs` menulis potongan range berurutan ke cache disk sementara (`%LOCALAPPDATA%/com.anand.nada/stream_cache/`, dapat diganti lewat `NADA_STORAGE_DIR` / `NADA_CACHE_DIR`) dan melakukan satu retry tanpa parameter `pot=` setelah `403` upstream.
 - **Sinkronisasi Range**: `CacheRangeReader` melayani permintaan `206 Partial Content` untuk `HttpRangeSource` (`src-tauri/src/media.rs`) menggunakan `Condvar` / `tokio::sync::watch` saat pembacaan menyusul proses unduhan.
 - **Pembersihan Cache**: Berkas cache aktif dibatasi LRU (`MAX_DOWNLOADED_LRU = 10`), dan folder `stream_cache` dibersihkan otomatis saat aplikasi dimulai (`Backend::init`).
 
@@ -172,18 +179,21 @@ AI Agent **DILARANG KERAS** melanggar kelima invarian inti berikut dalam situasi
 
 | Berkas | Lapisan / Modul | Tanggung Jawab Utama |
 |---|---|---|
-| `crates/nada-core/src/` | Domain Bersama | DTO bersama (`Track`, `HomeSection`, `StreamsResponse`), `QueueState`, `MediaSourcePlan`, `VideoQualityPref`, allowlist host cover. |
-| `crates/nada-server/src/lib.rs` | Backend & Server Axum | `Backend` (`RustyPipe`, `StreamProxy`, `BgEngine`), endpoint HTTP Axum (`/health`, `/api/*`, `/s/{token}`, `/api/cover`), penyajian SPA statis. |
+| `crates/nada-core/src/` | Domain Bersama | DTO bersama (`Track`, `HomeSection`, `StreamsResponse`, `HealthResponse`, `ApiError`), `QueueState`, `VideoQualityPref`, `RepeatMode`, `SearchTab`, relativisasi URL stream (`relativize_streams`), allowlist host cover. |
+| `crates/nada-server/src/lib.rs` | Inti Backend & Server | `Backend` (`RustyPipe`, `StreamProxy`, `BgEngine`), resolusi direktori storage/cache (`NADA_STORAGE_DIR`, `NADA_CACHE_DIR`), dan fallback stream `ClientType::Ios`. |
+| `crates/nada-server/src/http.rs` | HTTP API | Router/handler Axum (`/health`, `/api/*`, `/s/{token}`, `/api/cover`), auth Bearer opsional untuk `/api/*`, CORS, allowlist host cover, dan penyajian SPA statis. |
+| `crates/nada-server/src/main.rs` | Entry Server Standalone | Biner berbasis env (`NADA_BIND`, `NADA_WORKERS`, `NADA_AUTH_TOKEN`, `NADA_WEB_DIR`) yang menyajikan aplikasi Axum untuk Linux/Termux atau penggunaan remote. |
 | `crates/nada-server/src/proxy.rs` | Proksi Streaming | Server HTTP Tokio lokal (`127.0.0.1:0`), `download_worker`, `CacheRangeReader`, cache sementara LRU (`MAX_DOWNLOADED_LRU = 10`). |
 | `crates/nada-server/src/streams.rs` | Resolver Stream | Ekstraksi kandidat stream, parsing cipher tanda tangan, penyematan `poToken`, registrasi URL proksi. |
 | `crates/nada-server/src/bg_engine.rs` | Mesin BotGuard & JS | `BgEngine`, `CallbackBridge` terautentikasi (`tiny_http`), `QuickJsHost` (`rquickjs`), `WebView2JsHost` (`wry`), patching `base.js`. |
-| `crates/nada-web/src/` | Web-UI Rust WASM | Web-UI Leptos 0.7 CSR (`main.rs`, `api.rs`, `browser.rs`, `storage.rs`, `icons.rs`) + `style.css` (iLaras v2.0 + Glisse Liquid Glass). |
+| `crates/nada-web/src/` | Web-UI Rust WASM | Web-UI Leptos 0.7 CSR (`main.rs`, `api.rs`, `browser.rs`, `storage.rs`, `icons.rs`) + `style.css` (iLaras v2.0 + Glisse Liquid Glass). `MediaSourcePlan` (pemilihan audio-only / muxed / DASH terpisah) didefinisikan di `main.rs`. |
 | `src-tauri/src/main.rs` | Titik Masuk Biner | Atribut `windows_subsystem = "windows"` pada rilis dan pemanggilan `nada::run()`. |
-| `src-tauri/src/lib.rs` | Host Desktop | `DesktopBackend` (`nada-server` in-process atau thin client via `NADA_SERVER_URL`), konfigurasi viewport `eframe::run_native`, `tray-icon`, listener `wake.port`. |
-| `src-tauri/src/ui.rs` | Antarmuka Native | `NadaApp` (`eframe::App`), token iLaras v2.0 + Glisse, pencarian/beranda/antrean, video stage, PiP viewport, pintasan keyboard. |
+| `src-tauri/src/lib.rs` | Host Desktop | Entry `run()`, konfigurasi viewport `eframe::run_native` (lebar tetap 430 px, borderless, transparan), menu `tray-icon`, perilaku close-to-tray, run-at-startup, listener `wake.port`. |
+| `src-tauri/src/remote.rs` | Fasad Backend Desktop | `DesktopBackend` (`nada-server` in-process secara default, atau thin client `NADA_SERVER_URL` dengan `NADA_AUTH_TOKEN` opsional), `RemoteBackend` yang memanggil `/api/*`, resolusi URL stream. |
+| `src-tauri/src/ui.rs` | Antarmuka Native | `NadaApp` (`eframe::App`), token iLaras v2.0 + Glisse, pencarian/beranda/koleksi, queue drawer dengan Autoplay, pemilih kualitas, video stage inline, viewport PiP dan fullscreen, pintasan keyboard, dialog tutup. |
 | `src-tauri/src/media.rs` | Mesin Pemutaran Media | `MediaEngine`, `HttpRangeSource`, pemutar audio `rodio`/`symphonia`, dekoder video `rust_h264`, sinkronisasi `AudioClock`. |
 | `src-tauri/build.rs` | Skrip Build | Resolusi `NADA_JNN_KEY` (env atau `.env`) serta penyematan ikon PE Windows (`winres`). |
-| `Cargo.toml` | Manifes Workspace | Workspace 4 crate (`nada-core`, `nada-server`, `nada-web`, `src-tauri`), `rustypipe` di-pin ke `github.com/AnandaAp/rustypipe` (`rev = 71712e4`), profil rilis (`opt-level = "s"`, `lto = true`, `strip = true`). |
+| `Cargo.toml` | Manifes Workspace | Workspace 4 crate (`nada-core`, `nada-server`, `nada-web`, `src-tauri`), versi workspace `0.3.0`, `rustypipe` di-pin ke `github.com/AnandaAp/rustypipe` (`rev = 71712e4`), profil rilis (`opt-level = "s"`, `lto = true`, `strip = true`, `panic = "abort"`, `codegen-units = 1`). |
 | `src-tauri/tests/` | Pengujian Integrasi | Pengujian E2E proksi (`e2e_proxy.rs`) dan transport `rustypipe` (`rustypipe_visitor_data.rs`). |
 | `.github/workflows/ci.yml` | GitHub Actions CI | CI multi-target: tes & cek Windows Desktop+Server, Linux/Termux Server, serta WASM Web-UI `trunk build --release` (`CARGO_PROFILE_RELEASE_STRIP=none`). |
 | `.github/workflows/release.yml` | GitHub Actions Release | Menjalankan gerbang CI, membangun & menandatangani biner Windows, installer NSIS, portable zip, manifes WinGet, dan `SHA256SUMS.txt`. |
@@ -192,7 +202,7 @@ AI Agent **DILARANG KERAS** melanggar kelima invarian inti berikut dalam situasi
 
 ### 4. Antarmuka Backend Internal (`Backend` & `MediaEngine`)
 
-Komunikasi antara UI dan backend berjalan langsung di Rust melalui `Tokio` (`rt.spawn(...)`) dan saluran `mpsc` (`AsyncEvent`):
+`Backend` berada di `crates/nada-server/src/lib.rs` dan di-re-export oleh crate desktop. Komunikasi antara UI dan backend berjalan langsung di Rust melalui `Tokio` (`rt.spawn(...)`) dan saluran `mpsc` (`AsyncEvent`):
 - `Backend::home_section(&self, section: &str)` (`"community"`, `"releases"`, `"indonesia"`, `"international"`)
 - `Backend::collection_tracks(&self, id: &str, kind: &str)` (`"album"`, `"playlist"`)
 - `Backend::search(&self, query: &str, kind: &str)` (`"tracks"`, `"videos"`)
@@ -200,19 +210,23 @@ Komunikasi antara UI dan backend berjalan langsung di Rust melalui `Tokio` (`rt.
 - `Backend::radio(&self, video_id: &str)`
 - `MediaEngine::{play, set_paused, seek, set_volume, stop, snapshot}`: Saluran perintah pemutaran asinkron dan `MediaSnapshot` bersama untuk render UI.
 
+Dalam mode thin client, `DesktopBackend` (`src-tauri/src/remote.rs`) memetakan operasi yang sama ke `GET /api/home`, `/api/collection`, `/api/search`, `/api/streams`, dan `/api/radio` pada `NADA_SERVER_URL`, dengan header `Authorization: Bearer <NADA_AUTH_TOKEN>` bila token diatur.
+
 ---
 
 ### 5. Protokol Verifikasi & Pengujian
 
-Sebelum mengajukan perubahan apa pun, AI agent wajib menjalankan dan meloloskan:
+Semua perubahan wajib diverifikasi hanya melalui GitHub Actions. **Jangan** menjalankan `cargo build` / `test` / `check` / `run` secara lokal di komputer pengembangan ini, dan jangan pernah menganggap output Rust lokal sebagai bukti penerimaan. Jaga repositori bebas dari cache build `target/` lokal.
 
-```powershell
-cargo test -p nada-core -p nada-server -p nada
-```
-- **Kriteria Lolos**: Seluruh unit test dan integration test lulus (`0 failed`).
-- **Pengujian via GitHub Actions CI**: Jika ingin mengetes `cargo` (`cargo test` dan `cargo check --release` di `windows-latest`), bisa langsung gunakan [.github/workflows/ci.yml](.github/workflows/ci.yml) dengan cara push branch / buka Pull Request ke `main` (catatan: `paths-ignore` mengabaikan `**.md` dan `docs/**`), lalu tinggal observe hasil akhirnya lewat `gh run list --workflow=ci.yml` / `gh run watch` / `gh run view`.
-- **Pemeriksaan Kebersihan**: Pastikan `git status --porcelain` hanya memuat berkas yang memang dimaksudkan untuk diubah.
-- **Sinkronisasi Dokumentasi saat Bump Version**: Setiap kali melakukan bump version, selalu review `README.md` dan `AGENT.md` lalu perbarui seperlunya jika ada perubahan baru pada rilis/changes terbaru.
+- **Verifikasi hanya lewat CI**: [.github/workflows/ci.yml](.github/workflows/ci.yml) dipicu oleh `workflow_call`, `workflow_dispatch`, `push` ke `main`/`feat/**`, dan `pull_request` ke `main`. Push perubahan atau buka PR ke `main`, atau dispatch workflow secara manual. Karena `paths-ignore` mengabaikan `**.md` dan `docs/**`, perubahan khusus dokumen harus di-dispatch dengan `gh workflow run ci.yml --ref <branch>` (atau `--ref main` setelah merge).
+- **Job wajib**: Ketiganya harus lulus untuk commit yang tepat:
+  - `Test & Verify (Windows Desktop + Server)`: `cargo test -p nada-core -p nada-server -p nada` dan `cargo check --release -p nada -p nada-server`
+  - `Test & Verify (Linux/Termux Server)`: `cargo test -p nada-core -p nada-server` dan `cargo check --release -p nada-server`
+  - `Build & Verify (Rust WASM Web-UI)`: `cargo check` untuk `wasm32-unknown-unknown` dan `trunk build --release`
+- **Memeriksa hasil**: `gh run list --commit <sha>` (atau `gh run list --workflow=ci.yml`), lalu `gh run view <run-id>`.
+- **Kriteria lolos**: Run CI untuk commit tersebut melaporkan `0 failed` pada ketiga job.
+- **Pemeriksaan kebersihan**: Pastikan `git status --porcelain` hanya memuat berkas yang memang dimaksudkan untuk diubah, tanpa artefak liar atau cache `target/` lokal.
+- **Sinkronisasi dokumentasi saat bump version**: Setiap kali melakukan bump version, selalu review `README.md` dan `AGENT.md` lalu perbarui seperlunya jika ada perubahan baru pada rilis/perubahan terbaru.
 
 ---
 

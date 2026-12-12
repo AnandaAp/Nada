@@ -24,6 +24,8 @@ pub struct HomeItem {
     pub id: String,
     pub name: String,
     pub artist: String,
+    #[serde(default)]
+    pub artist_id: Option<String>,
     pub cover: Option<String>,
     pub kind: String,
     pub duration: Option<u32>,

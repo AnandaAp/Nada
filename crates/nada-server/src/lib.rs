@@ -157,6 +157,7 @@ pub fn parse_community_home(value: &Value) -> Result<Vec<HomeItem>, String> {
                 id: id.to_string(),
                 name,
                 artist: runs_text(card.get("subtitle")),
+                artist_id: None,
                 cover,
                 kind: "playlist".to_string(),
                 duration: None,
@@ -268,6 +269,7 @@ impl Backend {
                         .map(|artist| artist.name.as_str())
                         .collect::<Vec<_>>()
                         .join(", "),
+                    artist_id: album.artists.iter().find_map(|artist| artist.id.clone()),
                     cover: pick_cover(&album.cover),
                     kind: "album".to_string(),
                     duration: None,
@@ -300,11 +302,13 @@ impl Backend {
                     .filter(|track| track.track_type != TrackType::Episode)
                     .take(8)
                     .map(|track| {
+                        let artist_id = track.artists.iter().find_map(|a| a.id.clone());
                         let track = map_track(track, false);
                         HomeItem {
                             id: track.id,
                             name: track.name,
                             artist: track.artist,
+                            artist_id,
                             cover: track.cover,
                             kind: "track".to_string(),
                             duration: track.duration,

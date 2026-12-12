@@ -3999,6 +3999,7 @@ impl NadaApp {
 
         let mut clicked_track_action: Option<(Vec<Track>, usize, bool)> = None;
         let mut clicked_collection: Option<HomeItem> = None;
+        let mut clicked_artist: Option<(Option<String>, String)> = None;
         let mut covers_to_load: Vec<Option<String>> = Vec::new();
 
         for shelf in &self.shelves {
@@ -4166,14 +4167,44 @@ impl NadaApp {
                                 } else {
                                     item.artist.as_str()
                                 };
-                                text_ui.add(
-                                    egui::Label::new(
-                                        RichText::new(sub).size(10.5).color(TEXT_MUTED),
-                                    )
-                                    .truncate(),
-                                );
+                                let artist_clickable =
+                                    !item.artist.is_empty() && item.kind != "playlist";
+                                let mut artist_clicked = false;
+                                if artist_clickable {
+                                    let artist_resp = text_ui.add(
+                                        egui::Label::new(
+                                            RichText::new(sub).size(10.5).color(TEXT_MUTED),
+                                        )
+                                        .truncate()
+                                        .sense(Sense::click()),
+                                    );
+                                    if artist_resp.hovered() {
+                                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                        let r = artist_resp.rect;
+                                        text_ui.painter().line_segment(
+                                            [
+                                                Pos2::new(r.left(), r.bottom() - 1.0),
+                                                Pos2::new(r.right(), r.bottom() - 1.0),
+                                            ],
+                                            Stroke::new(1.0, TEXT_MUTED),
+                                        );
+                                    }
+                                    if artist_resp.clicked() {
+                                        artist_clicked = true;
+                                    }
+                                } else {
+                                    text_ui.add(
+                                        egui::Label::new(
+                                            RichText::new(sub).size(10.5).color(TEXT_MUTED),
+                                        )
+                                        .truncate(),
+                                    );
+                                }
 
-                                if resp.clicked() {
+                                if artist_clicked {
+                                    clicked_artist =
+                                        Some((item.artist_id.clone(), item.artist.clone()));
+                                } else if resp.clicked() {
                                     if item.kind == "track" {
                                         let tracks: Vec<Track> = shelf
                                             .items
@@ -4208,7 +4239,15 @@ impl NadaApp {
         for cov in covers_to_load {
             self.request_cover(&cov, ctx);
         }
-        if let Some((tracks, idx, is_video)) = clicked_track_action {
+        if let Some((artist_id, artist_name)) = clicked_artist {
+            if let Some(id) = artist_id {
+                self.open_artist(&id, &artist_name, ctx.clone());
+            } else {
+                self.search_query = artist_name;
+                self.search_tab = SearchTab::Artists;
+                self.trigger_search(ctx.clone());
+            }
+        } else if let Some((tracks, idx, is_video)) = clicked_track_action {
             let is_vid = is_video || self.search_tab == SearchTab::Videos;
             self.play_single_from_list(tracks, idx, is_vid, ctx);
         } else if let Some(col) = clicked_collection {
@@ -4381,20 +4420,6 @@ impl NadaApp {
     }
 
     fn render_album_view(&mut self, ui: &mut Ui, ctx: &egui::Context, title: &str) {
-        if glisse_button(
-            ui,
-            "album_back_home_btn",
-            "← Beranda",
-            Vec2::new(88.0, 28.0),
-            GlisseVariant::Glass,
-        )
-        .clicked()
-        {
-            self.load_home(ctx.clone());
-            return;
-        }
-        ui.add_space(8.0);
-
         if let Some(album) = self.album_detail.clone() {
             if let Some(url) = album.cover.as_ref().filter(|s| !s.is_empty()) {
                 self.request_cover(&Some(url.clone()), ctx);
@@ -4480,20 +4505,6 @@ impl NadaApp {
     }
 
     fn render_artist_view(&mut self, ui: &mut Ui, ctx: &egui::Context, title: &str) {
-        if glisse_button(
-            ui,
-            "artist_back_home_btn",
-            "← Beranda",
-            Vec2::new(88.0, 28.0),
-            GlisseVariant::Glass,
-        )
-        .clicked()
-        {
-            self.load_home(ctx.clone());
-            return;
-        }
-        ui.add_space(8.0);
-
         let Some(artist) = self.artist_detail.clone() else {
             ui.label(RichText::new(title).strong().size(18.0).color(TEXT_MAIN));
             return;
@@ -4719,19 +4730,6 @@ impl NadaApp {
         collection_title: Option<&str>,
     ) {
         if let Some(title) = collection_title {
-            if glisse_button(
-                ui,
-                "back_home_btn",
-                "← Beranda",
-                Vec2::new(88.0, 28.0),
-                GlisseVariant::Glass,
-            )
-            .clicked()
-            {
-                self.load_home(ctx.clone());
-                return;
-            }
-            ui.add_space(6.0);
             ui.label(RichText::new(title).strong().size(18.0).color(TEXT_MAIN));
             ui.add_space(10.0);
         }

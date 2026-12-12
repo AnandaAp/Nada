@@ -12,6 +12,14 @@
   !define ICON_PATH "src-tauri\icons\icon.ico"
 !endif
 
+!ifndef LICENSE_PATH
+  !define LICENSE_PATH "..\LICENSE"
+!endif
+
+!ifndef PRIVACY_PATH
+  !define PRIVACY_PATH "..\PRIVACY.txt"
+!endif
+
 !ifndef OUT_FILE
   !define OUT_FILE "release-extra\Nada_${VERSION}_x64-setup.exe"
 !endif
@@ -40,6 +48,20 @@ VIAddVersionKey /LANG=1033 "OriginalFilename" "Nada_${VERSION}_x64-setup.exe"
 !define MUI_ABORTWARNING
 
 !insertmacro MUI_PAGE_WELCOME
+
+!define MUI_PAGE_HEADER_TEXT "License Agreement (MIT)"
+!define MUI_PAGE_HEADER_SUBTEXT "Please review the MIT License before installing Nada."
+!define MUI_LICENSEPAGE_TEXT_TOP "Nada Desktop Player is open-source software licensed under the MIT License."
+!define MUI_LICENSEPAGE_TEXT_BOTTOM "If you accept the terms of the MIT License, click I Agree to continue."
+!insertmacro MUI_PAGE_LICENSE "${LICENSE_PATH}"
+
+!define MUI_PAGE_HEADER_TEXT "Privacy Notice"
+!define MUI_PAGE_HEADER_SUBTEXT "How Nada handles your data and local storage."
+!define MUI_LICENSEPAGE_TEXT_TOP "Please review Nada's privacy practices before continuing."
+!define MUI_LICENSEPAGE_TEXT_BOTTOM "Click Next to acknowledge and continue with the installation."
+!define MUI_LICENSEPAGE_BUTTON "&Next >"
+!insertmacro MUI_PAGE_LICENSE "${PRIVACY_PATH}"
+
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\nada.exe"
@@ -61,6 +83,8 @@ Section "Nada Desktop Player" SecMain
   SetOutPath "$INSTDIR"
   File "${EXE_PATH}"
   File "${ICON_PATH}"
+  File "${LICENSE_PATH}"
+  File "${PRIVACY_PATH}"
 
   WriteRegStr HKCU "Software\Nada" "InstallDir" "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -89,6 +113,8 @@ Section "Uninstall"
 
   Delete "$INSTDIR\nada.exe"
   Delete "$INSTDIR\icon.ico"
+  Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\PRIVACY.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 

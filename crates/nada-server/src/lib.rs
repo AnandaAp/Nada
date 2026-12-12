@@ -420,7 +420,7 @@ impl Backend {
             .unauthenticated()
             .lang(Language::En)
             .country(Country::Id)
-            .music_artist(id)
+            .music_artist(id, false)
             .await
             .map_err(|e| e.to_string())?;
         let tracks = artist

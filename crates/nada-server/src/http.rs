@@ -9,8 +9,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use nada_core::{
-    is_allowed_cover_host, relativize_streams, ApiError, HealthResponse, HomeSection,
-    StreamsResponse, Track,
+    is_allowed_cover_host, relativize_streams, AlbumDetail, AlbumSummary, ApiError, ArtistDetail,
+    ArtistSummary, HealthResponse, HomeSection, StreamsResponse, Track,
 };
 use serde::Deserialize;
 use tower_http::cors::{Any, CorsLayer};
@@ -76,7 +76,11 @@ pub fn build_router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/health", get(health))
         .route("/api/home", get(api_home))
         .route("/api/collection", get(api_collection))
+        .route("/api/album", get(api_album))
+        .route("/api/artist", get(api_artist))
         .route("/api/search", get(api_search))
+        .route("/api/search/albums", get(api_search_albums))
+        .route("/api/search/artists", get(api_search_artists))
         .route("/api/streams", get(api_streams))
         .route("/api/radio", get(api_radio))
         .route("/api/cover", get(api_cover))
@@ -136,6 +140,72 @@ async fn api_collection(
     state
         .backend
         .collection_tracks(&q.id, &q.kind)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ApiError { error: e })))
+}
+
+#[derive(Deserialize)]
+struct IdQuery {
+    id: String,
+}
+
+async fn api_album(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<IdQuery>,
+) -> Result<Json<AlbumDetail>, (StatusCode, Json<ApiError>)> {
+    state.check_auth(&headers)?;
+    state
+        .backend
+        .album_detail(&q.id)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ApiError { error: e })))
+}
+
+async fn api_artist(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<IdQuery>,
+) -> Result<Json<ArtistDetail>, (StatusCode, Json<ApiError>)> {
+    state.check_auth(&headers)?;
+    state
+        .backend
+        .artist_detail(&q.id)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ApiError { error: e })))
+}
+
+#[derive(Deserialize)]
+struct TextSearchQuery {
+    q: String,
+}
+
+async fn api_search_albums(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<TextSearchQuery>,
+) -> Result<Json<Vec<AlbumSummary>>, (StatusCode, Json<ApiError>)> {
+    state.check_auth(&headers)?;
+    state
+        .backend
+        .search_albums(&q.q)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ApiError { error: e })))
+}
+
+async fn api_search_artists(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<TextSearchQuery>,
+) -> Result<Json<Vec<ArtistSummary>>, (StatusCode, Json<ApiError>)> {
+    state.check_auth(&headers)?;
+    state
+        .backend
+        .search_artists(&q.q)
         .await
         .map(Json)
         .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ApiError { error: e })))

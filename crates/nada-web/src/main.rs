@@ -2,7 +2,8 @@
 use leptos::html;
 use leptos::prelude::*;
 use nada_core::{
-    format_duration, target_video_height, HomeItem, RepeatMode, SearchTab, StreamsResponse, Track,
+    format_duration, format_subscriber_count, target_video_height, AlbumDetail, AlbumSummary,
+    ArtistDetail, ArtistSummary, HomeItem, RepeatMode, SearchTab, StreamsResponse, Track,
     VideoQualityPref,
 };
 use wasm_bindgen::closure::Closure;
@@ -19,6 +20,8 @@ enum ActiveView {
     Home,
     Search,
     Collection { title: String },
+    Album { title: String },
+    Artist { title: String },
 }
 
 #[derive(Clone)]
@@ -112,6 +115,10 @@ fn App() -> impl IntoView {
     let (search_query, set_search_query) = signal(String::new());
     let (search_tab, set_search_tab) = signal(SearchTab::Tracks);
     let (results, set_results) = signal(Vec::<Track>::new());
+    let (album_results, set_album_results) = signal(Vec::<AlbumSummary>::new());
+    let (artist_results, set_artist_results) = signal(Vec::<ArtistSummary>::new());
+    let (album_detail, set_album_detail) = signal(Option::<AlbumDetail>::None);
+    let (artist_detail, set_artist_detail) = signal(Option::<ArtistDetail>::None);
     let (loading, set_loading) = signal(false);
     let (error_msg, set_error_msg) = signal(Option::<String>::None);
     let (toast_msg, set_toast_msg) = signal(Option::<String>::None);
@@ -500,23 +507,75 @@ fn App() -> impl IntoView {
         }
     };
 
-    let on_search_submit = move |e: ev::SubmitEvent| {
-        e.prevent_default();
+    let run_search = move || {
         let q = search_query.get_untracked();
         if q.trim().is_empty() {
             return;
         }
-        let kind = match search_tab.get_untracked() {
-            SearchTab::Tracks => "tracks",
-            SearchTab::Videos => "videos",
-        };
+        let tab = search_tab.get_untracked();
         let tok = auth_token.get_untracked();
         set_view.set(ActiveView::Search);
         set_loading.set(true);
         set_error_msg.set(None);
         spawn_local(async move {
-            match api::fetch_search(&q, kind, &tok).await {
-                Ok(tracks) => set_results.set(tracks),
+            match tab {
+                SearchTab::Tracks | SearchTab::Videos => {
+                    let kind = if tab == SearchTab::Videos { "videos" } else { "tracks" };
+                    match api::fetch_search(&q, kind, &tok).await {
+                        Ok(tracks) => set_results.set(tracks),
+                        Err(err) => set_error_msg.set(Some(err)),
+                    }
+                }
+                SearchTab::Albums => match api::fetch_search_albums(&q, &tok).await {
+                    Ok(albums) => set_album_results.set(albums),
+                    Err(err) => set_error_msg.set(Some(err)),
+                },
+                SearchTab::Artists => match api::fetch_search_artists(&q, &tok).await {
+                    Ok(artists) => set_artist_results.set(artists),
+                    Err(err) => set_error_msg.set(Some(err)),
+                },
+            }
+            set_loading.set(false);
+        });
+    };
+
+    let on_search_submit = move |e: ev::SubmitEvent| {
+        e.prevent_default();
+        run_search();
+    };
+
+    let open_album = move |id: String, title: String| {
+        let tok = auth_token.get_untracked();
+        set_view.set(ActiveView::Album { title });
+        set_album_detail.set(None);
+        set_results.set(Vec::new());
+        set_loading.set(true);
+        set_error_msg.set(None);
+        spawn_local(async move {
+            match api::fetch_album(&id, &tok).await {
+                Ok(detail) => {
+                    set_results.set(detail.tracks.clone());
+                    set_album_detail.set(Some(detail));
+                }
+                Err(err) => set_error_msg.set(Some(err)),
+            }
+            set_loading.set(false);
+        });
+    };
+
+    let open_artist = move |id: String, title: String| {
+        let tok = auth_token.get_untracked();
+        set_view.set(ActiveView::Artist { title });
+        set_artist_detail.set(None);
+        set_results.set(Vec::new());
+        set_loading.set(true);
+        set_error_msg.set(None);
+        spawn_local(async move {
+            match api::fetch_artist(&id, &tok).await {
+                Ok(detail) => {
+                    set_results.set(detail.tracks.clone());
+                    set_artist_detail.set(Some(detail));
+                }
                 Err(err) => set_error_msg.set(Some(err)),
             }
             set_loading.set(false);
@@ -526,6 +585,10 @@ fn App() -> impl IntoView {
     let open_home_item = move |item: HomeItem| {
         if item.kind == "track" {
             start_track_at(vec![item.into_track()], 0);
+            return;
+        }
+        if item.kind == "album" {
+            open_album(item.id, item.name);
             return;
         }
         let title = item.name.clone();
@@ -839,18 +902,173 @@ fn App() -> impl IntoView {
                                 <div class="tabs">
                                     <button
                                         class=move || if search_tab.get() == SearchTab::Tracks { "btn btn-active" } else { "btn" }
-                                        on:click=move |_| set_search_tab.set(SearchTab::Tracks)
+                                        on:click=move |_| { set_search_tab.set(SearchTab::Tracks); run_search(); }
                                     >
                                         "Lagu"
                                     </button>
                                     <button
                                         class=move || if search_tab.get() == SearchTab::Videos { "btn btn-active" } else { "btn" }
-                                        on:click=move |_| set_search_tab.set(SearchTab::Videos)
+                                        on:click=move |_| { set_search_tab.set(SearchTab::Videos); run_search(); }
                                     >
                                         "Video"
                                     </button>
+                                    <button
+                                        class=move || if search_tab.get() == SearchTab::Albums { "btn btn-active" } else { "btn" }
+                                        on:click=move |_| { set_search_tab.set(SearchTab::Albums); run_search(); }
+                                    >
+                                        "Album"
+                                    </button>
+                                    <button
+                                        class=move || if search_tab.get() == SearchTab::Artists { "btn btn-active" } else { "btn" }
+                                        on:click=move |_| { set_search_tab.set(SearchTab::Artists); run_search(); }
+                                    >
+                                        "Artis"
+                                    </button>
                                 </div>
                             </Show>
+                            {move || {
+                                let show_albums = is_search && search_tab.get() == SearchTab::Albums;
+                                let show_artists = is_search && search_tab.get() == SearchTab::Artists;
+                                if show_albums {
+                                    let list = album_results.get();
+                                    view! {
+                                        <div class="track-list">
+                                            {list.into_iter().map(|album| {
+                                                let cover = api::cover_proxy_url(album.cover.as_deref());
+                                                let id = album.id.clone();
+                                                let name = album.name.clone();
+                                                let meta = match (album.artist.is_empty(), album.year) {
+                                                    (false, Some(y)) => format!("{} • {} • {}", album.album_type, album.artist, y),
+                                                    (false, None) => format!("{} • {}", album.album_type, album.artist),
+                                                    (true, Some(y)) => format!("{} • {}", album.album_type, y),
+                                                    (true, None) => album.album_type.clone(),
+                                                };
+                                                view! {
+                                                    <button
+                                                        class="track-row"
+                                                        on:click=move |_| open_album(id.clone(), name.clone())
+                                                    >
+                                                        <img class="track-thumb" src=cover loading="lazy" alt=album.name.clone() />
+                                                        <div class="track-meta">
+                                                            <div class="card-name">{album.name}</div>
+                                                            <div class="card-artist">{meta}</div>
+                                                        </div>
+                                                    </button>
+                                                }
+                                            }).collect_view()}
+                                        </div>
+                                    }.into_any()
+                                } else if show_artists {
+                                    let list = artist_results.get();
+                                    view! {
+                                        <div class="track-list">
+                                            {list.into_iter().map(|artist| {
+                                                let cover = api::cover_proxy_url(artist.avatar.as_deref());
+                                                let id = artist.id.clone();
+                                                let name = artist.name.clone();
+                                                let sub = artist
+                                                    .subscriber_count
+                                                    .map(format_subscriber_count)
+                                                    .unwrap_or_else(|| "Artis".to_string());
+                                                view! {
+                                                    <button
+                                                        class="track-row"
+                                                        on:click=move |_| open_artist(id.clone(), name.clone())
+                                                    >
+                                                        <img class="track-thumb artist-avatar" src=cover loading="lazy" alt=artist.name.clone() />
+                                                        <div class="track-meta">
+                                                            <div class="card-name">{artist.name}</div>
+                                                            <div class="card-artist">{sub}</div>
+                                                        </div>
+                                                    </button>
+                                                }
+                                            }).collect_view()}
+                                        </div>
+                                    }.into_any()
+                                } else {
+                                    let all = results.get();
+                                    let cur_id = queue_state.get().current_track().map(|t| t.id.clone());
+                                    view! {
+                                        <div class="track-list">
+                                            {all.iter().enumerate().map(|(idx, track)| {
+                                                let cover = api::cover_proxy_url(track.cover.as_deref());
+                                                let all_clone = all.clone();
+                                                let active = cur_id.as_deref() == Some(track.id.as_str());
+                                                let dur_str = track.duration.map(|d| format_duration(d as f64)).unwrap_or_default();
+                                                view! {
+                                                    <button
+                                                        class=if active { "track-row playing" } else { "track-row" }
+                                                        on:click=move |_| start_track_at(all_clone.clone(), idx)
+                                                    >
+                                                        <img class="track-thumb" src=cover loading="lazy" alt=track.name.clone() />
+                                                        <div class="track-meta">
+                                                            <div class="card-name">{track.name.clone()}</div>
+                                                            <div class="card-artist">{track.artist.clone()}</div>
+                                                        </div>
+                                                        <span class="track-dur">{dur_str}</span>
+                                                    </button>
+                                                }
+                                            }).collect_view()}
+                                        </div>
+                                    }.into_any()
+                                }
+                            }}
+                        </div>
+                    }.into_any()
+                }
+                ActiveView::Album { title } => {
+                    view! {
+                        <div>
+                            <div class="shelf-header">
+                                <h2 class="shelf-title">{title}</h2>
+                                <button class="btn" on:click=move |_| set_view.set(ActiveView::Home)>
+                                    "Beranda"
+                                </button>
+                            </div>
+                            {move || album_detail.get().map(|album| {
+                                let cover = api::cover_proxy_url(album.cover.as_deref());
+                                let meta = match album.year {
+                                    Some(y) => format!("{} • {} • {} lagu", album.album_type, y, album.tracks.len()),
+                                    None => format!("{} • {} lagu", album.album_type, album.tracks.len()),
+                                };
+                                let tracks_for_play = album.tracks.clone();
+                                let has_tracks = !tracks_for_play.is_empty();
+                                let aid = album.artist_id.clone();
+                                let aname = album.artist.clone();
+                                view! {
+                                    <div class="detail-hero">
+                                        <img class="detail-cover" src=cover alt=album.name.clone() />
+                                        <div class="detail-info">
+                                            <h3 class="detail-title">{album.name}</h3>
+                                            {if let Some(artist_id) = aid {
+                                                let artist_label = aname.clone();
+                                                view! {
+                                                    <button
+                                                        class="detail-artist-link"
+                                                        on:click=move |_| open_artist(artist_id.clone(), artist_label.clone())
+                                                    >
+                                                        {aname}
+                                                    </button>
+                                                }.into_any()
+                                            } else {
+                                                view! { <div class="card-artist">{aname}</div> }.into_any()
+                                            }}
+                                            <div class="card-artist">{meta}</div>
+                                            <Show when=move || has_tracks>
+                                                <button
+                                                    class="btn btn-accent"
+                                                    on:click={
+                                                        let tp = tracks_for_play.clone();
+                                                        move |_| start_track_at(tp.clone(), 0)
+                                                    }
+                                                >
+                                                    "Putar Semua"
+                                                </button>
+                                            </Show>
+                                        </div>
+                                    </div>
+                                }
+                            })}
                             <div class="track-list">
                                 {move || {
                                     let all = results.get();
@@ -876,6 +1094,122 @@ fn App() -> impl IntoView {
                                     }).collect_view()
                                 }}
                             </div>
+                        </div>
+                    }.into_any()
+                }
+                ActiveView::Artist { title } => {
+                    view! {
+                        <div>
+                            <div class="shelf-header">
+                                <h2 class="shelf-title">{title}</h2>
+                                <button class="btn" on:click=move |_| set_view.set(ActiveView::Home)>
+                                    "Beranda"
+                                </button>
+                            </div>
+                            {move || artist_detail.get().map(|artist| {
+                                let cover = api::cover_proxy_url(artist.header_image.as_deref());
+                                let sub = artist
+                                    .subscriber_count
+                                    .map(format_subscriber_count)
+                                    .unwrap_or_default();
+                                let tracks_for_play = artist.tracks.clone();
+                                let has_tracks = !tracks_for_play.is_empty();
+                                let albums = artist.albums.clone();
+                                let has_albums = !albums.is_empty();
+                                let similar = artist.similar_artists.clone();
+                                let has_similar = !similar.is_empty();
+                                view! {
+                                    <div>
+                                        <div class="detail-hero">
+                                            <img class="detail-cover artist-avatar" src=cover alt=artist.name.clone() />
+                                            <div class="detail-info">
+                                                <h3 class="detail-title">{artist.name}</h3>
+                                                <div class="card-artist">{sub}</div>
+                                                <Show when=move || has_tracks>
+                                                    <button
+                                                        class="btn btn-accent"
+                                                        on:click={
+                                                            let tp = tracks_for_play.clone();
+                                                            move |_| start_track_at(tp.clone(), 0)
+                                                        }
+                                                    >
+                                                        "Putar Populer"
+                                                    </button>
+                                                </Show>
+                                            </div>
+                                        </div>
+                                        {artist.description.map(|d| view! { <p class="detail-desc">{d}</p> })}
+
+                                        <Show when=move || !results.get().is_empty()>
+                                            <h3 class="shelf-title" style="margin: 14px 0 8px;">"Lagu Populer"</h3>
+                                            <div class="track-list">
+                                                {move || {
+                                                    let all = results.get();
+                                                    let cur_id = queue_state.get().current_track().map(|t| t.id.clone());
+                                                    all.iter().enumerate().map(|(idx, track)| {
+                                                        let cover = api::cover_proxy_url(track.cover.as_deref());
+                                                        let all_clone = all.clone();
+                                                        let active = cur_id.as_deref() == Some(track.id.as_str());
+                                                        let dur_str = track.duration.map(|d| format_duration(d as f64)).unwrap_or_default();
+                                                        view! {
+                                                            <button
+                                                                class=if active { "track-row playing" } else { "track-row" }
+                                                                on:click=move |_| start_track_at(all_clone.clone(), idx)
+                                                            >
+                                                                <img class="track-thumb" src=cover loading="lazy" alt=track.name.clone() />
+                                                                <div class="track-meta">
+                                                                    <div class="card-name">{track.name.clone()}</div>
+                                                                    <div class="card-artist">{track.artist.clone()}</div>
+                                                                </div>
+                                                                <span class="track-dur">{dur_str}</span>
+                                                            </button>
+                                                        }
+                                                    }).collect_view()
+                                                }}
+                                            </div>
+                                        </Show>
+
+                                        <Show when=move || has_albums>
+                                            <h3 class="shelf-title" style="margin: 18px 0 8px;">"Album & Single"</h3>
+                                            <div class="shelf-grid">
+                                                {albums.iter().map(|al| {
+                                                    let cover = api::cover_proxy_url(al.cover.as_deref());
+                                                    let id = al.id.clone();
+                                                    let name = al.name.clone();
+                                                    let sub = match al.year {
+                                                        Some(y) => format!("{} • {}", al.album_type, y),
+                                                        None => al.album_type.clone(),
+                                                    };
+                                                    view! {
+                                                        <button class="card" on:click=move |_| open_album(id.clone(), name.clone())>
+                                                            <img class="card-cover" src=cover loading="lazy" alt=al.name.clone() />
+                                                            <div class="card-name">{al.name.clone()}</div>
+                                                            <div class="card-artist">{sub}</div>
+                                                        </button>
+                                                    }
+                                                }).collect_view()}
+                                            </div>
+                                        </Show>
+
+                                        <Show when=move || has_similar>
+                                            <h3 class="shelf-title" style="margin: 18px 0 8px;">"Artis Serupa"</h3>
+                                            <div class="shelf-grid">
+                                                {similar.iter().map(|sim| {
+                                                    let cover = api::cover_proxy_url(sim.avatar.as_deref());
+                                                    let id = sim.id.clone();
+                                                    let name = sim.name.clone();
+                                                    view! {
+                                                        <button class="card" on:click=move |_| open_artist(id.clone(), name.clone())>
+                                                            <img class="card-cover artist-avatar" src=cover loading="lazy" alt=sim.name.clone() />
+                                                            <div class="card-name">{sim.name.clone()}</div>
+                                                        </button>
+                                                    }
+                                                }).collect_view()}
+                                            </div>
+                                        </Show>
+                                    </div>
+                                }
+                            })}
                         </div>
                     }.into_any()
                 }

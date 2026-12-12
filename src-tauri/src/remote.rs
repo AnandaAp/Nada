@@ -2,7 +2,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nada_core::{HomeSection, StreamsResponse, Track};
+use nada_core::{
+    AlbumDetail, AlbumSummary, ArtistDetail, ArtistSummary, HomeSection, StreamsResponse, Track,
+};
 use nada_server::Backend;
 
 pub struct RemoteBackend {
@@ -114,6 +116,34 @@ impl DesktopBackend {
         match self {
             Self::Local(b) => b.search(query, kind).await,
             Self::Remote(r) => r.get_json("/api/search", &[("q", query), ("kind", kind)]).await,
+        }
+    }
+
+    pub async fn search_albums(&self, query: &str) -> Result<Vec<AlbumSummary>, String> {
+        match self {
+            Self::Local(b) => b.search_albums(query).await,
+            Self::Remote(r) => r.get_json("/api/search/albums", &[("q", query)]).await,
+        }
+    }
+
+    pub async fn search_artists(&self, query: &str) -> Result<Vec<ArtistSummary>, String> {
+        match self {
+            Self::Local(b) => b.search_artists(query).await,
+            Self::Remote(r) => r.get_json("/api/search/artists", &[("q", query)]).await,
+        }
+    }
+
+    pub async fn album_detail(&self, id: &str) -> Result<AlbumDetail, String> {
+        match self {
+            Self::Local(b) => b.album_detail(id).await,
+            Self::Remote(r) => r.get_json("/api/album", &[("id", id)]).await,
+        }
+    }
+
+    pub async fn artist_detail(&self, id: &str) -> Result<ArtistDetail, String> {
+        match self {
+            Self::Local(b) => b.artist_detail(id).await,
+            Self::Remote(r) => r.get_json("/api/artist", &[("id", id)]).await,
         }
     }
 

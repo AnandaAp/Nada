@@ -77,6 +77,59 @@ pub struct ApiError {
     pub error: String,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ArtistSummary {
+    pub id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub subscriber_count: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct AlbumSummary {
+    pub id: String,
+    pub name: String,
+    pub artist: String,
+    pub artist_id: Option<String>,
+    pub cover: Option<String>,
+    pub year: Option<u16>,
+    pub album_type: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ArtistDetail {
+    pub id: String,
+    pub name: String,
+    pub header_image: Option<String>,
+    pub description: Option<String>,
+    pub subscriber_count: Option<u64>,
+    pub tracks: Vec<Track>,
+    pub albums: Vec<AlbumSummary>,
+    pub similar_artists: Vec<ArtistSummary>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct AlbumDetail {
+    pub id: String,
+    pub name: String,
+    pub artist: String,
+    pub artist_id: Option<String>,
+    pub cover: Option<String>,
+    pub year: Option<u16>,
+    pub album_type: String,
+    pub tracks: Vec<Track>,
+}
+
+pub fn format_subscriber_count(count: u64) -> String {
+    if count >= 1_000_000 {
+        format!("{:.1} jt subscriber", count as f64 / 1_000_000.0)
+    } else if count >= 1_000 {
+        format!("{:.1} rb subscriber", count as f64 / 1_000.0)
+    } else {
+        format!("{count} subscriber")
+    }
+}
+
 // ============================================================================
 // Playback Preferences & Modes
 // ============================================================================
@@ -134,6 +187,8 @@ pub enum SearchTab {
     #[default]
     Tracks,
     Videos,
+    Albums,
+    Artists,
 }
 
 // ============================================================================

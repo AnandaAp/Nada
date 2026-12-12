@@ -1,5 +1,8 @@
 use gloo_net::http::Request;
-use nada_core::{HomeSection, StreamsResponse, Track};
+use nada_core::{
+    AlbumDetail, AlbumSummary, ApiError, ArtistDetail, ArtistSummary, HomeSection,
+    StreamsResponse, Track,
+};
 
 const AUTH_STORAGE_KEY: &str = "nada_auth_token";
 
@@ -108,6 +111,38 @@ pub async fn fetch_collection(id: &str, kind: &str, token: &str) -> Result<Vec<T
         .as_string()
         .unwrap_or_default();
     let url = format!("/api/collection?id={eid}&kind={kind}");
+    get_json(&url, token).await
+}
+
+pub async fn fetch_search_albums(query: &str, token: &str) -> Result<Vec<AlbumSummary>, String> {
+    let q = js_sys::encode_uri_component(query)
+        .as_string()
+        .unwrap_or_default();
+    let url = format!("/api/search/albums?q={q}");
+    get_json(&url, token).await
+}
+
+pub async fn fetch_search_artists(query: &str, token: &str) -> Result<Vec<ArtistSummary>, String> {
+    let q = js_sys::encode_uri_component(query)
+        .as_string()
+        .unwrap_or_default();
+    let url = format!("/api/search/artists?q={q}");
+    get_json(&url, token).await
+}
+
+pub async fn fetch_album(id: &str, token: &str) -> Result<AlbumDetail, String> {
+    let eid = js_sys::encode_uri_component(id)
+        .as_string()
+        .unwrap_or_default();
+    let url = format!("/api/album?id={eid}");
+    get_json(&url, token).await
+}
+
+pub async fn fetch_artist(id: &str, token: &str) -> Result<ArtistDetail, String> {
+    let eid = js_sys::encode_uri_component(id)
+        .as_string()
+        .unwrap_or_default();
+    let url = format!("/api/artist?id={eid}");
     get_json(&url, token).await
 }
 

@@ -945,7 +945,6 @@ enum AsyncEvent {
     },
     AutoAdvanceError(String),
     AutoplayFetched {
-        seed_id: String,
         res: Result<Vec<Track>, String>,
     },
 }
@@ -1692,7 +1691,7 @@ impl NadaApp {
         let ctx_cl = ctx.clone();
         self.rt.spawn(async move {
             let res = backend.radio(&seed).await;
-            let _ = tx.send(AsyncEvent::AutoplayFetched { seed_id: seed, res });
+            let _ = tx.send(AsyncEvent::AutoplayFetched { res });
             ctx_cl.request_repaint();
         });
     }
@@ -2183,7 +2182,7 @@ impl NadaApp {
                 AsyncEvent::AutoAdvanceError(msg) => {
                     self.show_toast(msg);
                 }
-                AsyncEvent::AutoplayFetched { seed_id: _, res } => {
+                AsyncEvent::AutoplayFetched { res } => {
                     self.autoplay_fetching = false;
                     if self.autoplay_queue.is_empty() {
                         match res {
@@ -2883,7 +2882,6 @@ impl NadaApp {
 
         let tex_opt = self.video_tex.clone();
         let is_playing = snap.playing;
-        let is_loading = snap.loading;
         let is_loading = snap.loading;
         let dur = self.effective_duration(snap);
         let cur = self.seeking_val.unwrap_or(snap.position_secs).clamp(0.0, dur.max(0.0));

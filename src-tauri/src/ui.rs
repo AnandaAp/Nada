@@ -4468,7 +4468,7 @@ impl NadaApp {
                 return;
             }
             if play_all && !self.results.is_empty() {
-                self.play_from_list(self.results.clone(), 0, ctx.clone());
+                self.play_single_from_list(self.results.clone(), 0, false, ctx);
             }
             ui.add_space(12.0);
         } else {
@@ -4547,7 +4547,7 @@ impl NadaApp {
         });
 
         if play_all && !self.results.is_empty() {
-            self.play_from_list(self.results.clone(), 0, ctx.clone());
+            self.play_single_from_list(self.results.clone(), 0, false, ctx);
         }
 
         if let Some(desc) = artist.description.as_ref().filter(|d| !d.trim().is_empty()) {

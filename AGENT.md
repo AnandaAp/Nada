@@ -63,7 +63,7 @@ Autonomous agents must **NEVER** violate the following five core invariants unde
   - Gamelan brass & status accents: `ACCENT_BRASS` (`#d97706`), `ACCENT_GOLD` (`#f59e0b`), `GLASS_TERRACOTTA` (`#d65a38`), `STATUS_JADE` (`#10b981`)
   - Premultiplied liquid glass tokens (`GLASS_BASE`, `GLASS_HOVER`, `GLASS_EDGE`, `GLASS_RIM_LIGHT`) & 5-layer `paint_floating_glass` chrome
   - Pure vector iconography (`IconKind` / `icons.rs`) — never place raw Unicode symbols (`▶`, `✕`) inside buttons; use measured vector icon + label centering (`glisse_icon_text_button`)
-  - Fluid Apple-style motion: `90ms` tactile press shrink, `180ms–240ms` cubic ease-out panels/pills, `340ms` shared-component Artist hero transition (`SharedArtistHero`), and `1.45s` diagonal video skeleton/buffering shimmer (`paint_video_skeleton`)
+  - Fluid Apple-style motion: `90ms` tactile press shrink, `180ms–240ms` cubic ease-out panels/pills, `340ms` shared-component Artist hero transition (`SharedHero`), and `1.45s` diagonal video skeleton/buffering shimmer (`paint_video_skeleton`)
   - Typography: Native Windows `Segoe UI` (loaded via `configure_visuals`, with system CJK/Arabic & `egui` fallbacks) and matching system sans-serif + tabular monospace timestamps on Web.
 
 ---
@@ -83,7 +83,7 @@ Autonomous agents must **NEVER** violate the following five core invariants unde
 | `src-tauri/src/main.rs` | Binary Entry | Windows GUI subsystem attribute (`windows_subsystem = "windows"` in release) and call to `nada::run()`. |
 | `src-tauri/src/lib.rs` | Desktop Host | `run()` entry, `eframe::run_native` viewport setup (fixed 430 px width, borderless, transparent), `tray-icon` menu, close-to-tray handling, run-at-startup, single-instance wake listener. |
 | `src-tauri/src/remote.rs` | Desktop Backend Facade | `DesktopBackend` (in-process `nada-server` by default, or `NADA_SERVER_URL` thin client with optional `NADA_AUTH_TOKEN`), `RemoteBackend` calling `/api/*`, stream URL resolution. |
-| `src-tauri/src/ui.rs` | Native Desktop UI | Canonical `NadaApp` (`eframe::App`), iLaras v2.0 + Glisse Liquid Glass rendering, 4-tab search (`Lagu\|Video\|Album\|Artis`) morphing into contextual Back button (`NavEntry` history), Album & Artist detail views with `SharedArtistHero` transition, collapsible header, sliding queue drawer with Autoplay, adaptive quality selector, `paint_video_skeleton` shimmer, inline/PiP/2-row fullscreen video HUDs, keyboard shortcuts, close dialog. |
+| `src-tauri/src/ui.rs` | Native Desktop UI | Canonical `NadaApp` (`eframe::App`), iLaras v2.0 + Glisse Liquid Glass rendering, 4-tab search (`Lagu\|Video\|Album\|Artis`) morphing into contextual Back button (`NavEntry` history), Album & Artist detail views with `SharedHero` transition, collapsible header, sliding queue drawer with Autoplay, adaptive quality selector, `paint_video_skeleton` shimmer, inline/PiP/2-row fullscreen video HUDs, keyboard shortcuts, close dialog. |
 | `docs/DESIGN_SYSTEM.md` | Cross-Platform Design System | Authoritative 3-layer token table (Rust `egui` ↔ Web CSS `:root`), typography/radii scale, 19-icon vector spec, component state matrices, motion choreography, and Desktop-to-Web parity checklist. |
 | `src-tauri/src/media.rs` | Media Playback Engine | `MediaEngine`, `HttpRangeSource`, `rodio` + `symphonia` audio playback, `rust_h264` video decoding, `AudioClock` sync. |
 | `src-tauri/build.rs` | Build Script | Resolves `NADA_JNN_KEY` (env or `.env`) and embeds PE icons on Windows (`winres`). |
@@ -196,7 +196,7 @@ AI Agent **DILARANG KERAS** melanggar kelima invarian inti berikut dalam situasi
   - Aksen kuningan gamelan & status: `ACCENT_BRASS` (`#d97706`), `ACCENT_GOLD` (`#f59e0b`), `GLASS_TERRACOTTA` (`#d65a38`), `STATUS_JADE` (`#10b981`)
   - Token liquid glass premultiplied (`GLASS_BASE`, `GLASS_HOVER`, `GLASS_EDGE`, `GLASS_RIM_LIGHT`) & resep 5-lapis `paint_floating_glass`
   - Ikonografi vektor murni (`IconKind` / `icons.rs`) — dilarang memakai simbol Unicode mentah (`▶`, `✕`) di dalam tombol; gunakan ikon vektor terukur (`glisse_icon_text_button`)
-  - Gerak halus bergaya Apple: tekan taktil `90ms`, panel/pill *cubic ease-out* `180ms–240ms`, transisi *shared-component* Artis `340ms` (`SharedArtistHero`), serta *skeleton/buffering shimmer* diagonal `1.45s` (`paint_video_skeleton`)
+  - Gerak halus bergaya Apple: tekan taktil `90ms`, panel/pill *cubic ease-out* `180ms–240ms`, transisi *shared-component* Artis `340ms` (`SharedHero`), serta *skeleton/buffering shimmer* diagonal `1.45s` (`paint_video_skeleton`)
   - Tipografi: Font sistem Windows `Segoe UI` (dengan fallback CJK/Arab & font bawaan `egui`) serta sans-serif sistem + timestamp monospace tabular yang selaras di Web.
 
 ---
@@ -216,7 +216,7 @@ AI Agent **DILARANG KERAS** melanggar kelima invarian inti berikut dalam situasi
 | `src-tauri/src/main.rs` | Titik Masuk Biner | Atribut `windows_subsystem = "windows"` pada rilis dan pemanggilan `nada::run()`. |
 | `src-tauri/src/lib.rs` | Host Desktop | Entry `run()`, konfigurasi viewport `eframe::run_native` (lebar tetap 430 px, borderless, transparan), menu `tray-icon`, perilaku close-to-tray, run-at-startup, listener `wake.port`. |
 | `src-tauri/src/remote.rs` | Fasad Backend Desktop | `DesktopBackend` (`nada-server` in-process secara default, atau thin client `NADA_SERVER_URL` dengan `NADA_AUTH_TOKEN` opsional), `RemoteBackend` yang memanggil `/api/*`, resolusi URL stream. |
-| `src-tauri/src/ui.rs` | Antarmuka Native | `NadaApp` kanonis (`eframe::App`), token iLaras v2.0 + Glisse, pencarian 4-tab (`Lagu\|Video\|Album\|Artis`) yang berubah menjadi tombol Kembali kontekstual (`NavEntry`), halaman detail Album & Artis dengan transisi `SharedArtistHero`, header *auto-collapse*, queue drawer *slide-in* dengan Autoplay, pemilih kualitas adaptif, `paint_video_skeleton` shimmer, HUD video inline/PiP/fullscreen 2-baris, pintasan keyboard, dialog tutup. |
+| `src-tauri/src/ui.rs` | Antarmuka Native | `NadaApp` kanonis (`eframe::App`), token iLaras v2.0 + Glisse, pencarian 4-tab (`Lagu\|Video\|Album\|Artis`) yang berubah menjadi tombol Kembali kontekstual (`NavEntry`), halaman detail Album & Artis dengan transisi `SharedHero`, header *auto-collapse*, queue drawer *slide-in* dengan Autoplay, pemilih kualitas adaptif, `paint_video_skeleton` shimmer, HUD video inline/PiP/fullscreen 2-baris, pintasan keyboard, dialog tutup. |
 | `docs/DESIGN_SYSTEM.md` | Sistem Desain Lintas Platform | Spesifikasi kanonis token 3-lapis (Rust `egui` ↔ CSS `:root`), skala tipografi/radius, 19 ikon vektor, matriks state komponen, koreografi animasi, dan checklist paritas Desktop-ke-Web. |
 | `src-tauri/src/media.rs` | Mesin Pemutaran Media | `MediaEngine`, `HttpRangeSource`, pemutar audio `rodio`/`symphonia`, dekoder video `rust_h264`, sinkronisasi `AudioClock`. |
 | `src-tauri/build.rs` | Skrip Build | Resolusi `NADA_JNN_KEY` (env atau `.env`) serta penyematan ikon PE Windows (`winres`). |

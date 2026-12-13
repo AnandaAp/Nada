@@ -50,6 +50,7 @@ pub enum IconKind {
     Minimize,
     Home,
     Refresh,
+    Back,
     Prev,
     Play,
     Pause,
@@ -66,13 +67,39 @@ pub enum IconKind {
     VolumeMuted,
 }
 
+/// Eased 0..1 fade-in progress for a texture, measured from the first time it is painted.
+/// Keeps cover/avatar changes from popping in abruptly (revisits stay fully opaque).
+fn image_fade_alpha(ctx: &egui::Context, tex_id: egui::TextureId) -> f32 {
+    let now = ctx.input(|i| i.time);
+    let key = Id::new(("img_fade_seen", tex_id));
+    let first = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(key, || now));
+    let t = ((now - first) / 0.28).clamp(0.0, 1.0) as f32;
+    if t < 1.0 {
+        ctx.request_repaint_after(Duration::from_millis(16));
+    }
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// Eased progress (0..1) and "still flying" flag for a forward shared-element transition.
+fn hero_progress(hero: &Option<SharedHero>) -> (f32, bool) {
+    match hero {
+        Some(h) => {
+            let raw_t = (h.started_at.elapsed().as_secs_f32() / 0.34).clamp(0.0, 1.0);
+            (1.0 - (1.0 - raw_t).powi(3), raw_t < 1.0)
+        }
+        None => (1.0, false),
+    }
+}
+
 fn paint_rounded_image(
     painter: &egui::Painter,
     rect: Rect,
     tex_id: egui::TextureId,
     radius: u8,
 ) {
-    paint_rounded_image_tinted(painter, rect, tex_id, radius, Color32::WHITE);
+    let a = image_fade_alpha(painter.ctx(), tex_id);
+    let tint = Color32::from_white_alpha((a * 255.0).round() as u8);
+    paint_rounded_image_tinted(painter, rect, tex_id, radius, tint);
 }
 
 fn paint_rounded_image_tinted(
@@ -185,6 +212,30 @@ fn paint_video_skeleton(
     ctx.request_repaint_after(Duration::from_millis(16));
 }
 
+/// Material "refresh" circular arrow; `rot` (radians) spins the whole glyph for hover/click motion.
+fn paint_refresh_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Color32, rot: f32) {
+    let s = size * 0.5;
+    let stroke = Stroke::new((size * 0.115).clamp(1.4, 2.2), color);
+    let r = s * 0.66;
+    let start_ang: f32 = -0.55;
+    let sweep: f32 = 5.15;
+    let steps = 22usize;
+    let pts: Vec<Pos2> = (0..=steps)
+        .map(|i| {
+            let a = rot + start_ang - sweep * (i as f32 / steps as f32);
+            Pos2::new(center.x + r * a.cos(), center.y + r * a.sin())
+        })
+        .collect();
+    painter.add(Shape::line(pts, stroke));
+    let tip_a = rot + start_ang;
+    let tip = Pos2::new(center.x + r * tip_a.cos(), center.y + r * tip_a.sin());
+    let head = s * 0.34;
+    let (sn, cs) = rot.sin_cos();
+    let rotv = |v: Vec2| Vec2::new(v.x * cs - v.y * sn, v.x * sn + v.y * cs);
+    painter.line_segment([tip, tip + rotv(Vec2::new(-head, 0.0))], stroke);
+    painter.line_segment([tip, tip + rotv(Vec2::new(0.0, -head))], stroke);
+}
+
 fn paint_icon(
     ui: &Ui,
     painter: &egui::Painter,
@@ -240,23 +291,21 @@ fn paint_icon(
             ];
             painter.add(Shape::line(pts, stroke));
         }
-        IconKind::Refresh => {
-            // Material Symbols Rounded "refresh" circular arrow (Apache-2.0)
-            let r = s * 0.66;
-            let start_ang: f32 = -0.55;
-            let sweep: f32 = 5.15;
-            let steps = 22usize;
-            let pts: Vec<Pos2> = (0..=steps)
-                .map(|i| {
-                    let a = start_ang - sweep * (i as f32 / steps as f32);
-                    Pos2::new(center.x + r * a.cos(), center.y + r * a.sin())
-                })
-                .collect();
-            painter.add(Shape::line(pts, stroke));
-            let tip = Pos2::new(center.x + r * start_ang.cos(), center.y + r * start_ang.sin());
-            let head = s * 0.34;
-            painter.line_segment([tip, Pos2::new(tip.x - head, tip.y)], stroke);
-            painter.line_segment([tip, Pos2::new(tip.x, tip.y - head)], stroke);
+        IconKind::Refresh => paint_refresh_icon(painter, center, size, color, 0.0),
+        IconKind::Back => {
+            // Arrow-left: shaft + chevron head
+            painter.line_segment(
+                [Pos2::new(center.x + s * 0.64, center.y), Pos2::new(center.x - s * 0.62, center.y)],
+                stroke,
+            );
+            painter.line_segment(
+                [Pos2::new(center.x - s * 0.62, center.y), Pos2::new(center.x - s * 0.06, center.y - s * 0.56)],
+                stroke,
+            );
+            painter.line_segment(
+                [Pos2::new(center.x - s * 0.62, center.y), Pos2::new(center.x - s * 0.06, center.y + s * 0.56)],
+                stroke,
+            );
         }
         IconKind::Play => {
             // Optically centered right-pointing triangle
@@ -613,12 +662,12 @@ fn paint_glisse_chrome(
     id_salt: impl std::hash::Hash + std::fmt::Debug,
     size: Vec2,
     variant: GlisseVariant,
-) -> (Rect, Color32, egui::Response) {
+) -> (Rect, Color32, egui::Response, f32, f32) {
     let id = ui.make_persistent_id(id_salt);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
 
     if !ui.is_rect_visible(rect) {
-        return (rect, TEXT_MAIN, response);
+        return (rect, TEXT_MAIN, response, 0.0, 0.0);
     }
 
     if response.hovered() {
@@ -735,7 +784,7 @@ fn paint_glisse_chrome(
         }
     }
 
-    (draw_rect, fg, response)
+    (draw_rect, fg, response, hover_t, press_t)
 }
 
 // ============================================================================
@@ -757,7 +806,7 @@ pub fn glisse_button(
     size: Vec2,
     variant: GlisseVariant,
 ) -> egui::Response {
-    let (draw_rect, fg, response) = paint_glisse_chrome(ui, id_salt, size, variant);
+    let (draw_rect, fg, response, _, _) = paint_glisse_chrome(ui, id_salt, size, variant);
     if ui.is_rect_visible(draw_rect) {
         ui.painter().text(
             draw_rect.center(),
@@ -778,7 +827,7 @@ pub fn glisse_icon_text_button(
     size: Vec2,
     variant: GlisseVariant,
 ) -> egui::Response {
-    let (draw_rect, fg, response) = paint_glisse_chrome(ui, id_salt, size, variant);
+    let (draw_rect, fg, response, _, _) = paint_glisse_chrome(ui, id_salt, size, variant);
     if ui.is_rect_visible(draw_rect) {
         let font = FontId::proportional(12.0);
         let galley = ui.painter().layout_no_wrap(label.to_string(), font, fg);
@@ -811,10 +860,44 @@ pub fn glisse_icon_button(
     size: Vec2,
     variant: GlisseVariant,
 ) -> egui::Response {
-    let (draw_rect, fg, response) = paint_glisse_chrome(ui, id_salt, size, variant);
+    let (draw_rect, fg, response, hover_t, press_t) =
+        paint_glisse_chrome(ui, id_salt, size, variant);
     if ui.is_rect_visible(draw_rect) {
-        let icon_sz = (size.x.min(size.y) * 0.44).clamp(11.0, 18.0);
-        paint_icon(ui, ui.painter(), draw_rect.center(), icon_sz, icon, fg);
+        let base_sz = (size.x.min(size.y) * 0.44).clamp(11.0, 18.0);
+        let center = draw_rect.center();
+        match icon {
+            IconKind::Refresh => {
+                // Spin once on click (eased), tilt gently on hover, tuck in on press
+                let now = ui.input(|i| i.time);
+                let spin_id = response.id.with("refresh_spin");
+                if response.clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(spin_id, now));
+                }
+                let mut spin = 0.0f32;
+                if let Some(t0) = ui.ctx().data(|d| d.get_temp::<f64>(spin_id)) {
+                    let p = ((now - t0) / 0.6).clamp(0.0, 1.0) as f32;
+                    if p < 1.0 {
+                        ui.ctx().request_repaint_after(Duration::from_millis(16));
+                    }
+                    spin = (1.0 - (1.0 - p).powi(3)) * std::f32::consts::TAU;
+                }
+                let sz = base_sz * (1.0 + 0.10 * hover_t - 0.12 * press_t);
+                paint_refresh_icon(
+                    ui.painter(),
+                    center,
+                    sz,
+                    fg,
+                    spin + hover_t * 0.5 - press_t * 0.35,
+                );
+            }
+            IconKind::Home => {
+                // Lift + pop on hover, settle on press
+                let sz = base_sz * (1.0 + 0.14 * hover_t - 0.14 * press_t);
+                let lift = Vec2::new(0.0, -0.9 * hover_t + 0.6 * press_t);
+                paint_icon(ui, ui.painter(), center + lift, sz, icon, fg);
+            }
+            _ => paint_icon(ui, ui.painter(), center, base_sz, icon, fg),
+        }
     }
     response
 }
@@ -938,17 +1021,59 @@ enum ActiveView {
 }
 
 #[derive(Clone)]
-struct NavEntry {
-    view: ActiveView,
-    results: Vec<Track>,
+enum DetailReload {
+    Collection { id: String, kind: String },
+    Album { id: String },
+    Artist { id: String },
 }
 
 #[derive(Clone)]
-struct SharedArtistHero {
+struct NavEntry {
+    view: ActiveView,
+    results: Vec<Track>,
+    hero: Option<SharedHero>,
+    album_detail: Option<AlbumDetail>,
+    artist_detail: Option<ArtistDetail>,
+    reload: Option<DetailReload>,
+}
+
+/// Shared-element transition source (artist avatar / album cover) captured on click.
+#[derive(Clone)]
+struct SharedHero {
     source_rect: Rect,
     source_radius: f32,
     avatar_url: Option<String>,
     name: String,
+    started_at: Instant,
+}
+
+impl SharedHero {
+    fn new(source_rect: Rect, source_radius: f32, url: Option<String>, name: &str) -> Self {
+        Self {
+            source_rect,
+            source_radius,
+            avatar_url: url,
+            name: name.to_string(),
+            started_at: Instant::now(),
+        }
+    }
+}
+
+/// Where the hero image landed on the detail screen (used to fly back on "Kembali").
+#[derive(Clone)]
+struct HeroTarget {
+    rect: Rect,
+    radius: f32,
+    url: Option<String>,
+}
+
+#[derive(Clone)]
+struct BackHero {
+    from: Rect,
+    to: Rect,
+    from_radius: f32,
+    to_radius: f32,
+    url: Option<String>,
     started_at: Instant,
 }
 
@@ -1130,7 +1255,10 @@ pub struct NadaApp {
     // Navigation & data state
     view: ActiveView,
     nav_history: Vec<NavEntry>,
-    artist_hero: Option<SharedArtistHero>,
+    shared_hero: Option<SharedHero>,
+    hero_target: Option<HeroTarget>,
+    back_hero: Option<BackHero>,
+    detail_reload: Option<DetailReload>,
     view_id: u64,
     search_query: String,
     search_tab: SearchTab,
@@ -1425,7 +1553,10 @@ impl NadaApp {
             has_tray,
             view: ActiveView::Home,
             nav_history: Vec::new(),
-            artist_hero: None,
+            shared_hero: None,
+            hero_target: None,
+            back_hero: None,
+            detail_reload: None,
             view_id: 1,
             search_query: String::new(),
             search_tab: SearchTab::Tracks,
@@ -1637,11 +1768,29 @@ impl NadaApp {
         self.nav_history.push(NavEntry {
             view: self.view.clone(),
             results: self.results.clone(),
+            hero: self.shared_hero.clone(),
+            album_detail: self.album_detail.clone(),
+            artist_detail: self.artist_detail.clone(),
+            reload: self.detail_reload.clone(),
         });
     }
 
     fn go_back(&mut self, ctx: &egui::Context) {
-        self.artist_hero = None;
+        // Reverse shared-element flight: detail hero image -> its origin in the previous screen
+        if matches!(self.view, ActiveView::Album { .. } | ActiveView::Artist { .. }) {
+            if let (Some(hero), Some(t)) = (self.shared_hero.as_ref(), self.hero_target.as_ref()) {
+                self.back_hero = Some(BackHero {
+                    from: t.rect,
+                    to: hero.source_rect,
+                    from_radius: t.radius,
+                    to_radius: hero.source_radius,
+                    url: t.url.clone().or_else(|| hero.avatar_url.clone()),
+                    started_at: Instant::now(),
+                });
+            }
+        }
+        self.shared_hero = None;
+        self.hero_target = None;
         self.status_text = None;
         self.header_collapsed = false;
         self.view_anim_at = Instant::now();
@@ -1649,15 +1798,50 @@ impl NadaApp {
         if let Some(prev) = self.nav_history.pop() {
             self.view = prev.view;
             self.results = prev.results;
+            self.shared_hero = prev.hero;
+            self.album_detail = prev.album_detail;
+            self.artist_detail = prev.artist_detail;
+            self.detail_reload = prev.reload;
         } else {
             self.load_home(ctx.clone());
         }
     }
 
+    /// Re-fetch the currently open Album / Artist / Collection screen in place (no navigation).
+    fn reload_detail(&mut self, ctx: &egui::Context) {
+        let Some(reload) = self.detail_reload.clone() else {
+            return;
+        };
+        self.view_id = self.view_id.wrapping_add(1);
+        let vid = self.view_id;
+        self.status_text = Some("Memuat ulang…".to_string());
+        let backend = self.backend.clone();
+        let tx = self.ev_tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            match reload {
+                DetailReload::Collection { id, kind } => {
+                    let res = backend.collection_tracks(&id, &kind).await;
+                    let _ = tx.send(AsyncEvent::CollectionLoaded { view_id: vid, res });
+                }
+                DetailReload::Album { id } => {
+                    let res = backend.album_detail(&id).await;
+                    let _ = tx.send(AsyncEvent::AlbumLoaded { view_id: vid, res });
+                }
+                DetailReload::Artist { id } => {
+                    let res = backend.artist_detail(&id).await;
+                    let _ = tx.send(AsyncEvent::ArtistLoaded { view_id: vid, res });
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
     fn load_home(&mut self, ctx: egui::Context) {
         self.view = ActiveView::Home;
         self.nav_history.clear();
-        self.artist_hero = None;
+        self.shared_hero = None;
+        self.detail_reload = None;
         self.view_id = self.view_id.wrapping_add(1);
         self.header_collapsed = false;
         self.view_anim_at = Instant::now();
@@ -1690,7 +1874,8 @@ impl NadaApp {
         }
         self.view = ActiveView::Search;
         self.nav_history.clear();
-        self.artist_hero = None;
+        self.shared_hero = None;
+        self.detail_reload = None;
         self.view_id = self.view_id.wrapping_add(1);
         self.header_collapsed = false;
         self.view_anim_at = Instant::now();
@@ -1726,19 +1911,28 @@ impl NadaApp {
         });
     }
 
-    fn open_collection(&mut self, item: &HomeItem, ctx: egui::Context) {
+    fn open_collection(
+        &mut self,
+        item: &HomeItem,
+        hero: Option<SharedHero>,
+        ctx: egui::Context,
+    ) {
         if item.kind == "album" {
-            self.open_album(&item.id, &item.name, ctx);
+            self.open_album(&item.id, &item.name, hero, ctx);
             return;
         }
         self.push_nav_history();
-        self.artist_hero = None;
+        self.shared_hero = None;
         let title = item.name.clone();
         let id = item.id.clone();
         let kind = item.kind.clone();
         self.view = ActiveView::Collection {
             title: title.clone(),
         };
+        self.detail_reload = Some(DetailReload::Collection {
+            id: id.clone(),
+            kind: kind.clone(),
+        });
         self.view_id = self.view_id.wrapping_add(1);
         self.header_collapsed = false;
         self.view_anim_at = Instant::now();
@@ -1755,10 +1949,17 @@ impl NadaApp {
         });
     }
 
-    fn open_album(&mut self, id: &str, title: &str, ctx: egui::Context) {
+    fn open_album(
+        &mut self,
+        id: &str,
+        title: &str,
+        hero: Option<SharedHero>,
+        ctx: egui::Context,
+    ) {
         self.push_nav_history();
-        self.artist_hero = None;
+        self.shared_hero = hero;
         let id = id.to_string();
+        self.detail_reload = Some(DetailReload::Album { id: id.clone() });
         self.view = ActiveView::Album {
             title: title.to_string(),
         };
@@ -1783,12 +1984,13 @@ impl NadaApp {
         &mut self,
         id: &str,
         title: &str,
-        hero: Option<SharedArtistHero>,
+        hero: Option<SharedHero>,
         ctx: egui::Context,
     ) {
         self.push_nav_history();
-        self.artist_hero = hero;
+        self.shared_hero = hero;
         let id = id.to_string();
+        self.detail_reload = Some(DetailReload::Artist { id: id.clone() });
         self.view = ActiveView::Artist {
             title: title.to_string(),
         };
@@ -2646,21 +2848,23 @@ impl NadaApp {
 
                     if in_detail {
                         let back_label = match self.nav_history.last().map(|n| &n.view) {
-                            Some(ActiveView::Home) | None => "← Kembali ke Beranda",
-                            Some(ActiveView::Search) => "← Kembali ke Pencarian",
-                            Some(ActiveView::Album { .. }) => "← Kembali ke Album",
-                            Some(ActiveView::Artist { .. }) => "← Kembali ke Artis",
-                            Some(ActiveView::Collection { .. }) => "← Kembali ke Koleksi",
+                            Some(ActiveView::Home) | None => "Kembali ke Beranda",
+                            Some(ActiveView::Search) => "Kembali ke Pencarian",
+                            Some(ActiveView::Album { .. }) => "Kembali ke Album",
+                            Some(ActiveView::Artist { .. }) => "Kembali ke Artis",
+                            Some(ActiveView::Collection { .. }) => "Kembali ke Koleksi",
                         };
+                        let back_w = back_label.chars().count() as f32 * 6.4 + 48.0;
                         let mut do_back = false;
                         ui.scope(|ui| {
                             ui.set_opacity(back_ease.max(0.05));
                             ui.add_space((1.0 - back_ease) * 8.0);
-                            if glisse_button(
+                            if glisse_icon_text_button(
                                 ui,
                                 "header_back_btn",
+                                IconKind::Back,
                                 back_label,
-                                Vec2::new(172.0, 30.0),
+                                Vec2::new(back_w, 30.0),
                                 GlisseVariant::Glass,
                             )
                             .on_hover_text("Kembali ke layar sebelumnya")
@@ -2765,7 +2969,14 @@ impl NadaApp {
                         .on_hover_text("Muat ulang")
                         .clicked()
                         {
-                            if self.view == ActiveView::Search
+                            if matches!(
+                                self.view,
+                                ActiveView::Collection { .. }
+                                    | ActiveView::Album { .. }
+                                    | ActiveView::Artist { .. }
+                            ) {
+                                self.reload_detail(&ctx);
+                            } else if self.view == ActiveView::Search
                                 && !self.search_query.trim().is_empty()
                             {
                                 self.trigger_search(ctx.clone());
@@ -4143,7 +4354,7 @@ impl NadaApp {
         ui.add_space(12.0);
 
         let mut clicked_track_action: Option<(Vec<Track>, usize, bool)> = None;
-        let mut clicked_collection: Option<HomeItem> = None;
+        let mut clicked_collection: Option<(HomeItem, Rect)> = None;
         let mut clicked_artist: Option<(Option<String>, String, Rect, Option<String>)> = None;
         let mut covers_to_load: Vec<Option<String>> = Vec::new();
 
@@ -4374,7 +4585,7 @@ impl NadaApp {
                                             .unwrap_or(idx);
                                         clicked_track_action = Some((tracks, pos, item.video));
                                     } else {
-                                        clicked_collection = Some(item.clone());
+                                        clicked_collection = Some((item.clone(), img_rect));
                                     }
                                 }
                             }
@@ -4390,7 +4601,7 @@ impl NadaApp {
         }
         if let Some((artist_id, artist_name, src_rect, cov_url)) = clicked_artist {
             if let Some(id) = artist_id {
-                let hero = Some(SharedArtistHero {
+                let hero = Some(SharedHero {
                     source_rect: src_rect,
                     source_radius: 8.0,
                     avatar_url: cov_url,
@@ -4406,8 +4617,9 @@ impl NadaApp {
         } else if let Some((tracks, idx, is_video)) = clicked_track_action {
             let is_vid = is_video || self.search_tab == SearchTab::Videos;
             self.play_single_from_list(tracks, idx, is_vid, ctx);
-        } else if let Some(col) = clicked_collection {
-            self.open_collection(&col, ctx.clone());
+        } else if let Some((col, src_rect)) = clicked_collection {
+            let hero = Some(SharedHero::new(src_rect, 8.0, col.cover.clone(), &col.name));
+            self.open_collection(&col, hero, ctx.clone());
         }
     }
 
@@ -4425,7 +4637,7 @@ impl NadaApp {
         }
 
         let mut covers_needed: Vec<String> = Vec::new();
-        let mut clicked_album: Option<(String, String)> = None;
+        let mut clicked_album: Option<(String, String, Rect, Option<String>)> = None;
         let albums = self.album_results.clone();
 
         for (idx, album) in albums.iter().enumerate() {
@@ -4482,15 +4694,21 @@ impl NadaApp {
             });
 
             if resp.clicked() {
-                clicked_album = Some((album.id.clone(), album.name.clone()));
+                clicked_album = Some((
+                    album.id.clone(),
+                    album.name.clone(),
+                    thumb_rect,
+                    album.cover.clone(),
+                ));
             }
         }
 
         for url in covers_needed {
             self.request_cover(&Some(url), ctx);
         }
-        if let Some((id, name)) = clicked_album {
-            self.open_album(&id, &name, ctx.clone());
+        if let Some((id, name, rect, cover)) = clicked_album {
+            let hero = Some(SharedHero::new(rect, 8.0, cover, &name));
+            self.open_album(&id, &name, hero, ctx.clone());
         }
     }
 
@@ -4508,7 +4726,7 @@ impl NadaApp {
         }
 
         let mut covers_needed: Vec<String> = Vec::new();
-        let mut clicked_artist: Option<(String, String, SharedArtistHero)> = None;
+        let mut clicked_artist: Option<(String, String, SharedHero)> = None;
         let artists = self.artist_results.clone();
 
         for (idx, artist) in artists.iter().enumerate() {
@@ -4566,7 +4784,7 @@ impl NadaApp {
                 clicked_artist = Some((
                     artist.id.clone(),
                     artist.name.clone(),
-                    SharedArtistHero {
+                    SharedHero {
                         source_rect: thumb_rect,
                         source_radius: 24.0,
                         avatar_url: artist.avatar.clone(),
@@ -4586,27 +4804,36 @@ impl NadaApp {
     }
 
     fn render_album_view(&mut self, ui: &mut Ui, ctx: &egui::Context, title: &str) {
+        let hero_info = self.shared_hero.clone();
+        let (hero_ease, animating_hero) = hero_progress(&hero_info);
         if let Some(album) = self.album_detail.clone() {
             if let Some(url) = album.cover.as_ref().filter(|s| !s.is_empty()) {
                 self.request_cover(&Some(url.clone()), ctx);
             }
-            let mut open_artist_target: Option<(String, String, SharedArtistHero)> = None;
+            let mut open_artist_target: Option<(String, String, SharedHero)> = None;
             let mut play_all = false;
+            let mut target_cover_rect = Rect::NOTHING;
 
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 let (cover_rect, _) = ui.allocate_exact_size(Vec2::splat(88.0), Sense::hover());
-                if let Some(tex) = album.cover.as_ref().and_then(|u| self.covers.get(u)) {
-                    paint_rounded_image(ui.painter(), cover_rect, tex.id(), 12);
-                    if let Some(u) = &album.cover {
-                        touch_cover_lru(&mut self.cover_lru, u);
+                target_cover_rect = cover_rect;
+                if !animating_hero {
+                    if let Some(tex) = album.cover.as_ref().and_then(|u| self.covers.get(u)) {
+                        paint_rounded_image(ui.painter(), cover_rect, tex.id(), 12);
+                        if let Some(u) = &album.cover {
+                            touch_cover_lru(&mut self.cover_lru, u);
+                        }
+                    } else {
+                        ui.painter().rect_filled(cover_rect, CornerRadius::same(12), SURFACE_CARD);
                     }
-                } else {
-                    ui.painter().rect_filled(cover_rect, CornerRadius::same(12), SURFACE_CARD);
                 }
 
+                ui.scope(|ui| {
+                ui.set_opacity(hero_ease);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.add_space((1.0 - hero_ease) * 8.0);
                     ui.add(
                         egui::Label::new(
                             RichText::new(&album.name).strong().size(16.5).color(TEXT_MAIN),
@@ -4631,7 +4858,7 @@ impl NadaApp {
                                 open_artist_target = Some((
                                     aid.clone(),
                                     album.artist.clone(),
-                                    SharedArtistHero {
+                                    SharedHero {
                                         source_rect: cover_rect,
                                         source_radius: 12.0,
                                         avatar_url: album.cover.clone(),
@@ -4663,7 +4890,19 @@ impl NadaApp {
                         play_all = true;
                     }
                 });
+                });
             });
+
+            self.hero_target = Some(HeroTarget {
+                rect: target_cover_rect,
+                radius: 12.0,
+                url: album.cover.clone(),
+            });
+            if animating_hero {
+                if let Some(hero) = &hero_info {
+                    self.paint_hero_fly(ctx, hero, target_cover_rect, 12.0, hero_ease, album.cover.as_ref());
+                }
+            }
 
             if let Some((aid, aname, hero)) = open_artist_target {
                 self.open_artist(&aid, &aname, Some(hero), ctx.clone());
@@ -4674,15 +4913,124 @@ impl NadaApp {
             }
             ui.add_space(12.0);
         } else {
-            ui.label(RichText::new(title).strong().size(18.0).color(TEXT_MAIN));
-            ui.add_space(10.0);
+            if let Some(url) = hero_info
+                .as_ref()
+                .and_then(|h| h.avatar_url.clone())
+                .filter(|s| !s.is_empty())
+            {
+                self.request_cover(&Some(url), ctx);
+            }
+            let name = hero_info
+                .as_ref()
+                .map(|h| h.name.clone())
+                .unwrap_or_else(|| title.to_string());
+            let mut target = Rect::NOTHING;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                let (cover_rect, _) = ui.allocate_exact_size(Vec2::splat(88.0), Sense::hover());
+                target = cover_rect;
+                if !animating_hero {
+                    let tex = hero_info
+                        .as_ref()
+                        .and_then(|h| h.avatar_url.as_ref())
+                        .and_then(|u| self.covers.get(u));
+                    if let Some(tex) = tex {
+                        paint_rounded_image(ui.painter(), cover_rect, tex.id(), 12);
+                    } else {
+                        ui.painter().rect_filled(cover_rect, CornerRadius::same(12), SURFACE_CARD);
+                    }
+                }
+                ui.scope(|ui| {
+                    ui.set_opacity(hero_ease);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&name).strong().size(16.5).color(TEXT_MAIN),
+                            )
+                            .wrap(),
+                        );
+                        ui.label(RichText::new("Memuat album…").size(12.0).color(TEXT_DIMMED));
+                    });
+                });
+            });
+            if let Some(hero) = &hero_info {
+                self.hero_target = Some(HeroTarget {
+                    rect: target,
+                    radius: 12.0,
+                    url: hero.avatar_url.clone(),
+                });
+                if animating_hero {
+                    self.paint_hero_fly(ctx, hero, target, 12.0, hero_ease, None);
+                }
+            }
+            ui.add_space(12.0);
         }
 
         self.render_tracks_list(ui, ctx, None);
     }
 
+    fn paint_hero_fly(
+        &self,
+        ctx: &egui::Context,
+        hero: &SharedHero,
+        target: Rect,
+        target_radius: f32,
+        ease: f32,
+        fallback_url: Option<&String>,
+    ) {
+        let rect = Rect::from_min_max(
+            hero.source_rect.min.lerp(target.min, ease),
+            hero.source_rect.max.lerp(target.max, ease),
+        );
+        let r = (hero.source_radius + (target_radius - hero.source_radius) * ease)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            Order::Foreground,
+            Id::new("shared_hero_fly"),
+        ));
+        let url = hero.avatar_url.as_ref().or(fallback_url);
+        if let Some(tex) = url.and_then(|u| self.covers.get(u)) {
+            paint_rounded_image(&painter, rect, tex.id(), r);
+        } else {
+            painter.rect_filled(rect, CornerRadius::same(r), SURFACE_CARD);
+        }
+    }
+
+    /// Paints the reverse shared-element flight (detail hero -> origin) after tapping "Kembali".
+    /// Returns true while the flight is still animating.
+    fn render_back_hero(&mut self, ctx: &egui::Context) -> bool {
+        let Some(b) = self.back_hero.clone() else {
+            return false;
+        };
+        let raw_t = (b.started_at.elapsed().as_secs_f32() / 0.34).clamp(0.0, 1.0);
+        if raw_t >= 1.0 {
+            self.back_hero = None;
+            return false;
+        }
+        let ease = 1.0 - (1.0 - raw_t).powi(3);
+        let rect = Rect::from_min_max(
+            b.from.min.lerp(b.to.min, ease),
+            b.from.max.lerp(b.to.max, ease),
+        );
+        let r = (b.from_radius + (b.to_radius - b.from_radius) * ease)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            Order::Foreground,
+            Id::new("shared_hero_back"),
+        ));
+        if let Some(tex) = b.url.as_ref().and_then(|u| self.covers.get(u)) {
+            paint_rounded_image(&painter, rect, tex.id(), r);
+        } else {
+            painter.rect_filled(rect, CornerRadius::same(r), SURFACE_CARD);
+        }
+        true
+    }
+
     fn render_artist_view(&mut self, ui: &mut Ui, ctx: &egui::Context, title: &str) {
-        let hero_info = self.artist_hero.clone();
+        let hero_info = self.shared_hero.clone();
         let (hero_ease, animating_hero) = if let Some(hero) = &hero_info {
             let raw_t = (hero.started_at.elapsed().as_secs_f32() / 0.34).clamp(0.0, 1.0);
             let ease_t = 1.0 - (1.0 - raw_t).powi(3);
@@ -4776,6 +5124,12 @@ impl NadaApp {
             });
         });
 
+        self.hero_target = Some(HeroTarget {
+            rect: target_avatar_rect,
+            radius: 38.0,
+            url: display_img.clone(),
+        });
+
         if animating_hero {
             if let Some(hero) = &hero_info {
                 let cur_min = hero.source_rect.min.lerp(target_avatar_rect.min, hero_ease);
@@ -4786,7 +5140,7 @@ impl NadaApp {
                     .clamp(0.0, 255.0) as u8;
                 let fly_painter = ctx.layer_painter(egui::LayerId::new(
                     Order::Foreground,
-                    Id::new("artist_hero_fly"),
+                    Id::new("shared_hero_fly"),
                 ));
                 let fly_url = hero.avatar_url.as_ref().or(display_img.as_ref());
                 if let Some(tex) = fly_url.and_then(|u| self.covers.get(u)) {
@@ -4824,7 +5178,7 @@ impl NadaApp {
         }
 
         let mut covers_needed: Vec<String> = Vec::new();
-        let mut clicked_album: Option<(String, String)> = None;
+        let mut clicked_album: Option<(String, String, Rect, Option<String>)> = None;
         if !artist.albums.is_empty() {
             ui.add_space(14.0);
             ui.label(RichText::new("Album & Single").strong().size(14.5).color(TEXT_MAIN));
@@ -4888,14 +5242,19 @@ impl NadaApp {
                                 );
                             });
                             if resp.clicked() {
-                                clicked_album = Some((album.id.clone(), album.name.clone()));
+                                clicked_album = Some((
+                                    album.id.clone(),
+                                    album.name.clone(),
+                                    img_rect,
+                                    album.cover.clone(),
+                                ));
                             }
                         }
                     });
                 });
         }
 
-        let mut clicked_similar: Option<(String, String, SharedArtistHero)> = None;
+        let mut clicked_similar: Option<(String, String, SharedHero)> = None;
         if !artist.similar_artists.is_empty() {
             ui.add_space(14.0);
             ui.label(RichText::new("Artis Serupa").strong().size(14.5).color(TEXT_MAIN));
@@ -4953,7 +5312,7 @@ impl NadaApp {
                                 clicked_similar = Some((
                                     sim.id.clone(),
                                     sim.name.clone(),
-                                    SharedArtistHero {
+                                    SharedHero {
                                         source_rect: img_rect,
                                         source_radius: 38.0,
                                         avatar_url: sim.avatar.clone(),
@@ -4970,8 +5329,9 @@ impl NadaApp {
         for url in covers_needed {
             self.request_cover(&Some(url), ctx);
         }
-        if let Some((aid, aname)) = clicked_album {
-            self.open_album(&aid, &aname, ctx.clone());
+        if let Some((aid, aname, rect, cover)) = clicked_album {
+            let hero = Some(SharedHero::new(rect, 8.0, cover, &aname));
+            self.open_album(&aid, &aname, hero, ctx.clone());
         } else if let Some((sid, sname, hero)) = clicked_similar {
             self.open_artist(&sid, &sname, Some(hero), ctx.clone());
         }
@@ -6034,8 +6394,9 @@ impl eframe::App for NadaApp {
         let close_anim = self.render_close_dialog(&ctx);
         let toast_anim = self.render_toast(&ctx);
         let view_anim = Instant::now().saturating_duration_since(self.view_anim_at) < Duration::from_millis(200);
+        let back_anim = self.render_back_hero(&ctx);
         let hero_anim = self
-            .artist_hero
+            .shared_hero
             .as_ref()
             .is_some_and(|h| h.started_at.elapsed() < Duration::from_millis(360));
         self.render_pip_viewport(&ctx, &snap);
@@ -6066,6 +6427,7 @@ impl eframe::App for NadaApp {
                 || toast_anim
                 || view_anim
                 || hero_anim
+                || back_anim
             {
                 ctx.request_repaint_after(Duration::from_millis(16));
             } else if snap.loading {

@@ -149,7 +149,8 @@ All icons are crisp geometric vector strokes (`stroke-width: clamp(1.4px, size *
 | `Clear` | Symmetric `×` cross | Clear search input, Close PiP, Close Queue drawer, Remove queue item |
 | `Minimize` | Horizontal dash `—` | Custom window titlebar |
 | `Home` | Pitched roof + house body | Top-right of floating header |
-| `Refresh` | `270°` circular arc + arrowhead | Right side of header tab row |
+| `Refresh` | `270°` circular arc + arrowhead (spins `360°` once on click, tilts on hover) | Right side of header tab row; on detail screens it reloads the open Album/Artist/Collection in place |
+| `Back` | Left arrow (shaft + chevron head) | Header Back button (icon + label) |
 | `Prev` / `Next` | Vertical bar + solid skip triangle | Player dock & Fullscreen HUD |
 | `Play` | Optically centered right-pointing filled triangle (`x + 0.08r` optical offset) | Dock `40×40` FAB, PiP `36×36`, Fullscreen `36×36`, `Putar Semua` / `Putar Populer` CTAs |
 | `Pause` | Twin rounded vertical bars | Dock, PiP, Fullscreen HUD |
@@ -180,12 +181,14 @@ All icons are crisp geometric vector strokes (`stroke-width: clamp(1.4px, size *
 2. **Row 2 — Search Bar**: `SURFACE_PANEL` pill (`height: 36px`, `r=18`, `1px` `rgba(255,255,255,0.08)` stroke), placeholder `"Cari lagu atau video…"` (`TEXT_DIMMED`), inline `Clear` (`26×26`) when non-empty, `Search` (`26×26`) on right.
 3. **Row 3 — Contextual Navigation Bar + Refresh**:
    - **Browse/Search Mode**: 4-tab segmented capsule (`SURFACE_PANEL`, `r=16`, `3px` inner padding) containing **`Lagu` (`54×24`) | `Video` (`56×24`) | `Album` (`58×24`) | `Artis` (`54×24`)** with a continuous sliding `GLASS_TERRACOTTA` pill (`r=12`, `180ms`).
-   - **Detail Mode (`Album`, `Artist`, `Collection`)**: Smoothly morphs (`200ms` cross-fade + `8px` horizontal settle) into a `172×30` `Glass` Back button labeled contextually from `nav_history`:
-     - `← Kembali ke Beranda`
-     - `← Kembali ke Pencarian`
-     - `← Kembali ke Album`
-     - `← Kembali ke Artis`
-     - `← Kembali ke Koleksi`
+   - **Detail Mode (`Album`, `Artist`, `Collection`)**: Smoothly morphs (`200ms` cross-fade + `8px` horizontal settle) into a content-sized `Glass` icon + text Back button (`30px` tall, width ≈ `6.4px × chars + 48px`, vector `Back` arrow — never a Unicode `←`) labeled contextually from `nav_history`; tapping it also flies the detail hero image back to its origin (`340ms`):
+     - `Kembali ke Beranda`
+     - `Kembali ke Pencarian`
+     - `Kembali ke Album`
+     - `Kembali ke Artis`
+     - `Kembali ke Koleksi`
+   - **Refresh semantics**: on Album/Artist/Collection screens the Refresh button re-fetches the open screen in place (`reload_detail`); it must never navigate back.
+   - **Hover/press micro-interactions**: `Home` lifts and pops (`+14%` scale, `-0.9px` lift) on hover and settles on press; `Refresh` tilts on hover and spins `360°` (`600ms` cubic ease-out) on click.
    - **Right Slot**: `28×28` `Ghost` `Refresh` button.
 4. **Scroll Auto-Collapse**: Scrolling down (`delta > 6px && scroll_y > 48px`) slides the floating header upward out of view (`220ms` cubic ease-out) unless inline video is open or search input is focused; scrolling up (`delta < -6px` or `scroll_y <= 12px`) expands it immediately.
 
@@ -240,7 +243,10 @@ All icons are crisp geometric vector strokes (`stroke-width: clamp(1.4px, size *
 | Header Tab ↔ Back Button Morph | `200ms` | Cubic ease-out | Opacity cross-fade + `8px` horizontal slide |
 | Header Scroll Collapse & Queue Drawer | `220ms` | Cubic ease-out | Header Y translation; Drawer X translation + scrim alpha |
 | Inline Video Stage (`video_stage_anim`) | `240ms` | Cubic ease-out | Clip height `0 ↔ 16:9` (keeping inner video un-squished) + blur scrim alpha |
-| **Shared Artist Hero (`SharedArtistHero`)** | **`340ms`** | **Cubic ease-out** | **Flying avatar `Rect` (`source_rect → 76×76 hero`) + corner radius (`8/12/24/38px → 38px`) on foreground layer + profile text fade/slide** (use CSS View Transitions API / FLIP on Web) |
+| **Shared Hero (`SharedHero`) — Artist & Album, forward** | **`340ms`** | **Cubic ease-out** | **Flying cover/avatar `Rect` (`source_rect → 76×76 artist / 88×88 album hero`) + corner radius (`8/12/24/38px → 38px artist, 12px album`) on foreground layer + title/profile fade/slide** (use CSS View Transitions API / FLIP on Web) |
+| **Shared Hero reverse (`BackHero`) on Kembali** | **`340ms`** | **Cubic ease-out** | **Detail hero image flies back to the exact origin rect/radius it came from (origin stored per `NavEntry`)** |
+| Image fade-in (`image_fade_alpha`) | `280ms` | Cubic ease-out | Any cover/avatar/thumbnail fades from transparent on first paint so changed art never pops in; revisits stay opaque |
+| Refresh spin / Home pop | `600ms` / `120ms` | Cubic ease-out | Refresh glyph rotation `0 → 360°` on click; Home icon scale/lift on hover & press |
 
 #### 6.2 Web-UI Alignment Checklist (`crates/nada-web`)
 When updating `crates/nada-web` toward 100% parity with Desktop, verify each item below:

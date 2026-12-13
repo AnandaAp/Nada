@@ -938,6 +938,21 @@ enum ActiveView {
 }
 
 #[derive(Clone)]
+struct NavEntry {
+    view: ActiveView,
+    results: Vec<Track>,
+}
+
+#[derive(Clone)]
+struct SharedArtistHero {
+    source_rect: Rect,
+    source_radius: f32,
+    avatar_url: Option<String>,
+    name: String,
+    started_at: Instant,
+}
+
+#[derive(Clone)]
 struct HomeShelf {
     key: &'static str,
     title: &'static str,
@@ -1114,6 +1129,8 @@ pub struct NadaApp {
 
     // Navigation & data state
     view: ActiveView,
+    nav_history: Vec<NavEntry>,
+    artist_hero: Option<SharedArtistHero>,
     view_id: u64,
     search_query: String,
     search_tab: SearchTab,
@@ -1407,6 +1424,8 @@ impl NadaApp {
             allow_quit,
             has_tray,
             view: ActiveView::Home,
+            nav_history: Vec::new(),
+            artist_hero: None,
             view_id: 1,
             search_query: String::new(),
             search_tab: SearchTab::Tracks,
@@ -1611,8 +1630,34 @@ impl NadaApp {
         }
     }
 
+    fn push_nav_history(&mut self) {
+        if self.nav_history.len() >= 16 {
+            self.nav_history.remove(0);
+        }
+        self.nav_history.push(NavEntry {
+            view: self.view.clone(),
+            results: self.results.clone(),
+        });
+    }
+
+    fn go_back(&mut self, ctx: &egui::Context) {
+        self.artist_hero = None;
+        self.status_text = None;
+        self.header_collapsed = false;
+        self.view_anim_at = Instant::now();
+        self.view_id = self.view_id.wrapping_add(1);
+        if let Some(prev) = self.nav_history.pop() {
+            self.view = prev.view;
+            self.results = prev.results;
+        } else {
+            self.load_home(ctx.clone());
+        }
+    }
+
     fn load_home(&mut self, ctx: egui::Context) {
         self.view = ActiveView::Home;
+        self.nav_history.clear();
+        self.artist_hero = None;
         self.view_id = self.view_id.wrapping_add(1);
         self.header_collapsed = false;
         self.view_anim_at = Instant::now();
@@ -1644,6 +1689,8 @@ impl NadaApp {
             return;
         }
         self.view = ActiveView::Search;
+        self.nav_history.clear();
+        self.artist_hero = None;
         self.view_id = self.view_id.wrapping_add(1);
         self.header_collapsed = false;
         self.view_anim_at = Instant::now();
@@ -1684,6 +1731,8 @@ impl NadaApp {
             self.open_album(&item.id, &item.name, ctx);
             return;
         }
+        self.push_nav_history();
+        self.artist_hero = None;
         let title = item.name.clone();
         let id = item.id.clone();
         let kind = item.kind.clone();
@@ -1707,6 +1756,8 @@ impl NadaApp {
     }
 
     fn open_album(&mut self, id: &str, title: &str, ctx: egui::Context) {
+        self.push_nav_history();
+        self.artist_hero = None;
         let id = id.to_string();
         self.view = ActiveView::Album {
             title: title.to_string(),
@@ -1728,7 +1779,15 @@ impl NadaApp {
         });
     }
 
-    fn open_artist(&mut self, id: &str, title: &str, ctx: egui::Context) {
+    fn open_artist(
+        &mut self,
+        id: &str,
+        title: &str,
+        hero: Option<SharedArtistHero>,
+        ctx: egui::Context,
+    ) {
+        self.push_nav_history();
+        self.artist_hero = hero;
         let id = id.to_string();
         self.view = ActiveView::Artist {
             title: title.to_string(),
@@ -2569,79 +2628,131 @@ impl NadaApp {
 
                 ui.add_space(8.0);
 
-                // Unified Apple-style segmented Lagu / Video / Album / Artis capsule + sticky Refresh button
+                // Unified Apple-style segmented Lagu / Video / Album / Artis capsule
+                // (morphs into a contextual Back button on detail screens) + sticky Refresh button
                 ui.horizontal(|ui| {
-                    Frame::new()
-                        .fill(SURFACE_PANEL)
-                        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
-                        .corner_radius(CornerRadius::same(16))
-                        .inner_margin(Margin::same(3))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 2.0;
-                                let pill_bg_idx = ui.painter().add(Shape::Noop);
-                                let tabs = [
-                                    (SearchTab::Tracks, "tab_tracks", "Lagu", 54.0),
-                                    (SearchTab::Videos, "tab_videos", "Video", 56.0),
-                                    (SearchTab::Albums, "tab_albums", "Album", 58.0),
-                                    (SearchTab::Artists, "tab_artists", "Artis", 54.0),
-                                ];
-                                let target_idx = tabs
-                                    .iter()
-                                    .position(|(t, _, _, _)| *t == self.search_tab)
-                                    .unwrap_or(0) as f32;
-                                let tab_pos = ui.ctx().animate_value_with_time(
-                                    Id::unique("search_tab_pill_anim"),
-                                    target_idx,
-                                    0.18,
-                                );
+                    let in_detail = matches!(
+                        self.view,
+                        ActiveView::Collection { .. }
+                            | ActiveView::Album { .. }
+                            | ActiveView::Artist { .. }
+                    );
+                    let back_t = ui.ctx().animate_bool_with_time(
+                        Id::unique("header_back_morph"),
+                        in_detail,
+                        0.20,
+                    );
+                    let back_ease = 1.0 - (1.0 - back_t).powi(3);
 
-                                let mut tab_rects = [Rect::NOTHING; 4];
-                                for (i, (tab, id_str, label, w)) in tabs.iter().enumerate() {
-                                    let resp = glisse_button(
-                                        ui,
-                                        id_str,
-                                        label,
-                                        Vec2::new(*w, 24.0),
-                                        GlisseVariant::Ghost,
-                                    );
-                                    tab_rects[i] = resp.rect;
-                                    if resp.clicked() && self.search_tab != *tab {
-                                        self.search_tab = *tab;
-                                        if !self.search_query.trim().is_empty() {
-                                            self.trigger_search(ctx.clone());
-                                        } else {
-                                            self.load_home(ctx.clone());
-                                        }
-                                    }
-                                }
-
-                                let clamped = tab_pos.clamp(0.0, (tabs.len() - 1) as f32);
-                                let lo = (clamped.floor() as usize).min(tabs.len() - 1);
-                                let hi = (clamped.ceil() as usize).min(tabs.len() - 1);
-                                let frac = clamped - lo as f32;
-                                let r0 = tab_rects[lo];
-                                let r1 = tab_rects[hi];
-                                let pill_rect = Rect::from_min_max(
-                                    Pos2::new(
-                                        r0.left() + (r1.left() - r0.left()) * frac,
-                                        r0.top(),
-                                    ),
-                                    Pos2::new(
-                                        r0.right() + (r1.right() - r0.right()) * frac,
-                                        r0.bottom(),
-                                    ),
-                                );
-                                ui.painter().set(
-                                    pill_bg_idx,
-                                    Shape::rect_filled(
-                                        pill_rect,
-                                        CornerRadius::same(12),
-                                        GLASS_TERRACOTTA,
-                                    ),
-                                );
-                            });
+                    if in_detail {
+                        let back_label = match self.nav_history.last().map(|n| &n.view) {
+                            Some(ActiveView::Home) | None => "← Kembali ke Beranda",
+                            Some(ActiveView::Search) => "← Kembali ke Pencarian",
+                            Some(ActiveView::Album { .. }) => "← Kembali ke Album",
+                            Some(ActiveView::Artist { .. }) => "← Kembali ke Artis",
+                            Some(ActiveView::Collection { .. }) => "← Kembali ke Koleksi",
+                        };
+                        let mut do_back = false;
+                        ui.scope(|ui| {
+                            ui.set_opacity(back_ease.max(0.05));
+                            ui.add_space((1.0 - back_ease) * 8.0);
+                            if glisse_button(
+                                ui,
+                                "header_back_btn",
+                                back_label,
+                                Vec2::new(172.0, 30.0),
+                                GlisseVariant::Glass,
+                            )
+                            .on_hover_text("Kembali ke layar sebelumnya")
+                            .clicked()
+                            {
+                                do_back = true;
+                            }
                         });
+                        if do_back {
+                            self.go_back(&ctx);
+                        }
+                    } else {
+                        ui.scope(|ui| {
+                            ui.set_opacity((1.0 - back_ease).max(0.05));
+                            Frame::new()
+                                .fill(SURFACE_PANEL)
+                                .stroke(Stroke::new(
+                                    1.0,
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+                                ))
+                                .corner_radius(CornerRadius::same(16))
+                                .inner_margin(Margin::same(3))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 2.0;
+                                        let pill_bg_idx = ui.painter().add(Shape::Noop);
+                                        let tabs = [
+                                            (SearchTab::Tracks, "tab_tracks", "Lagu", 54.0),
+                                            (SearchTab::Videos, "tab_videos", "Video", 56.0),
+                                            (SearchTab::Albums, "tab_albums", "Album", 58.0),
+                                            (SearchTab::Artists, "tab_artists", "Artis", 54.0),
+                                        ];
+                                        let target_idx = tabs
+                                            .iter()
+                                            .position(|(t, _, _, _)| *t == self.search_tab)
+                                            .unwrap_or(0) as f32;
+                                        let tab_pos = ui.ctx().animate_value_with_time(
+                                            Id::unique("search_tab_pill_anim"),
+                                            target_idx,
+                                            0.18,
+                                        );
+
+                                        let mut tab_rects = [Rect::NOTHING; 4];
+                                        for (i, (tab, id_str, label, w)) in tabs.iter().enumerate()
+                                        {
+                                            let resp = glisse_button(
+                                                ui,
+                                                id_str,
+                                                label,
+                                                Vec2::new(*w, 24.0),
+                                                GlisseVariant::Ghost,
+                                            );
+                                            tab_rects[i] = resp.rect;
+                                            if resp.clicked() && self.search_tab != *tab {
+                                                self.search_tab = *tab;
+                                                if !self.search_query.trim().is_empty() {
+                                                    self.trigger_search(ctx.clone());
+                                                } else {
+                                                    self.load_home(ctx.clone());
+                                                }
+                                            }
+                                        }
+
+                                        let clamped =
+                                            tab_pos.clamp(0.0, (tabs.len() - 1) as f32);
+                                        let lo = (clamped.floor() as usize).min(tabs.len() - 1);
+                                        let hi = (clamped.ceil() as usize).min(tabs.len() - 1);
+                                        let frac = clamped - lo as f32;
+                                        let r0 = tab_rects[lo];
+                                        let r1 = tab_rects[hi];
+                                        let pill_rect = Rect::from_min_max(
+                                            Pos2::new(
+                                                r0.left() + (r1.left() - r0.left()) * frac,
+                                                r0.top(),
+                                            ),
+                                            Pos2::new(
+                                                r0.right() + (r1.right() - r0.right()) * frac,
+                                                r0.bottom(),
+                                            ),
+                                        );
+                                        ui.painter().set(
+                                            pill_bg_idx,
+                                            Shape::rect_filled(
+                                                pill_rect,
+                                                CornerRadius::same(12),
+                                                GLASS_TERRACOTTA,
+                                            ),
+                                        );
+                                    });
+                                });
+                        });
+                    }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if glisse_icon_button(
@@ -4033,7 +4144,7 @@ impl NadaApp {
 
         let mut clicked_track_action: Option<(Vec<Track>, usize, bool)> = None;
         let mut clicked_collection: Option<HomeItem> = None;
-        let mut clicked_artist: Option<(Option<String>, String)> = None;
+        let mut clicked_artist: Option<(Option<String>, String, Rect, Option<String>)> = None;
         let mut covers_to_load: Vec<Option<String>> = Vec::new();
 
         for shelf in &self.shelves {
@@ -4236,8 +4347,12 @@ impl NadaApp {
                                 }
 
                                 if artist_clicked {
-                                    clicked_artist =
-                                        Some((item.artist_id.clone(), item.artist.clone()));
+                                    clicked_artist = Some((
+                                        item.artist_id.clone(),
+                                        item.artist.clone(),
+                                        img_rect,
+                                        item.cover.clone(),
+                                    ));
                                 } else if resp.clicked() {
                                     if item.kind == "track" {
                                         let tracks: Vec<Track> = shelf
@@ -4273,9 +4388,16 @@ impl NadaApp {
         for cov in covers_to_load {
             self.request_cover(&cov, ctx);
         }
-        if let Some((artist_id, artist_name)) = clicked_artist {
+        if let Some((artist_id, artist_name, src_rect, cov_url)) = clicked_artist {
             if let Some(id) = artist_id {
-                self.open_artist(&id, &artist_name, ctx.clone());
+                let hero = Some(SharedArtistHero {
+                    source_rect: src_rect,
+                    source_radius: 8.0,
+                    avatar_url: cov_url,
+                    name: artist_name.clone(),
+                    started_at: Instant::now(),
+                });
+                self.open_artist(&id, &artist_name, hero, ctx.clone());
             } else {
                 self.search_query = artist_name;
                 self.search_tab = SearchTab::Artists;
@@ -4386,7 +4508,7 @@ impl NadaApp {
         }
 
         let mut covers_needed: Vec<String> = Vec::new();
-        let mut clicked_artist: Option<(String, String)> = None;
+        let mut clicked_artist: Option<(String, String, SharedArtistHero)> = None;
         let artists = self.artist_results.clone();
 
         for (idx, artist) in artists.iter().enumerate() {
@@ -4441,15 +4563,25 @@ impl NadaApp {
             });
 
             if resp.clicked() {
-                clicked_artist = Some((artist.id.clone(), artist.name.clone()));
+                clicked_artist = Some((
+                    artist.id.clone(),
+                    artist.name.clone(),
+                    SharedArtistHero {
+                        source_rect: thumb_rect,
+                        source_radius: 24.0,
+                        avatar_url: artist.avatar.clone(),
+                        name: artist.name.clone(),
+                        started_at: Instant::now(),
+                    },
+                ));
             }
         }
 
         for url in covers_needed {
             self.request_cover(&Some(url), ctx);
         }
-        if let Some((id, name)) = clicked_artist {
-            self.open_artist(&id, &name, ctx.clone());
+        if let Some((id, name, hero)) = clicked_artist {
+            self.open_artist(&id, &name, Some(hero), ctx.clone());
         }
     }
 
@@ -4458,7 +4590,7 @@ impl NadaApp {
             if let Some(url) = album.cover.as_ref().filter(|s| !s.is_empty()) {
                 self.request_cover(&Some(url.clone()), ctx);
             }
-            let mut open_artist_target: Option<(String, String)> = None;
+            let mut open_artist_target: Option<(String, String, SharedArtistHero)> = None;
             let mut play_all = false;
 
             ui.horizontal(|ui| {
@@ -4496,7 +4628,17 @@ impl NadaApp {
                                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                             }
                             if resp.clicked() {
-                                open_artist_target = Some((aid.clone(), album.artist.clone()));
+                                open_artist_target = Some((
+                                    aid.clone(),
+                                    album.artist.clone(),
+                                    SharedArtistHero {
+                                        source_rect: cover_rect,
+                                        source_radius: 12.0,
+                                        avatar_url: album.cover.clone(),
+                                        name: album.artist.clone(),
+                                        started_at: Instant::now(),
+                                    },
+                                ));
                             }
                         } else {
                             ui.label(RichText::new(&album.artist).size(12.5).color(TEXT_MUTED));
@@ -4523,8 +4665,8 @@ impl NadaApp {
                 });
             });
 
-            if let Some((aid, aname)) = open_artist_target {
-                self.open_artist(&aid, &aname, ctx.clone());
+            if let Some((aid, aname, hero)) = open_artist_target {
+                self.open_artist(&aid, &aname, Some(hero), ctx.clone());
                 return;
             }
             if play_all && !self.results.is_empty() {
@@ -4540,58 +4682,124 @@ impl NadaApp {
     }
 
     fn render_artist_view(&mut self, ui: &mut Ui, ctx: &egui::Context, title: &str) {
-        let Some(artist) = self.artist_detail.clone() else {
-            ui.label(RichText::new(title).strong().size(18.0).color(TEXT_MAIN));
-            return;
+        let hero_info = self.artist_hero.clone();
+        let (hero_ease, animating_hero) = if let Some(hero) = &hero_info {
+            let raw_t = (hero.started_at.elapsed().as_secs_f32() / 0.34).clamp(0.0, 1.0);
+            let ease_t = 1.0 - (1.0 - raw_t).powi(3);
+            (ease_t, raw_t < 1.0)
+        } else {
+            (1.0, false)
         };
 
-        if let Some(url) = artist.header_image.as_ref().filter(|s| !s.is_empty()) {
-            self.request_cover(&Some(url.clone()), ctx);
+        let artist_opt = self.artist_detail.clone();
+        if let Some(artist) = &artist_opt {
+            if let Some(url) = artist.header_image.as_ref().filter(|s| !s.is_empty()) {
+                self.request_cover(&Some(url.clone()), ctx);
+            }
+        } else if let Some(hero) = &hero_info {
+            if let Some(url) = hero.avatar_url.as_ref().filter(|s| !s.is_empty()) {
+                self.request_cover(&Some(url.clone()), ctx);
+            }
         }
 
+        let display_name = artist_opt
+            .as_ref()
+            .map(|a| a.name.clone())
+            .or_else(|| hero_info.as_ref().map(|h| h.name.clone()))
+            .unwrap_or_else(|| title.to_string());
+        let display_img = artist_opt
+            .as_ref()
+            .and_then(|a| a.header_image.clone())
+            .or_else(|| hero_info.as_ref().and_then(|h| h.avatar_url.clone()));
+
         let mut play_all = false;
+        let mut target_avatar_rect = Rect::NOTHING;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             let (avatar_rect, _) = ui.allocate_exact_size(Vec2::splat(76.0), Sense::hover());
-            if let Some(tex) = artist.header_image.as_ref().and_then(|u| self.covers.get(u)) {
-                paint_rounded_image(ui.painter(), avatar_rect, tex.id(), 38);
-                if let Some(u) = &artist.header_image {
-                    touch_cover_lru(&mut self.cover_lru, u);
+            target_avatar_rect = avatar_rect;
+            if !animating_hero {
+                if let Some(tex) = display_img.as_ref().and_then(|u| self.covers.get(u)) {
+                    paint_rounded_image(ui.painter(), avatar_rect, tex.id(), 38);
+                    if let Some(u) = &display_img {
+                        touch_cover_lru(&mut self.cover_lru, u);
+                    }
+                } else {
+                    ui.painter()
+                        .rect_filled(avatar_rect, CornerRadius::same(38), SURFACE_CARD);
                 }
-            } else {
-                ui.painter().rect_filled(avatar_rect, CornerRadius::same(38), SURFACE_CARD);
             }
 
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(&artist.name).strong().size(18.0).color(TEXT_MAIN),
-                    )
-                    .wrap(),
-                );
-                if let Some(subs) = artist.subscriber_count {
-                    ui.label(
-                        RichText::new(format_subscriber_count(subs))
-                            .size(12.0)
-                            .color(ACCENT_GOLD),
+            ui.scope(|ui| {
+                ui.set_opacity(hero_ease);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.add_space((1.0 - hero_ease) * 8.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&display_name)
+                                .strong()
+                                .size(18.0)
+                                .color(TEXT_MAIN),
+                        )
+                        .wrap(),
                     );
-                }
-                if !artist.tracks.is_empty()
-                    && glisse_icon_text_button(
-                        ui,
-                        "artist_play_all",
-                        IconKind::Play,
-                        "Putar Populer",
-                        Vec2::new(134.0, 30.0),
-                        GlisseVariant::Filled(ACCENT_BRASS),
-                    )
-                    .clicked()
-                {
-                    play_all = true;
-                }
+                    if let Some(artist) = &artist_opt {
+                        if let Some(subs) = artist.subscriber_count {
+                            ui.label(
+                                RichText::new(format_subscriber_count(subs))
+                                    .size(12.0)
+                                    .color(ACCENT_GOLD),
+                            );
+                        }
+                        if !artist.tracks.is_empty()
+                            && glisse_icon_text_button(
+                                ui,
+                                "artist_play_all",
+                                IconKind::Play,
+                                "Putar Populer",
+                                Vec2::new(134.0, 30.0),
+                                GlisseVariant::Filled(ACCENT_BRASS),
+                            )
+                            .clicked()
+                        {
+                            play_all = true;
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new("Memuat profil artis…")
+                                .size(12.0)
+                                .color(TEXT_DIMMED),
+                        );
+                    }
+                });
             });
         });
+
+        if animating_hero {
+            if let Some(hero) = &hero_info {
+                let cur_min = hero.source_rect.min.lerp(target_avatar_rect.min, hero_ease);
+                let cur_max = hero.source_rect.max.lerp(target_avatar_rect.max, hero_ease);
+                let cur_rect = Rect::from_min_max(cur_min, cur_max);
+                let cur_r = (hero.source_radius + (38.0 - hero.source_radius) * hero_ease)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let fly_painter = ctx.layer_painter(egui::LayerId::new(
+                    Order::Foreground,
+                    Id::new("artist_hero_fly"),
+                ));
+                let fly_url = hero.avatar_url.as_ref().or(display_img.as_ref());
+                if let Some(tex) = fly_url.and_then(|u| self.covers.get(u)) {
+                    paint_rounded_image(&fly_painter, cur_rect, tex.id(), cur_r);
+                } else {
+                    fly_painter.rect_filled(cur_rect, CornerRadius::same(cur_r), SURFACE_CARD);
+                }
+            }
+        }
+
+        let Some(artist) = artist_opt else {
+            return;
+        };
 
         if play_all && !self.results.is_empty() {
             self.play_single_from_list(self.results.clone(), 0, false, ctx);
@@ -4687,7 +4895,7 @@ impl NadaApp {
                 });
         }
 
-        let mut clicked_similar: Option<(String, String)> = None;
+        let mut clicked_similar: Option<(String, String, SharedArtistHero)> = None;
         if !artist.similar_artists.is_empty() {
             ui.add_space(14.0);
             ui.label(RichText::new("Artis Serupa").strong().size(14.5).color(TEXT_MAIN));
@@ -4742,7 +4950,17 @@ impl NadaApp {
                                 );
                             });
                             if resp.clicked() {
-                                clicked_similar = Some((sim.id.clone(), sim.name.clone()));
+                                clicked_similar = Some((
+                                    sim.id.clone(),
+                                    sim.name.clone(),
+                                    SharedArtistHero {
+                                        source_rect: img_rect,
+                                        source_radius: 38.0,
+                                        avatar_url: sim.avatar.clone(),
+                                        name: sim.name.clone(),
+                                        started_at: Instant::now(),
+                                    },
+                                ));
                             }
                         }
                     });
@@ -4754,8 +4972,8 @@ impl NadaApp {
         }
         if let Some((aid, aname)) = clicked_album {
             self.open_album(&aid, &aname, ctx.clone());
-        } else if let Some((sid, sname)) = clicked_similar {
-            self.open_artist(&sid, &sname, ctx.clone());
+        } else if let Some((sid, sname, hero)) = clicked_similar {
+            self.open_artist(&sid, &sname, Some(hero), ctx.clone());
         }
     }
 
@@ -5816,6 +6034,10 @@ impl eframe::App for NadaApp {
         let close_anim = self.render_close_dialog(&ctx);
         let toast_anim = self.render_toast(&ctx);
         let view_anim = Instant::now().saturating_duration_since(self.view_anim_at) < Duration::from_millis(200);
+        let hero_anim = self
+            .artist_hero
+            .as_ref()
+            .is_some_and(|h| h.started_at.elapsed() < Duration::from_millis(360));
         self.render_pip_viewport(&ctx, &snap);
         self.render_fullscreen_viewport(&ctx, &snap);
 
@@ -5843,6 +6065,7 @@ impl eframe::App for NadaApp {
                 || close_anim
                 || toast_anim
                 || view_anim
+                || hero_anim
             {
                 ctx.request_repaint_after(Duration::from_millis(16));
             } else if snap.loading {

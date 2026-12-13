@@ -770,6 +770,40 @@ pub fn glisse_button(
     response
 }
 
+pub fn glisse_icon_text_button(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    icon: IconKind,
+    label: &str,
+    size: Vec2,
+    variant: GlisseVariant,
+) -> egui::Response {
+    let (draw_rect, fg, response) = paint_glisse_chrome(ui, id_salt, size, variant);
+    if ui.is_rect_visible(draw_rect) {
+        let font = FontId::proportional(12.0);
+        let galley = ui.painter().layout_no_wrap(label.to_string(), font, fg);
+        let icon_size = 11.0;
+        let gap = 6.0;
+        let total_w = icon_size + gap + galley.size().x;
+        let start_x = draw_rect.center().x - total_w * 0.5;
+        let cy = draw_rect.center().y;
+        paint_icon(
+            ui,
+            ui.painter(),
+            Pos2::new(start_x + icon_size * 0.5, cy),
+            icon_size,
+            icon,
+            fg,
+        );
+        ui.painter().galley(
+            Pos2::new(start_x + icon_size + gap, cy - galley.size().y * 0.5),
+            galley,
+            fg,
+        );
+    }
+    response
+}
+
 pub fn glisse_icon_button(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
@@ -4474,11 +4508,12 @@ impl NadaApp {
                     };
                     ui.label(RichText::new(meta).size(11.5).color(TEXT_DIMMED));
                     if !album.tracks.is_empty()
-                        && glisse_button(
+                        && glisse_icon_text_button(
                             ui,
                             "album_play_all",
-                            "▶ Putar Semua",
-                            Vec2::new(118.0, 28.0),
+                            IconKind::Play,
+                            "Putar Semua",
+                            Vec2::new(124.0, 30.0),
                             GlisseVariant::Filled(ACCENT_BRASS),
                         )
                         .clicked()
@@ -4543,11 +4578,12 @@ impl NadaApp {
                     );
                 }
                 if !artist.tracks.is_empty()
-                    && glisse_button(
+                    && glisse_icon_text_button(
                         ui,
                         "artist_play_all",
-                        "▶ Putar Populer",
-                        Vec2::new(124.0, 28.0),
+                        IconKind::Play,
+                        "Putar Populer",
+                        Vec2::new(134.0, 30.0),
                         GlisseVariant::Filled(ACCENT_BRASS),
                     )
                     .clicked()

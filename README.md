@@ -20,10 +20,12 @@ The codebase includes:
 - Native egui interface with `eframe`
 - Rust-based YouTube Music backend via `rustypipe`
 - Local HTTP stream proxy with range support, temporary disk caching, and an LRU cap of 10 active downloads
-- Search for tracks and videos, plus community playlists, albums, releases, Indonesian charts, and global charts
+- Search across **Tracks, Videos, Albums, and Artists** (`Lagu | Video | Album | Artis`), plus community playlists, new releases, Indonesian charts, and global charts
+- Dedicated **Album** and **Artist** detail pages (clickable artist links, popular tracks, discography carousels, similar artists, and contextual navigation history)
 - Infinite radio continuation (Autoplay queue that refetches radio when exhausted)
 - Audio/video modes, quality selector (Auto, 1080p, 720p, 480p, 360p), shuffle, repeat, queue drawer, and volume controls
-- Inline video stage, separate Picture-in-Picture viewport, and fullscreen viewport
+- Inline video stage, separate Picture-in-Picture viewport, and 2-row Liquid Glass fullscreen HUD with inline quality switching and diagonal skeleton/buffering shimmer
+- Unified **iLaras v2.0 + Glisse Liquid Glass** design system ([`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md)) with Apple-style fluid motion and shared-component hero transitions
 - Native Windows system tray with close-to-tray behavior and a rememberable close prompt
 - Run at startup toggle stored in `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run`
 - Single-instance wake-up listener
@@ -53,16 +55,18 @@ The proxy accepts standard HTTP range requests and serves cached media in chunks
 
 ### Main features
 
-- Track and video search
-- Home sections: Indonesian hits, global top content, releases, and community playlists
-- Collection and playlist loading
-- Continuous Autoplay radio queue based on the current track, refetched when exhausted
-- Queue-preserving shuffle
-- Repeat modes: off, all, and one
-- Video stage with a quality selector: Auto (bandwidth-based, up to 1080p), 1080p, 720p, 480p, 360p
-- Separate Picture-in-Picture viewport with play/pause and close controls
-- Fullscreen video viewport (Esc / F to exit, M to mute)
-- Queue drawer with Autoplay suggestions (play now, play next, add to queue)
+- **4-tab unified search** (`Lagu | Video | Album | Artis`) with an animated sliding pill that morphs into a contextual **Back** button (`← Kembali ke Beranda / Pencarian / Album / Artis`) on detail screens, plus auto-collapsing floating top bar on scroll
+- **Home sections**: Indonesian hits, global top content, new album/single releases, and community playlists
+- **Rich Album & Artist views**:
+  - **Album view**: cover artwork, clickable artist link, release type/year/track count, `Putar Semua` CTA, and full tracklist
+  - **Artist view**: shared-component flying avatar hero transition (`340ms`), subscriber count, bio, `Putar Populer` CTA, Popular Tracks, Album & Single carousel, and Similar Artists carousel
+- **Collection and playlist loading** with instant back-stack restoration (`nav_history`)
+- **Continuous Autoplay radio queue** based on the current track, refetched when exhausted
+- **Queue-preserving shuffle** and **Repeat modes** (off, all, one)
+- **Video stage with adaptive quality selector**: Auto (bandwidth-based, up to 1080p), 1080p, 720p, 480p, 360p, ambient video blur backdrop (with background click lock), and diagonal **skeleton/buffering shimmer** that preserves the last frame during mid-playback buffering
+- **Centered Picture-in-Picture (PiP) viewport**: floating obsidian pill (`[Fullscreen] · [Play/Pause] · [Close]`), single-click play/pause, double-click fullscreen
+- **Fullscreen 2-row Liquid Glass HUD**: full-width scrubber, track title/artist, centered `Prev · Play/Pause · Next`, mute + volume slider, **inline video quality selector**, PiP, Exit Fullscreen (`Esc` / `F` / double-click, `M` to mute, `2.6s` idle auto-hide)
+- **Sliding Queue drawer** with animated Autoplay toggle switch and suggestions (play now, play next, add to queue)
 - Native Windows tray menu:
   - Open Nada
   - Play / Pause
@@ -168,6 +172,14 @@ Release assets may include:
 
 If NSIS is unavailable, the release workflow attempts installation through WinGet and Chocolatey, then falls back to a portable NSIS package.
 
+### Design System & Cross-Platform UI Parity
+
+Nada follows the **iLaras v2.0 + Glisse Liquid Glass** design system, documented in full in [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md):
+
+- **Three-layer token architecture**: exact mapping between Desktop Rust `egui` tokens (`src-tauri/src/ui.rs`) and Web CSS custom properties (`crates/nada-web/style.css`).
+- **Component, iconography & motion specs**: 19 vector icons (`IconKind`, zero raw Unicode symbols in buttons), tactile Glisse button variants (`90ms` press scale), floating obsidian glass panels, diagonal video skeleton shimmer, and `180ms–340ms` cubic ease-out / shared-hero choreography.
+- **Strict Cross-Platform Parity**: Desktop (`src-tauri`) is the canonical visual reference; `crates/nada-web` and all future platforms are aligned toward 1:1 visual and behavioral parity with zero UI divergence.
+
 ### Web-UI (Rust WASM) & Termux Server
 
 Nada also includes a standalone Rust WASM Web-UI (`crates/nada-web`, Leptos CSR) backed by a shared HTTP/stream server (`crates/nada-server`) and shared business logic (`crates/nada-core`). Both the Web-UI and the Windows desktop app (via `NADA_SERVER_URL`) can connect to the same `nada-server` instance.
@@ -212,7 +224,7 @@ Configuration is environment-based:
 - `NADA_WEB_DIR` — static web UI directory (served with an `index.html` fallback)
 - `NADA_POT_PROVIDER_URL` — external POT provider; on non-Windows hosts it defaults to `http://127.0.0.1:4416`
 
-HTTP surface: `GET /health`, `GET /api/home`, `/api/collection`, `/api/search`, `/api/streams`, `/api/radio`, `/api/cover`, plus `GET /s/{token}` for the tokenized stream proxy.
+HTTP surface: `GET /health`, `GET /api/home`, `/api/collection`, `/api/album`, `/api/artist`, `/api/search`, `/api/search/albums`, `/api/search/artists`, `/api/streams`, `/api/radio`, `/api/cover`, plus `GET /s/{token}` for the tokenized stream proxy.
 
 ### Version
 
@@ -240,11 +252,13 @@ Implementasi codebase saat ini mencakup:
 - Distribusi tanpa sidecar: tidak ada biner Node.js, Deno, `yt-dlp`, maupun `ffmpeg`; stack native memakai `eframe`/`egui`, `rodio`/`symphonia`/`rust_h264`, `rquickjs` dengan host WebView2 `wry` di Windows, dan `rustypipe`
 - Antarmuka native egui/eframe
 - Backend Rust dengan RustyPipe
-- Pencarian lagu dan video
-- Beranda, rilis baru, chart, komunitas, album, dan playlist
+- Pencarian **Lagu, Video, Album, dan Artis** (`Lagu | Video | Album | Artis`) dengan kapsul tab beranimasi yang berubah menjadi tombol **Kembali** kontekstual di layar detail, serta top bar mengambang yang otomatis *collapse/expand* saat scroll
+- Halaman detail **Album** dan **Artis** lengkap (tautan nama artis interaktif, transisi *shared-component hero* `340ms` ke profil artis, lagu populer, diskografi album/single, artis serupa, dan riwayat navigasi)
+- Beranda, rilis baru, chart Indonesia & global, komunitas, album, dan playlist
 - Pemutaran radio lanjutan (antrean Autoplay yang mengambil radio baru saat habis)
-- Queue, shuffle, repeat, volume, dan seek
-- Mode video, pemilih kualitas (Auto, 1080p, 720p, 480p, 360p), video stage inline, jendela Picture-in-Picture terpisah, dan viewport fullscreen
+- Queue drawer *slide-in*, shuffle, repeat, volume, dan seek
+- Mode video, pemilih kualitas adaptif (Auto, 1080p, 720p, 480p, 360p), *skeleton & buffering shimmer* diagonal, video stage inline, jendela Picture-in-Picture dengan kontrol simetris, dan HUD fullscreen Liquid Glass 2-baris (dilengkapi pemilih kualitas video)
+- Sistem desain lintas platform **iLaras v2.0 + Glisse Liquid Glass** ([`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md)) untuk keselarasan penuh antara Desktop dan Web-UI
 - Tray Windows native, perilaku close-to-tray, dan dialog tutup yang bisa diingat
 - Toggle jalankan saat startup di `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run`
 - Single-instance dengan wake-up TCP lokal
@@ -276,15 +290,14 @@ Stream diselesaikan lewat rangkaian klien: di host non-Windows dicoba `VISIONOS`
 
 ### Fitur utama
 
-- Pencarian track dan video
-- Antrean radio Autoplay berkelanjutan yang mengambil radio baru saat antrean habis
-- Shuffle yang menjaga lagu sedang diputar di posisi awal
-- Repeat Mati/Semua/Satu
-- Mode audio dan video
-- Pemilih kualitas: Auto (berbasis bandwidth, hingga 1080p), 1080p, 720p, 480p, 360p
-- PiP terpisah dengan kontrol play/pause
-- Viewport fullscreen (keluar dengan Esc / F, `M` untuk mute)
-- Queue drawer dengan saran Autoplay (putar sekarang, putar berikutnya, tambah ke antrean)
+- **Pencarian 4-tab** (`Lagu | Video | Album | Artis`) dengan *sliding pill* beranimasi yang otomatis berubah menjadi tombol **`← Kembali ke Beranda / Pencarian / Album / Artis`** pada halaman detail
+- **Halaman detail Album & Artis**: cover/avatar, jumlah subscriber, bio singkat, tombol ikon vektor `Putar Semua` & `Putar Populer`, daftar Lagu Populer, carousel Album & Single, carousel Artis Serupa, serta animasi transisi *shared-component* saat membuka profil Artis
+- **Antrean radio Autoplay berkelanjutan** yang mengambil radio baru saat antrean habis
+- **Shuffle** yang menjaga lagu sedang diputar di posisi awal & **Repeat** Mati/Semua/Satu
+- **Mode audio dan video** dengan pemilih kualitas: Auto (berbasis bandwidth, hingga 1080p), 1080p, 720p, 480p, 360p, serta efek **skeleton & buffering shimmer** diagonal tanpa kedipan hitam
+- **PiP terpisah** dengan pill kontrol simetris (Play/Pause tepat di tengah, layar penuh, tutup)
+- **Fullscreen HUD Liquid Glass 2-baris** (scrubber penuh, info lagu, transport tengah, volume/mute `M`, pemilih kualitas video, PiP, keluar dengan `Esc` / `F` / double-click, *auto-hide* `2.6s`)
+- **Queue drawer** dengan animasi *slide-in*, switch Autoplay, dan saran lagu (putar sekarang, putar berikutnya, tambah ke antrean)
 - Slider volume dan seek
 - Shortcut keyboard di jendela utama:
   - `Spasi`, `Panah Kanan`, `Panah Kiri`
@@ -346,6 +359,14 @@ Workflow rilis menghasilkan:
 
 Release dapat dibuat lewat tag `vX.Y.Z` atau GitHub Actions workflow dispatch.
 
+### Sistem Desain & Keselarasan Lintas Platform
+
+Nada menggunakan sistem desain **iLaras v2.0 + Glisse Liquid Glass** yang didokumentasikan secara lengkap di [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md):
+
+- **Arsitektur token 3-lapis**: pemetaan langsung antara konstanta Rust `egui` di Desktop (`src-tauri/src/ui.rs`) dan CSS Custom Properties di Web-UI (`crates/nada-web/style.css`).
+- **Spesifikasi komponen, ikon vektor & koreografi gerak**: 19 ikon vektor (`IconKind`, tanpa karakter Unicode mentah di dalam tombol), varian tombol Glisse dengan efek tekan `90ms`, panel kaca mengambang, *skeleton shimmer* video, serta transisi *shared-component* Artis (`340ms`).
+- **Mandat Paritas Lintas Platform**: UI Desktop (`src-tauri`) menjadi acuan visual tunggal sehingga `crates/nada-web` dan platform masa depan selaras penuh tanpa perbedaan UI.
+
 ### Web-UI (Rust WASM) & Server Termux
 
 Nada juga menyediakan Web-UI Rust WASM standalone (`crates/nada-web`, Leptos CSR) yang dilayani oleh backend bersama (`crates/nada-server`) dengan business logic tunggal (`crates/nada-core`). Baik Web-UI maupun aplikasi desktop Windows (lewat `NADA_SERVER_URL`) bisa terhubung ke satu instance `nada-server` yang sama.
@@ -390,7 +411,7 @@ Konfigurasi melalui environment variable:
 - `NADA_WEB_DIR` — direktori Web-UI statis (disajikan dengan fallback `index.html`)
 - `NADA_POT_PROVIDER_URL` — penyedia POT eksternal; di host non-Windows default-nya `http://127.0.0.1:4416`
 
-Permukaan HTTP: `GET /health`, `GET /api/home`, `/api/collection`, `/api/search`, `/api/streams`, `/api/radio`, `/api/cover`, serta `GET /s/{token}` untuk proxy stream bertoken.
+Permukaan HTTP: `GET /health`, `GET /api/home`, `/api/collection`, `/api/album`, `/api/artist`, `/api/search`, `/api/search/albums`, `/api/search/artists`, `/api/streams`, `/api/radio`, `/api/cover`, serta `GET /s/{token}` untuk proxy stream bertoken.
 
 ### Lisensi
 

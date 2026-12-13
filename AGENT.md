@@ -55,13 +55,16 @@ Autonomous agents must **NEVER** violate the following five core invariants unde
 - **Audio-Master Synchronization**: `AudioClock` tracks hardware-consumed audio samples via `TrackedSamples`; video decoding holds audio start until the first frame is ready and stays synced to `AudioClock` across both the inline video stage and the PiP `ViewportBuilder`.
 - **Concurrency Guards**: `NadaApp` increments and verifies monotonic `view_id` and `playback_id` (`session_id`) tokens to prevent stale background task results from corrupting UI or playback state.
 
-#### Invariant 5: Design Token Adherence (iLaras v2.0 + Glisse Liquid Glass)
-- All visual modifications in `src-tauri/src/ui.rs` must follow the **iLaras v2.0 + Glisse Liquid Glass** tokens:
-  - Canvas: `BG_STUDIO` (`#111110`)
-  - Surfaces: `SURFACE_PANEL` (`#181820`), `SURFACE_CARD` (`#22222b`)
+#### Invariant 5: Design System & Cross-Platform UI Parity (iLaras v2.0 + Glisse Liquid Glass)
+- Canonical specification: [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md). The Desktop UI (`src-tauri/src/ui.rs`) is the single visual source of truth; `crates/nada-web` (and any future platform surface) must maintain strict 1:1 visual, component, iconography, and motion parity with Desktop so there is no UI divergence across platforms.
+- All visual modifications in `src-tauri/src/ui.rs` and `crates/nada-web/` must follow the **iLaras v2.0 + Glisse Liquid Glass** tokens & rules:
+  - Canvas: `BG_STUDIO` (`#111110`, `--bg-studio`)
+  - Surfaces: `SURFACE_PANEL` (`#181820`, `--surface-panel`), `SURFACE_CARD` (`#22222b`, `--surface-card`)
   - Gamelan brass & status accents: `ACCENT_BRASS` (`#d97706`), `ACCENT_GOLD` (`#f59e0b`), `GLASS_TERRACOTTA` (`#d65a38`), `STATUS_JADE` (`#10b981`)
-  - Premultiplied liquid glass tokens: `GLASS_BASE`, `GLASS_HOVER`, `GLASS_EDGE`, `GLASS_RIM_LIGHT`
-  - Typography: Native Windows `Segoe UI` (loaded via `configure_visuals`, falling back to `egui` default fonts).
+  - Premultiplied liquid glass tokens (`GLASS_BASE`, `GLASS_HOVER`, `GLASS_EDGE`, `GLASS_RIM_LIGHT`) & 5-layer `paint_floating_glass` chrome
+  - Pure vector iconography (`IconKind` / `icons.rs`) — never place raw Unicode symbols (`▶`, `✕`) inside buttons; use measured vector icon + label centering (`glisse_icon_text_button`)
+  - Fluid Apple-style motion: `90ms` tactile press shrink, `180ms–240ms` cubic ease-out panels/pills, `340ms` shared-component Artist hero transition (`SharedArtistHero`), and `1.45s` diagonal video skeleton/buffering shimmer (`paint_video_skeleton`)
+  - Typography: Native Windows `Segoe UI` (loaded via `configure_visuals`, with system CJK/Arabic & `egui` fallbacks) and matching system sans-serif + tabular monospace timestamps on Web.
 
 ---
 
@@ -69,9 +72,9 @@ Autonomous agents must **NEVER** violate the following five core invariants unde
 
 | Path | Layer / Module | Primary Responsibility |
 |---|---|---|
-| `crates/nada-core/src/` | Shared Domain | Shared DTOs (`Track`, `HomeSection`, `StreamsResponse`, `HealthResponse`, `ApiError`), `QueueState`, `VideoQualityPref`, `RepeatMode`, `SearchTab`, stream URL relativization (`relativize_streams`), cover host allowlist. |
-| `crates/nada-server/src/lib.rs` | Backend & Server Core | `Backend` (`RustyPipe`, `StreamProxy`, `BgEngine`), storage/cache directory resolution (`NADA_STORAGE_DIR`, `NADA_CACHE_DIR`), and the `ClientType::Ios` stream fallback. |
-| `crates/nada-server/src/http.rs` | HTTP API | Axum router/handlers (`/health`, `/api/*`, `/s/{token}`, `/api/cover`), optional Bearer auth for `/api/*`, CORS, cover-host allowlist, and static SPA serving. |
+| `crates/nada-core/src/` | Shared Domain | Shared DTOs (`Track`, `HomeSection`, `HomeItem`, `ArtistSummary`, `AlbumSummary`, `ArtistDetail`, `AlbumDetail`, `StreamsResponse`, `HealthResponse`, `ApiError`), `QueueState`, `VideoQualityPref`, `RepeatMode`, `SearchTab` (`Tracks`/`Videos`/`Albums`/`Artists`), `format_subscriber_count`, stream URL relativization (`relativize_streams`), cover host allowlist. |
+| `crates/nada-server/src/lib.rs` | Backend & Server Core | `Backend` (`RustyPipe`, `StreamProxy`, `BgEngine`), home/collection/track/video/album/artist search & detail resolvers, storage/cache directory resolution (`NADA_STORAGE_DIR`, `NADA_CACHE_DIR`), and the `ClientType::Ios` stream fallback. |
+| `crates/nada-server/src/http.rs` | HTTP API | Axum router/handlers (`/health`, `/api/home`, `/api/collection`, `/api/album`, `/api/artist`, `/api/search`, `/api/search/albums`, `/api/search/artists`, `/api/streams`, `/api/radio`, `/api/cover`, `/s/{token}`), optional Bearer auth for `/api/*`, CORS, cover-host allowlist, and static SPA serving. |
 | `crates/nada-server/src/main.rs` | Standalone Server Entry | Env-driven binary (`NADA_BIND`, `NADA_WORKERS`, `NADA_AUTH_TOKEN`, `NADA_WEB_DIR`) that serves the Axum app for Linux/Termux or remote use. |
 | `crates/nada-server/src/proxy.rs` | Streaming Proxy | Local Tokio HTTP server (`127.0.0.1:0`), `download_worker`, `CacheRangeReader`, ephemeral `.tmp` LRU cache (`MAX_DOWNLOADED_LRU = 10`). |
 | `crates/nada-server/src/streams.rs` | Stream Resolver | Candidate extraction, signature cipher parsing, `poToken` attachment, proxy registration. |
@@ -80,7 +83,8 @@ Autonomous agents must **NEVER** violate the following five core invariants unde
 | `src-tauri/src/main.rs` | Binary Entry | Windows GUI subsystem attribute (`windows_subsystem = "windows"` in release) and call to `nada::run()`. |
 | `src-tauri/src/lib.rs` | Desktop Host | `run()` entry, `eframe::run_native` viewport setup (fixed 430 px width, borderless, transparent), `tray-icon` menu, close-to-tray handling, run-at-startup, single-instance wake listener. |
 | `src-tauri/src/remote.rs` | Desktop Backend Facade | `DesktopBackend` (in-process `nada-server` by default, or `NADA_SERVER_URL` thin client with optional `NADA_AUTH_TOKEN`), `RemoteBackend` calling `/api/*`, stream URL resolution. |
-| `src-tauri/src/ui.rs` | Native Desktop UI | `NadaApp` (`eframe::App`), iLaras v2.0 + Glisse Liquid Glass rendering, search/home/collections, queue drawer with Autoplay, quality selector, inline video stage, PiP and fullscreen viewports, keyboard shortcuts, close dialog. |
+| `src-tauri/src/ui.rs` | Native Desktop UI | Canonical `NadaApp` (`eframe::App`), iLaras v2.0 + Glisse Liquid Glass rendering, 4-tab search (`Lagu\|Video\|Album\|Artis`) morphing into contextual Back button (`NavEntry` history), Album & Artist detail views with `SharedArtistHero` transition, collapsible header, sliding queue drawer with Autoplay, adaptive quality selector, `paint_video_skeleton` shimmer, inline/PiP/2-row fullscreen video HUDs, keyboard shortcuts, close dialog. |
+| `docs/DESIGN_SYSTEM.md` | Cross-Platform Design System | Authoritative 3-layer token table (Rust `egui` ↔ Web CSS `:root`), typography/radii scale, 19-icon vector spec, component state matrices, motion choreography, and Desktop-to-Web parity checklist. |
 | `src-tauri/src/media.rs` | Media Playback Engine | `MediaEngine`, `HttpRangeSource`, `rodio` + `symphonia` audio playback, `rust_h264` video decoding, `AudioClock` sync. |
 | `src-tauri/build.rs` | Build Script | Resolves `NADA_JNN_KEY` (env or `.env`) and embeds PE icons on Windows (`winres`). |
 | `Cargo.toml` | Workspace Manifest | 4-member workspace (`nada-core`, `nada-server`, `nada-web`, `src-tauri`), workspace version `0.3.0`, `rustypipe` pinned to `github.com/AnandaAp/rustypipe` (`rev = 71712e4`), release profile (`opt-level = "s"`, `lto = true`, `strip = true`, `panic = "abort"`, `codegen-units = 1`). |
@@ -95,12 +99,16 @@ Autonomous agents must **NEVER** violate the following five core invariants unde
 `Backend` lives in `crates/nada-server/src/lib.rs` and is re-exported by the desktop crate. All UI-to-backend calls execute natively inside Rust (`NadaApp` spawns Tokio tasks via `rt.spawn(...)` and receives `AsyncEvent` messages over `mpsc`):
 - `Backend::home_section(&self, section: &str) -> Result<HomeSection, String>` (`"community"`, `"releases"`, `"indonesia"`, `"international"`)
 - `Backend::collection_tracks(&self, id: &str, kind: &str) -> Result<Vec<Track>, String>` (`"album"`, `"playlist"`)
+- `Backend::album_detail(&self, id: &str) -> Result<AlbumDetail, String>`
+- `Backend::artist_detail(&self, id: &str) -> Result<ArtistDetail, String>`
 - `Backend::search(&self, query: &str, kind: &str) -> Result<Vec<Track>, String>` (`"tracks"`, `"videos"`)
+- `Backend::search_albums(&self, query: &str) -> Result<Vec<AlbumSummary>, String>`
+- `Backend::search_artists(&self, query: &str) -> Result<Vec<ArtistSummary>, String>`
 - `Backend::streams(&self, video_id: &str) -> Result<StreamsResponse, String>` (returns tokenized local proxy URLs `http://127.0.0.1:{port}/s/{token}`)
 - `Backend::radio(&self, video_id: &str) -> Result<Vec<Track>, String>`
 - `MediaEngine::{play, set_paused, seek, set_volume, stop, snapshot}`: Asynchronous command channel + shared `MediaSnapshot` for UI rendering.
 
-In thin-client mode, `DesktopBackend` (`src-tauri/src/remote.rs`) maps the same operations to `GET /api/home`, `/api/collection`, `/api/search`, `/api/streams`, and `/api/radio` on the configured `NADA_SERVER_URL`, sending `Authorization: Bearer <NADA_AUTH_TOKEN>` when a token is set.
+In thin-client mode, `DesktopBackend` (`src-tauri/src/remote.rs`) maps the same operations to `GET /api/home`, `/api/collection`, `/api/album`, `/api/artist`, `/api/search`, `/api/search/albums`, `/api/search/artists`, `/api/streams`, and `/api/radio` on the configured `NADA_SERVER_URL`, sending `Authorization: Bearer <NADA_AUTH_TOKEN>` when a token is set.
 
 ---
 
@@ -180,13 +188,16 @@ AI Agent **DILARANG KERAS** melanggar kelima invarian inti berikut dalam situasi
 - **Sinkronisasi Jam Acuan Audio**: `AudioClock` menghitung sampel audio aktual yang dikonsumsi perangkat keras melalui `TrackedSamples`; dekoder video menahan start audio hingga frame pertama siap dan tetap tersinkron ke `AudioClock` pada video stage maupun viewport PiP.
 - **Perlindungan Race Condition**: `NadaApp` memvalidasi ID transaksi monotonik `view_id` dan `playback_id` (`session_id`) agar hasil tugas asinkron yang usang tidak merusak state UI atau pemutaran.
 
-#### Invarian 5: Kepatuhan Sistem Desain iLaras v2.0 + Glisse Liquid Glass
-- Seluruh perubahan visual di `src-tauri/src/ui.rs` wajib mengikuti token desain **iLaras v2.0 + Glisse Liquid Glass**:
-  - Kanvas: `BG_STUDIO` (`#111110`)
-  - Permukaan: `SURFACE_PANEL` (`#181820`), `SURFACE_CARD` (`#22222b`)
+#### Invarian 5: Sistem Desain & Keselarasan UI Lintas Platform (iLaras v2.0 + Glisse Liquid Glass)
+- Spesifikasi kanonis: [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md). UI Desktop (`src-tauri/src/ui.rs`) adalah acuan visual tunggal; `crates/nada-web` (serta platform masa depan) wajib menjaga keselarasan visual, komponen, ikonografi, dan animasi 1:1 dengan Desktop tanpa perbedaan UI antar platform.
+- Seluruh perubahan visual di `src-tauri/src/ui.rs` dan `crates/nada-web/` wajib mengikuti token & aturan **iLaras v2.0 + Glisse Liquid Glass**:
+  - Kanvas: `BG_STUDIO` (`#111110`, `--bg-studio`)
+  - Permukaan: `SURFACE_PANEL` (`#181820`, `--surface-panel`), `SURFACE_CARD` (`#22222b`, `--surface-card`)
   - Aksen kuningan gamelan & status: `ACCENT_BRASS` (`#d97706`), `ACCENT_GOLD` (`#f59e0b`), `GLASS_TERRACOTTA` (`#d65a38`), `STATUS_JADE` (`#10b981`)
-  - Token liquid glass premultiplied: `GLASS_BASE`, `GLASS_HOVER`, `GLASS_EDGE`, `GLASS_RIM_LIGHT`
-  - Tipografi: Font sistem Windows `Segoe UI` (dengan fallback font bawaan `egui`).
+  - Token liquid glass premultiplied (`GLASS_BASE`, `GLASS_HOVER`, `GLASS_EDGE`, `GLASS_RIM_LIGHT`) & resep 5-lapis `paint_floating_glass`
+  - Ikonografi vektor murni (`IconKind` / `icons.rs`) — dilarang memakai simbol Unicode mentah (`▶`, `✕`) di dalam tombol; gunakan ikon vektor terukur (`glisse_icon_text_button`)
+  - Gerak halus bergaya Apple: tekan taktil `90ms`, panel/pill *cubic ease-out* `180ms–240ms`, transisi *shared-component* Artis `340ms` (`SharedArtistHero`), serta *skeleton/buffering shimmer* diagonal `1.45s` (`paint_video_skeleton`)
+  - Tipografi: Font sistem Windows `Segoe UI` (dengan fallback CJK/Arab & font bawaan `egui`) serta sans-serif sistem + timestamp monospace tabular yang selaras di Web.
 
 ---
 
@@ -194,9 +205,9 @@ AI Agent **DILARANG KERAS** melanggar kelima invarian inti berikut dalam situasi
 
 | Berkas | Lapisan / Modul | Tanggung Jawab Utama |
 |---|---|---|
-| `crates/nada-core/src/` | Domain Bersama | DTO bersama (`Track`, `HomeSection`, `StreamsResponse`, `HealthResponse`, `ApiError`), `QueueState`, `VideoQualityPref`, `RepeatMode`, `SearchTab`, relativisasi URL stream (`relativize_streams`), allowlist host cover. |
-| `crates/nada-server/src/lib.rs` | Inti Backend & Server | `Backend` (`RustyPipe`, `StreamProxy`, `BgEngine`), resolusi direktori storage/cache (`NADA_STORAGE_DIR`, `NADA_CACHE_DIR`), dan fallback stream `ClientType::Ios`. |
-| `crates/nada-server/src/http.rs` | HTTP API | Router/handler Axum (`/health`, `/api/*`, `/s/{token}`, `/api/cover`), auth Bearer opsional untuk `/api/*`, CORS, allowlist host cover, dan penyajian SPA statis. |
+| `crates/nada-core/src/` | Domain Bersama | DTO bersama (`Track`, `HomeSection`, `HomeItem`, `ArtistSummary`, `AlbumSummary`, `ArtistDetail`, `AlbumDetail`, `StreamsResponse`, `HealthResponse`, `ApiError`), `QueueState`, `VideoQualityPref`, `RepeatMode`, `SearchTab` (`Tracks`/`Videos`/`Albums`/`Artists`), `format_subscriber_count`, relativisasi URL stream (`relativize_streams`), allowlist host cover. |
+| `crates/nada-server/src/lib.rs` | Inti Backend & Server | `Backend` (`RustyPipe`, `StreamProxy`, `BgEngine`), resolver beranda/koleksi/pencarian & detail lagu/video/album/artis, resolusi direktori storage/cache (`NADA_STORAGE_DIR`, `NADA_CACHE_DIR`), dan fallback stream `ClientType::Ios`. |
+| `crates/nada-server/src/http.rs` | HTTP API | Router/handler Axum (`/health`, `/api/home`, `/api/collection`, `/api/album`, `/api/artist`, `/api/search`, `/api/search/albums`, `/api/search/artists`, `/api/streams`, `/api/radio`, `/api/cover`, `/s/{token}`), auth Bearer opsional untuk `/api/*`, CORS, allowlist host cover, dan penyajian SPA statis. |
 | `crates/nada-server/src/main.rs` | Entry Server Standalone | Biner berbasis env (`NADA_BIND`, `NADA_WORKERS`, `NADA_AUTH_TOKEN`, `NADA_WEB_DIR`) yang menyajikan aplikasi Axum untuk Linux/Termux atau penggunaan remote. |
 | `crates/nada-server/src/proxy.rs` | Proksi Streaming | Server HTTP Tokio lokal (`127.0.0.1:0`), `download_worker`, `CacheRangeReader`, cache sementara LRU (`MAX_DOWNLOADED_LRU = 10`). |
 | `crates/nada-server/src/streams.rs` | Resolver Stream | Ekstraksi kandidat stream, parsing cipher tanda tangan, penyematan `poToken`, registrasi URL proksi. |
@@ -205,7 +216,8 @@ AI Agent **DILARANG KERAS** melanggar kelima invarian inti berikut dalam situasi
 | `src-tauri/src/main.rs` | Titik Masuk Biner | Atribut `windows_subsystem = "windows"` pada rilis dan pemanggilan `nada::run()`. |
 | `src-tauri/src/lib.rs` | Host Desktop | Entry `run()`, konfigurasi viewport `eframe::run_native` (lebar tetap 430 px, borderless, transparan), menu `tray-icon`, perilaku close-to-tray, run-at-startup, listener `wake.port`. |
 | `src-tauri/src/remote.rs` | Fasad Backend Desktop | `DesktopBackend` (`nada-server` in-process secara default, atau thin client `NADA_SERVER_URL` dengan `NADA_AUTH_TOKEN` opsional), `RemoteBackend` yang memanggil `/api/*`, resolusi URL stream. |
-| `src-tauri/src/ui.rs` | Antarmuka Native | `NadaApp` (`eframe::App`), token iLaras v2.0 + Glisse, pencarian/beranda/koleksi, queue drawer dengan Autoplay, pemilih kualitas, video stage inline, viewport PiP dan fullscreen, pintasan keyboard, dialog tutup. |
+| `src-tauri/src/ui.rs` | Antarmuka Native | `NadaApp` kanonis (`eframe::App`), token iLaras v2.0 + Glisse, pencarian 4-tab (`Lagu\|Video\|Album\|Artis`) yang berubah menjadi tombol Kembali kontekstual (`NavEntry`), halaman detail Album & Artis dengan transisi `SharedArtistHero`, header *auto-collapse*, queue drawer *slide-in* dengan Autoplay, pemilih kualitas adaptif, `paint_video_skeleton` shimmer, HUD video inline/PiP/fullscreen 2-baris, pintasan keyboard, dialog tutup. |
+| `docs/DESIGN_SYSTEM.md` | Sistem Desain Lintas Platform | Spesifikasi kanonis token 3-lapis (Rust `egui` ↔ CSS `:root`), skala tipografi/radius, 19 ikon vektor, matriks state komponen, koreografi animasi, dan checklist paritas Desktop-ke-Web. |
 | `src-tauri/src/media.rs` | Mesin Pemutaran Media | `MediaEngine`, `HttpRangeSource`, pemutar audio `rodio`/`symphonia`, dekoder video `rust_h264`, sinkronisasi `AudioClock`. |
 | `src-tauri/build.rs` | Skrip Build | Resolusi `NADA_JNN_KEY` (env atau `.env`) serta penyematan ikon PE Windows (`winres`). |
 | `Cargo.toml` | Manifes Workspace | Workspace 4 crate (`nada-core`, `nada-server`, `nada-web`, `src-tauri`), versi workspace `0.3.0`, `rustypipe` di-pin ke `github.com/AnandaAp/rustypipe` (`rev = 71712e4`), profil rilis (`opt-level = "s"`, `lto = true`, `strip = true`, `panic = "abort"`, `codegen-units = 1`). |
@@ -220,12 +232,16 @@ AI Agent **DILARANG KERAS** melanggar kelima invarian inti berikut dalam situasi
 `Backend` berada di `crates/nada-server/src/lib.rs` dan di-re-export oleh crate desktop. Komunikasi antara UI dan backend berjalan langsung di Rust melalui `Tokio` (`rt.spawn(...)`) dan saluran `mpsc` (`AsyncEvent`):
 - `Backend::home_section(&self, section: &str)` (`"community"`, `"releases"`, `"indonesia"`, `"international"`)
 - `Backend::collection_tracks(&self, id: &str, kind: &str)` (`"album"`, `"playlist"`)
+- `Backend::album_detail(&self, id: &str)`
+- `Backend::artist_detail(&self, id: &str)`
 - `Backend::search(&self, query: &str, kind: &str)` (`"tracks"`, `"videos"`)
+- `Backend::search_albums(&self, query: &str)`
+- `Backend::search_artists(&self, query: &str)`
 - `Backend::streams(&self, video_id: &str)` (mengembalikan tautan proksi lokal `http://127.0.0.1:{port}/s/{token}`)
 - `Backend::radio(&self, video_id: &str)`
 - `MediaEngine::{play, set_paused, seek, set_volume, stop, snapshot}`: Saluran perintah pemutaran asinkron dan `MediaSnapshot` bersama untuk render UI.
 
-Dalam mode thin client, `DesktopBackend` (`src-tauri/src/remote.rs`) memetakan operasi yang sama ke `GET /api/home`, `/api/collection`, `/api/search`, `/api/streams`, dan `/api/radio` pada `NADA_SERVER_URL`, dengan header `Authorization: Bearer <NADA_AUTH_TOKEN>` bila token diatur.
+Dalam mode thin client, `DesktopBackend` (`src-tauri/src/remote.rs`) memetakan operasi yang sama ke `GET /api/home`, `/api/collection`, `/api/album`, `/api/artist`, `/api/search`, `/api/search/albums`, `/api/search/artists`, `/api/streams`, dan `/api/radio` pada `NADA_SERVER_URL`, dengan header `Authorization: Bearer <NADA_AUTH_TOKEN>` bila token diatur.
 
 ---
 

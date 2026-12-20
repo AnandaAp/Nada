@@ -9602,7 +9602,7 @@ impl eframe::App for NadaApp {
                         let drag_rect = Rect::from_min_max(
                             title_rect.min,
                             Pos2::new(
-                                (title_rect.max.x - 66.0).max(title_rect.min.x),
+                                (title_rect.max.x - 96.0).max(title_rect.min.x),
                                 title_rect.max.y,
                             ),
                         );
@@ -9647,6 +9647,32 @@ impl eframe::App for NadaApp {
                             .clicked()
                             {
                                 self.request_close_or_confirm(&ctx);
+                            }
+                            let (exp_icon, exp_tip) = if expanded {
+                                (IconKind::Collapse, "Kembali ke Mini-Player")
+                            } else {
+                                (IconKind::Expand, "Perluas ke Mode Desktop")
+                            };
+                            if glisse_icon_button(
+                                ui,
+                                "title_expand_btn",
+                                exp_icon,
+                                Vec2::new(26.0, 22.0),
+                                GlisseVariant::Ghost,
+                            )
+                            .on_hover_text(exp_tip)
+                            .clicked()
+                            {
+                                if expanded {
+                                    ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+                                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
+                                        430.0, 640.0,
+                                    )));
+                                } else {
+                                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
+                                        1160.0, 740.0,
+                                    )));
+                                }
                             }
                             if glisse_icon_button(
                                 ui,

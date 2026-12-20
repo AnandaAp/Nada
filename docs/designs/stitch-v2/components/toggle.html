@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Toggle — Nada 2.0 — iLaras v2.0</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+</head>
+<body class="bg-bg-studio text-text-main font-body p-gutter-xl max-w-5xl mx-auto">
+
+  <header class="mb-section">
+    <h1 class="font-headline text-headline-lg text-text-main mb-gutter-sm">Toggle</h1>
+    <p class="text-body-md text-text-muted">
+      Sakelar status Jade (#10b981) untuk Autoplay antrean dan mode Video pada bilah Now Playing.
+    </p>
+  </header>
+
+  <section class="mb-section">
+    <h2 class="font-headline text-headline-md text-text-main mb-gutter-xs">standard</h2>
+    <p class="text-body-sm text-text-muted mb-gutter-lg">
+      Sakelar ringkas aktif/nonaktif dengan indikator Jade.
+    </p>
+    <div class="flex flex-wrap items-center gap-gutter-lg">
+      <!-- COMPONENT: toggle-standard -->
+      <button data-component-id="toggle-standard" data-component-type="toggle" data-component-variant="standard"
+              type="button"
+              role="switch"
+              aria-checked="true"
+              aria-label="Autoplay"
+              class="relative inline-flex h-6 w-11 items-center rounded-full bg-status-jade p-0.5 transition-colors duration-state-change ease-state-change">
+        <span class="inline-block h-5 w-5 translate-x-5 rounded-full bg-bg-studio transition-transform duration-state-change"></span>
+      </button>
+    </div>
+  </section>
+
+  <section class="mb-section">
+    <h2 class="font-headline text-headline-md text-text-main mb-gutter-xs">with-label</h2>
+    <p class="text-body-sm text-text-muted mb-gutter-lg">
+      Sakelar dengan label teks sejajar.
+    </p>
+    <div class="flex flex-wrap items-center gap-gutter-lg">
+      <!-- COMPONENT: toggle-label -->
+      <label data-component-id="toggle-label" data-component-type="toggle" data-component-variant="with-label" class="inline-flex items-center gap-gutter-md cursor-pointer">
+        <span data-design-text-token="body-md" class="font-body text-body-md text-text-main">Autoplay</span>
+        <button type="button"
+                role="switch"
+                aria-checked="true"
+                class="relative inline-flex h-6 w-11 items-center rounded-full bg-status-jade p-0.5 transition-colors duration-state-change">
+          <span class="inline-block h-5 w-5 translate-x-5 rounded-full bg-bg-studio"></span>
+        </button>
+      </label>
+    </div>
+  </section>
+
+  <section class="mb-section">
+    <h2 class="font-headline text-headline-md text-text-main mb-gutter-xs">with-description</h2>
+    <p class="text-body-sm text-text-muted mb-gutter-lg">
+      Sakelar lengkap dengan deskripsi fungsi di panel Antrean.
+    </p>
+    <div class="flex flex-wrap items-center gap-gutter-lg">
+      <!-- COMPONENT: toggle-description -->
+      <label data-component-id="toggle-description" data-component-type="toggle" data-component-variant="with-description" class="flex items-center justify-between gap-gutter-lg w-80 p-gutter-md rounded-md bg-surface-card border border-border-subtle cursor-pointer">
+        <div class="flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg text-text-main">Autoplay</span>
+          <span data-design-text-token="body-sm" id="toggle-desc-1" class="font-body text-body-sm text-text-muted">Putar lagu serupa berikutnya</span>
+        </div>
+        <button type="button"
+                role="switch"
+                aria-checked="true"
+                aria-describedby="toggle-desc-1"
+                class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-status-jade p-0.5 transition-colors duration-state-change">
+          <span class="inline-block h-5 w-5 translate-x-5 rounded-full bg-bg-studio"></span>
+        </button>
+      </label>
+    </div>
+  </section>
+
+</body>
+</html>

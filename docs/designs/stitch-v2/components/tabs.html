@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tabs — Nada 2.0 — iLaras v2.0</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+</head>
+<body class="bg-bg-studio text-text-main font-body p-gutter-xl max-w-5xl mx-auto">
+
+  <header class="mb-section">
+    <h1 class="font-headline text-headline-lg text-text-main mb-gutter-sm">Tabs</h1>
+    <p class="text-body-md text-text-muted">
+      Kapsul filter segmen Glisse dengan pil aktif Glass Terracotta (#d65a38) untuk Lagu, Video, Album, dan Artis.
+    </p>
+  </header>
+
+  <section class="mb-section">
+    <h2 class="font-headline text-headline-md text-text-main mb-gutter-xs">horizontal</h2>
+    <p class="text-body-sm text-text-muted mb-gutter-lg">
+      Kapsul 4-tab di bar atas untuk menyaring katalog musik dan video.
+    </p>
+    <div class="flex flex-wrap items-center gap-gutter-lg">
+      <!-- COMPONENT: tabs-horizontal -->
+      <div
+        data-component-id="tabs-horizontal"
+        data-component-type="tabs"
+        data-component-variant="horizontal"
+      >
+        <div role="tablist" aria-label="Kategori media" class="inline-flex items-center gap-gutter-xs p-gutter-xs rounded-full bg-surface-panel border border-border-glass">
+          <button
+            role="tab"
+            id="tab-lagu"
+            aria-selected="true"
+            aria-controls="panel-lagu"
+            tabindex="0"
+            class="px-gutter-lg py-gutter-xs rounded-full bg-glass-terracotta text-on-glass-terracotta transition-colors duration-state-change ease-state-change"
+          >
+            <span data-design-text-token="label-md" class="font-label text-label-md">Lagu</span>
+          </button>
+          <button
+            role="tab"
+            id="tab-video"
+            aria-selected="false"
+            aria-controls="panel-video"
+            tabindex="-1"
+            class="px-gutter-lg py-gutter-xs rounded-full text-text-muted hover:text-text-main transition-colors duration-state-change ease-state-change"
+          >
+            <span data-design-text-token="label-md" class="font-label text-label-md">Video</span>
+          </button>
+          <button
+            role="tab"
+            id="tab-album"
+            aria-selected="false"
+            aria-controls="panel-album"
+            tabindex="-1"
+            class="px-gutter-lg py-gutter-xs rounded-full text-text-muted hover:text-text-main transition-colors duration-state-change ease-state-change"
+          >
+            <span data-design-text-token="label-md" class="font-label text-label-md">Album</span>
+          </button>
+          <button
+            role="tab"
+            id="tab-artis"
+            aria-selected="false"
+            aria-controls="panel-artis"
+            tabindex="-1"
+            class="px-gutter-lg py-gutter-xs rounded-full text-text-muted hover:text-text-main transition-colors duration-state-change ease-state-change"
+          >
+            <span data-design-text-token="label-md" class="font-label text-label-md">Artis</span>
+          </button>
+        </div>
+
+        <div
+          role="tabpanel"
+          id="panel-lagu"
+          aria-labelledby="tab-lagu"
+          tabindex="0"
+          class="mt-gutter-md text-body-sm text-text-muted"
+        >
+          Menampilkan daftar lagu terpopuler.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="mb-section">
+    <h2 class="font-headline text-headline-md text-text-main mb-gutter-xs">with-icon</h2>
+    <p class="text-body-sm text-text-muted mb-gutter-lg">
+      Variasi tab dengan ikon vektor di samping label.
+    </p>
+    <div class="flex flex-wrap items-center gap-gutter-lg">
+      <!-- COMPONENT: tabs-with-icon -->
+      <div
+        data-component-id="tabs-with-icon"
+        data-component-type="tabs"
+        data-component-variant="with-icon"
+      >
+        <div role="tablist" aria-label="Tampilan pemutar" class="inline-flex items-center gap-gutter-xs p-gutter-xs rounded-full bg-surface-panel border border-border-glass">
+          <button
+            role="tab"
+            id="tab-audio"
+            aria-selected="true"
+            aria-controls="panel-audio"
+            tabindex="0"
+            class="inline-flex items-center gap-gutter-xs px-gutter-lg py-gutter-xs rounded-full bg-glass-terracotta text-on-glass-terracotta"
+          >
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M9 18V5l12-2v13" />
+              <circle cx="6" cy="18" r="3" />
+              <circle cx="18" cy="16" r="3" />
+            </svg>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Audio</span>
+          </button>
+          <button
+            role="tab"
+            id="tab-mv"
+            aria-selected="false"
+            aria-controls="panel-mv"
+            tabindex="-1"
+            class="inline-flex items-center gap-gutter-xs px-gutter-lg py-gutter-xs rounded-full text-text-muted hover:text-text-main"
+          >
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="2" y="5" width="20" height="14" rx="2" />
+              <polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none" />
+            </svg>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Video</span>
+          </button>
+        </div>
+
+        <div
+          role="tabpanel"
+          id="panel-audio"
+          aria-labelledby="tab-audio"
+          tabindex="0"
+          class="mt-gutter-md text-body-sm text-text-muted"
+        >
+          Mode pemutaran audio studio.
+        </div>
+      </div>
+    </div>
+  </section>
+
+</body>
+</html>

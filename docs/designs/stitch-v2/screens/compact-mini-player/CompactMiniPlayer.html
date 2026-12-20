@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nada 2.0 — Mode Mini-Player</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <style>
+    .glisse-glass {
+      background: rgba(20, 21, 30, 0.80);
+      backdrop-filter: blur(22px) saturate(160%);
+      -webkit-backdrop-filter: blur(22px) saturate(160%);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 12px 32px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.4);
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-bg-studio text-text-main font-body antialiased selection:bg-accent-brass selection:text-on-accent-brass">
+  <div class="min-h-screen w-full flex items-start justify-center bg-bg-studio">
+    <!-- Compact 430x640 Borderless Dark Translucent Obsidian Window -->
+    <div class="w-[430px] h-[640px] bg-bg-studio rounded-xl border border-white/10 flex flex-col relative overflow-hidden shadow-2xl">
+      <!-- Slim 30px Top Titlebar -->
+      <div class="h-[30px] shrink-0 px-3 flex items-center justify-between">
+        <!-- Left: Small Nada App Icon -->
+        <div class="flex items-center gap-1.5" aria-label="Nada">
+          <span class="w-4 h-4 rounded-sm bg-surface-card border border-border-glass flex items-center justify-center">
+            <svg class="w-2.5 h-2.5 text-accent-gold" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <rect x="3" y="10" width="3" height="8" rx="1.5" />
+              <rect x="10.5" y="4" width="3" height="16" rx="1.5" />
+              <rect x="18" y="8" width="3" height="10" rx="1.5" />
+            </svg>
+          </span>
+        </div>
+        <!-- Right: Clean Vector Minimize & Close -->
+        <div class="flex items-center gap-1">
+          <button type="button" aria-label="Minimalkan" class="w-6 h-6 rounded-sm text-text-muted hover:text-text-main hover:bg-surface-card flex items-center justify-center transition-colors">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="6" y1="12" x2="18" y2="12" />
+            </svg>
+          </button>
+          <button type="button" aria-label="Tutup" class="w-6 h-6 rounded-sm text-text-muted hover:text-text-main hover:bg-glass-terracotta/40 flex items-center justify-center transition-colors">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="6" y1="6" x2="18" y2="18" />
+              <line x1="18" y1="6" x2="6" y2="18" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Detached Floating Top Glass Header (3 Clean Rows) -->
+      <header class="mx-[10px] mt-[2px] mb-[6px] shrink-0 glisse-glass rounded-[18px] p-3 flex flex-col gap-2.5 z-20">
+        <!-- Row 1: nada. wordmark left + Expand & Home ghost buttons right -->
+        <div class="flex items-center justify-between">
+          <a href="#beranda" class="font-display text-headline-md tracking-tight flex items-baseline">
+            <span class="text-text-main">nada</span><span class="text-accent-gold">.</span>
+          </a>
+          <div class="flex items-center gap-1.5">
+            <button type="button" aria-label="Perluas ke Mode Desktop" title="Perluas ke Mode Desktop (1280×800)" class="w-8 h-8 rounded-full text-text-muted hover:text-text-main hover:bg-surface-card/70 border border-transparent hover:border-border-glass flex items-center justify-center transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 3 21 3 21 9" />
+                <polyline points="9 21 3 21 3 15" />
+                <line x1="21" y1="3" x2="14" y2="10" />
+                <line x1="3" y1="21" x2="10" y2="14" />
+              </svg>
+            </button>
+            <button type="button" aria-label="Beranda" class="w-8 h-8 rounded-full text-accent-gold hover:bg-surface-card/70 border border-transparent hover:border-border-glass flex items-center justify-center transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9Z" />
+                <path d="M9 21V12h6v9" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Row 2: Search Pill with Vector Search Icon on the RIGHT -->
+        <label class="relative flex items-center w-full h-9 rounded-full bg-surface-panel border border-border-subtle px-3.5 focus-within:border-accent-gold transition-colors">
+          <input type="search" placeholder="Cari lagu atau video..." class="w-full bg-transparent border-0 p-0 pr-2 text-body-sm text-text-main placeholder:text-text-dimmed focus:ring-0 focus:outline-none">
+          <span aria-hidden="true" class="text-text-muted flex items-center shrink-0">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7" />
+              <line x1="20" y1="20" x2="16.2" y2="16.2" />
+            </svg>
+          </span>
+        </label>
+
+        <!-- Row 3: Left-aligned 4-tab capsule + Ghost Refresh button on far right -->
+        <div class="flex items-center justify-between gap-2">
+          <div role="tablist" aria-label="Filter katalog" class="inline-flex items-center gap-0.5 p-[3px] rounded-full bg-surface-panel border border-border-subtle">
+            <button role="tab" aria-selected="true" class="px-3 py-1 rounded-full bg-glass-terracotta text-white font-label text-label-sm">Lagu</button>
+            <button role="tab" aria-selected="false" class="px-3 py-1 rounded-full text-text-muted hover:text-text-main font-label text-label-sm">Video</button>
+            <button role="tab" aria-selected="false" class="px-3 py-1 rounded-full text-text-muted hover:text-text-main font-label text-label-sm">Album</button>
+            <button role="tab" aria-selected="false" class="px-3 py-1 rounded-full text-text-muted hover:text-text-main font-label text-label-sm">Artis</button>
+          </div>
+          <button type="button" aria-label="Segarkan" class="w-8 h-8 rounded-full text-text-muted hover:text-accent-gold hover:bg-surface-card/70 flex items-center justify-center transition-colors shrink-0">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Scrollable Home Content -->
+      <main class="flex-1 overflow-y-auto px-3 pt-2 pb-36 flex flex-col gap-5">
+        <!-- Greeting Block -->
+        <section class="flex flex-col gap-0.5">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-accent-gold uppercase tracking-widest">DISCOVER</span>
+          <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-text-main">Mau dengerin apa?</h1>
+        </section>
+
+        <!-- Shelf 1: Lagu Hits di Indonesia (3 compact cards in horizontal row) -->
+        <section class="flex flex-col gap-2.5">
+          <div class="flex flex-col">
+            <h2 data-design-text-token="title-md" class="font-title text-title-md text-text-main">Lagu Hits di Indonesia</h2>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted">Chart musik harian terpopuler</p>
+          </div>
+          <div class="flex items-stretch gap-2.5 overflow-x-auto">
+            <article class="w-[118px] shrink-0 rounded-xl bg-card-idle hover:bg-card-hover border border-border-subtle p-2 flex flex-col gap-1.5 transition-colors">
+              <img src="../../images/album_hindia_lagipula.jpg" alt="Evaluasi" class="aspect-square w-full rounded-lg object-cover">
+              <div class="flex flex-col min-w-0">
+                <span class="font-label text-label-md text-text-main truncate">Evaluasi</span>
+                <span class="font-body text-body-sm text-text-muted truncate">Hindia</span>
+              </div>
+            </article>
+            <article class="w-[118px] shrink-0 rounded-xl bg-card-idle hover:bg-card-hover border border-border-subtle p-2 flex flex-col gap-1.5 transition-colors">
+              <img src="../../images/album_nadin_selamat.jpg" alt="Bertaut" class="aspect-square w-full rounded-lg object-cover">
+              <div class="flex flex-col min-w-0">
+                <span class="font-label text-label-md text-text-main truncate">Bertaut</span>
+                <span class="font-body text-body-sm text-text-muted truncate">Nadin Amizah</span>
+              </div>
+            </article>
+            <article class="w-[118px] shrink-0 rounded-xl bg-card-idle hover:bg-card-hover border border-border-subtle p-2 flex flex-col gap-1.5 transition-colors">
+              <img src="../../images/album_tulus_manusia.jpg" alt="Hati-Hati di Jalan" class="aspect-square w-full rounded-lg object-cover">
+              <div class="flex flex-col min-w-0">
+                <span class="font-label text-label-md text-text-main truncate">Hati-Hati di Jalan</span>
+                <span class="font-body text-body-sm text-text-muted truncate">Tulus</span>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- Shelf 2: Top Global (peeking behind floating bottom dock) -->
+        <section class="flex flex-col gap-2.5">
+          <h2 data-design-text-token="title-md" class="font-title text-title-md text-text-main">Top Global</h2>
+          <div class="flex items-stretch gap-2.5 overflow-x-auto">
+            <article class="w-[118px] shrink-0 rounded-xl bg-card-idle border border-border-subtle p-2 flex flex-col gap-1.5">
+              <img src="../../images/album_intl_midnight.jpg" alt="Midnight Echo" class="aspect-square w-full rounded-lg object-cover">
+              <div class="flex flex-col min-w-0">
+                <span class="font-label text-label-md text-text-main truncate">Midnight Echo</span>
+                <span class="font-body text-body-sm text-text-muted truncate">Kaelen Vance</span>
+              </div>
+            </article>
+            <article class="w-[118px] shrink-0 rounded-xl bg-card-idle border border-border-subtle p-2 flex flex-col gap-1.5">
+              <img src="../../images/album_intl_velvet.jpg" alt="Velvet Brass" class="aspect-square w-full rounded-lg object-cover">
+              <div class="flex flex-col min-w-0">
+                <span class="font-label text-label-md text-text-main truncate">Velvet Brass</span>
+                <span class="font-body text-body-sm text-text-muted truncate">Marcus Cole</span>
+              </div>
+            </article>
+            <article class="w-[118px] shrink-0 rounded-xl bg-card-idle border border-border-subtle p-2 flex flex-col gap-1.5">
+              <img src="../../images/album_bernadya_sialnya.jpg" alt="Satu Bulan" class="aspect-square w-full rounded-lg object-cover">
+              <div class="flex flex-col min-w-0">
+                <span class="font-label text-label-md text-text-main truncate">Satu Bulan</span>
+                <span class="font-body text-body-sm text-text-muted truncate">Bernadya</span>
+              </div>
+            </article>
+          </div>
+        </section>
+      </main>
+
+      <!-- Detached Floating Bottom Now Playing Dock (3 Clean Rows) -->
+      <footer class="absolute bottom-[10px] left-[10px] right-[10px] z-30 glisse-glass rounded-[18px] p-3 flex flex-col gap-2.5">
+        <!-- Row 1: Scrubber with Brass Fill & Glowing Thumb Knob -->
+        <div class="flex items-center gap-2">
+          <span class="font-mono text-mono-sm text-text-muted tabular-nums">0:00</span>
+          <div class="flex-1 h-1 rounded-full bg-surface-card relative flex items-center">
+            <div class="h-full w-1/3 rounded-full bg-accent-brass"></div>
+            <span class="w-2.5 h-2.5 rounded-full bg-text-main ring-2 ring-accent-brass shadow-[0_0_8px_rgba(245,158,11,0.8)] -ml-1"></span>
+          </div>
+          <span class="font-mono text-mono-sm text-text-dimmed tabular-nums">4:16</span>
+        </div>
+
+        <!-- Row 2: 44x44 Art + Track Info Left, Prev / 40x40 Brass Play / Next Right -->
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <img src="../../images/album_intl_midnight.jpg" alt="Beautiful Goodbye" class="w-11 h-11 rounded-md object-cover border border-border-subtle shrink-0">
+            <div class="flex flex-col min-w-0">
+              <span class="font-label text-label-lg text-text-main truncate">Beautiful Goodbye</span>
+              <span class="font-body text-body-sm text-text-muted truncate">Maroon 5</span>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" aria-label="Sebelumnya" class="w-8 h-8 rounded-full text-text-main hover:text-accent-gold flex items-center justify-center transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="5" y1="5" x2="5" y2="19" />
+                <polygon points="19 5 9 12 19 19 19 5" fill="currentColor" />
+              </svg>
+            </button>
+            <button type="button" aria-label="Putar" class="w-10 h-10 rounded-full bg-accent-brass text-on-accent-brass hover:bg-accent-gold flex items-center justify-center shadow-lg transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M7.5 4.86a1.25 1.25 0 0 1 1.9-.1l10.2 7.14a1.25 1.25 0 0 1 0 2.04L9.4 21.08a1.25 1.25 0 0 1-1.9-1.02V4.86Z" />
+              </svg>
+            </button>
+            <button type="button" aria-label="Berikutnya" class="w-8 h-8 rounded-full text-text-main hover:text-accent-gold flex items-center justify-center transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="5 5 15 12 5 19 5 5" fill="currentColor" />
+                <line x1="19" y1="5" x2="19" y2="19" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Row 3: Repeat (active terracotta) & Shuffle Left; Volume Slider & Queue Right -->
+        <div class="flex items-center justify-between gap-2 pt-0.5">
+          <div class="flex items-center gap-1.5">
+            <button type="button" aria-label="Ulangi" aria-pressed="true" class="w-7 h-7 rounded-full bg-glass-terracotta/20 border border-glass-terracotta/60 text-glass-terracotta flex items-center justify-center transition-colors">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="17 2 21 6 17 10" /><path d="M3 11V9a4 4 0 0 1 4-4h14" />
+                <polyline points="7 22 3 18 7 14" /><path d="M21 13v2a4 4 0 0 1-4 4H3" />
+              </svg>
+            </button>
+            <button type="button" aria-label="Acak" class="w-7 h-7 rounded-full text-text-muted hover:text-text-main flex items-center justify-center transition-colors">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="16 3 21 3 21 8" /><line x1="4" y1="20" x2="21" y2="3" />
+                <polyline points="21 16 21 21 16 21" /><line x1="15" y1="15" x2="21" y2="21" />
+                <line x1="4" y1="4" x2="9" y2="9" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <div class="flex items-center gap-1.5 w-20">
+              <svg class="w-3.5 h-3.5 text-text-muted shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+              </svg>
+              <div class="flex-1 h-1 rounded-full bg-surface-card overflow-hidden">
+                <div class="h-full w-3/4 rounded-full bg-accent-brass"></div>
+              </div>
+            </div>
+            <button type="button" aria-label="Antrean" class="w-7 h-7 rounded-full text-text-muted hover:text-text-main flex items-center justify-center transition-colors">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="9" y1="6" x2="20" y2="6" /><line x1="9" y1="12" x2="20" y2="12" /><line x1="9" y1="18" x2="20" y2="18" />
+                <circle cx="4.5" cy="6" r="1.2" fill="currentColor" stroke="none" /><circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none" /><circle cx="4.5" cy="18" r="1.2" fill="currentColor" stroke="none" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </footer>
+    </div>
+  </div>
+</body>
+</html>

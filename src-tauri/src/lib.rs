@@ -373,8 +373,8 @@ pub fn run() {
         .with_title("Nada")
         .with_inner_size([430.0, 640.0])
         .with_min_inner_size([430.0, 520.0])
-        .with_max_inner_size([430.0, 4096.0])
-        .with_maximize_button(false)
+        .with_max_inner_size([3840.0, 2160.0])
+        .with_maximize_button(true)
         .with_decorations(false)
         .with_transparent(true);
     if let Some(ic) = egui_icon {

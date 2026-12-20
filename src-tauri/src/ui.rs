@@ -63,6 +63,8 @@ pub enum IconKind {
     Pip,
     Fullscreen,
     ExitFullscreen,
+    Expand,
+    Collapse,
     Volume,
     VolumeMuted,
 }
@@ -541,6 +543,31 @@ fn paint_icon(
                     stroke,
                 ));
             }
+        }
+        IconKind::Expand => {
+            let d = s * 0.62;
+            let k = s * 0.36;
+            // Top-right outward arrow
+            painter.line_segment([Pos2::new(center.x + d - k, center.y - d), Pos2::new(center.x + d, center.y - d)], stroke);
+            painter.line_segment([Pos2::new(center.x + d, center.y - d), Pos2::new(center.x + d, center.y - d + k)], stroke);
+            painter.line_segment([Pos2::new(center.x + d, center.y - d), Pos2::new(center.x + s * 0.14, center.y - s * 0.14)], stroke);
+            // Bottom-left outward arrow
+            painter.line_segment([Pos2::new(center.x - d + k, center.y + d), Pos2::new(center.x - d, center.y + d)], stroke);
+            painter.line_segment([Pos2::new(center.x - d, center.y + d), Pos2::new(center.x - d, center.y + d - k)], stroke);
+            painter.line_segment([Pos2::new(center.x - d, center.y + d), Pos2::new(center.x - s * 0.14, center.y + s * 0.14)], stroke);
+        }
+        IconKind::Collapse => {
+            let d = s * 0.62;
+            let p = s * 0.18;
+            let k = s * 0.32;
+            // Top-right inward arrow
+            painter.line_segment([Pos2::new(center.x + d, center.y - d), Pos2::new(center.x + p, center.y - p)], stroke);
+            painter.line_segment([Pos2::new(center.x + p, center.y - p), Pos2::new(center.x + p + k, center.y - p)], stroke);
+            painter.line_segment([Pos2::new(center.x + p, center.y - p), Pos2::new(center.x + p, center.y - p - k)], stroke);
+            // Bottom-left inward arrow
+            painter.line_segment([Pos2::new(center.x - d, center.y + d), Pos2::new(center.x - p, center.y + p)], stroke);
+            painter.line_segment([Pos2::new(center.x - p, center.y + p), Pos2::new(center.x - p - k, center.y + p)], stroke);
+            painter.line_segment([Pos2::new(center.x - p, center.y + p), Pos2::new(center.x - p, center.y + p + k)], stroke);
         }
         IconKind::Volume | IconKind::VolumeMuted => {
             let pts = vec![
@@ -2748,6 +2775,7 @@ impl NadaApp {
                             .color(ACCENT_BRASS),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
                         if glisse_icon_button(
                             ui,
                             "home_btn",
@@ -2759,6 +2787,20 @@ impl NadaApp {
                         .clicked()
                         {
                             self.load_home(ctx.clone());
+                        }
+                        if glisse_icon_button(
+                            ui,
+                            "expand_desktop_btn",
+                            IconKind::Expand,
+                            Vec2::new(28.0, 28.0),
+                            GlisseVariant::Ghost,
+                        )
+                        .on_hover_text("Perluas ke Mode Desktop")
+                        .clicked()
+                        {
+                            ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
+                                1160.0, 740.0,
+                            )));
                         }
                     });
                 });
@@ -4279,6 +4321,505 @@ impl NadaApp {
                     .set(bg_shape_idx, paint_floating_glass(dock_rect, 18, dock_alpha));
     }
 
+    fn render_active_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        match self.view.clone() {
+            ActiveView::Home => self.render_home_view(ui, ctx),
+            ActiveView::Search => match self.search_tab {
+                SearchTab::Tracks | SearchTab::Videos => {
+                    self.render_tracks_list(ui, ctx, None)
+                }
+                SearchTab::Albums => self.render_album_list(ui, ctx),
+                SearchTab::Artists => self.render_artist_list(ui, ctx),
+            },
+            ActiveView::Collection { title } => self.render_tracks_list(ui, ctx, Some(&title)),
+            ActiveView::Album { title } => self.render_album_view(ui, ctx, &title),
+            ActiveView::Artist { title } => self.render_artist_view(ui, ctx, &title),
+        }
+    }
+
+    fn render_expanded_sidebar(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let bg_idx = ui.painter().add(Shape::Noop);
+        let inner = Frame::new()
+            .fill(Color32::TRANSPARENT)
+            .corner_radius(CornerRadius::same(16))
+            .inner_margin(Margin::symmetric(12, 12))
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.label(RichText::new("nada").size(20.0).strong().color(TEXT_MAIN));
+                        ui.label(RichText::new(".").size(20.0).strong().color(ACCENT_GOLD));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if glisse_icon_button(
+                                ui,
+                                "collapse_mini_btn",
+                                IconKind::Collapse,
+                                Vec2::new(28.0, 28.0),
+                                GlisseVariant::Ghost,
+                            )
+                            .on_hover_text("Kembali ke Mini-Player (430×640)")
+                            .clicked()
+                            {
+                                ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+                                ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
+                                    430.0, 640.0,
+                                )));
+                            }
+                        });
+                    });
+
+                    ui.add_space(12.0);
+                    let w = ui.available_width();
+                    let home_var = if self.view == ActiveView::Home {
+                        GlisseVariant::ActiveTint(ACCENT_BRASS)
+                    } else {
+                        GlisseVariant::Ghost
+                    };
+                    if glisse_icon_text_button(
+                        ui,
+                        "sb_home_btn",
+                        IconKind::Home,
+                        "Beranda",
+                        Vec2::new(w, 32.0),
+                        home_var,
+                    )
+                    .clicked()
+                    {
+                        self.load_home(ctx.clone());
+                    }
+                    ui.add_space(4.0);
+                    let search_var = if self.view == ActiveView::Search {
+                        GlisseVariant::ActiveTint(ACCENT_BRASS)
+                    } else {
+                        GlisseVariant::Ghost
+                    };
+                    if glisse_icon_text_button(
+                        ui,
+                        "sb_search_btn",
+                        IconKind::Search,
+                        "Cari",
+                        Vec2::new(w, 32.0),
+                        search_var,
+                    )
+                    .clicked()
+                    {
+                        self.view = ActiveView::Search;
+                    }
+                    ui.add_space(4.0);
+                    let q_var = if self.queue_open {
+                        GlisseVariant::ActiveTint(ACCENT_BRASS)
+                    } else {
+                        GlisseVariant::Ghost
+                    };
+                    if glisse_icon_text_button(
+                        ui,
+                        "sb_queue_btn",
+                        IconKind::Queue,
+                        "Antrean",
+                        Vec2::new(w, 32.0),
+                        q_var,
+                    )
+                    .clicked()
+                    {
+                        self.queue_open = !self.queue_open;
+                    }
+
+                    ui.add_space(16.0);
+                    ui.label(
+                        RichText::new("PLAYLIST")
+                            .size(10.5)
+                            .strong()
+                            .color(TEXT_DIMMED),
+                    );
+                    ui.add_space(6.0);
+
+                    let playlists: Vec<HomeItem> = self
+                        .shelves
+                        .iter()
+                        .find(|s| s.key == "community")
+                        .map(|s| s.items.iter().take(8).cloned().collect())
+                        .unwrap_or_default();
+                    let mut open_pl: Option<HomeItem> = None;
+                    egui::ScrollArea::vertical()
+                        .id_salt("sb_playlists_scroll")
+                        .show(ui, |ui| {
+                            if playlists.is_empty() {
+                                ui.label(
+                                    RichText::new("Memuat playlist…")
+                                        .size(11.5)
+                                        .color(TEXT_DIMMED),
+                                );
+                            }
+                            for item in &playlists {
+                                let resp = ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&item.name).size(12.0).color(TEXT_MUTED),
+                                    )
+                                    .truncate()
+                                    .sense(Sense::click()),
+                                );
+                                if resp.hovered() {
+                                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                }
+                                if resp.clicked() {
+                                    open_pl = Some(item.clone());
+                                }
+                                ui.add_space(4.0);
+                            }
+                        });
+                    if let Some(pl) = open_pl {
+                        self.open_collection(&pl, None, ctx.clone());
+                    }
+                });
+            });
+        ui.painter()
+            .set(bg_idx, paint_floating_glass(inner.response.rect, 16, 232));
+    }
+
+    fn render_expanded_topbar(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let bg_idx = ui.painter().add(Shape::Noop);
+        let inner = Frame::new()
+            .fill(Color32::TRANSPARENT)
+            .corner_radius(CornerRadius::same(16))
+            .inner_margin(Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let in_detail = matches!(
+                        self.view,
+                        ActiveView::Collection { .. }
+                            | ActiveView::Album { .. }
+                            | ActiveView::Artist { .. }
+                    );
+                    if in_detail {
+                        let back_label = match self.nav_history.last().map(|n| &n.view) {
+                            Some(ActiveView::Home) | None => "Kembali ke Beranda",
+                            Some(ActiveView::Search) => "Kembali ke Pencarian",
+                            Some(ActiveView::Album { .. }) => "Kembali ke Album",
+                            Some(ActiveView::Artist { .. }) => "Kembali ke Artis",
+                            Some(ActiveView::Collection { .. }) => "Kembali ke Koleksi",
+                        };
+                        let back_w = back_label.chars().count() as f32 * 6.4 + 48.0;
+                        if glisse_icon_text_button(
+                            ui,
+                            "exp_back_btn",
+                            IconKind::Back,
+                            back_label,
+                            Vec2::new(back_w, 30.0),
+                            GlisseVariant::Glass,
+                        )
+                        .clicked()
+                        {
+                            self.go_back(ctx);
+                        }
+                    }
+
+                    // Search pill
+                    let search_w = (ui.available_width() - 296.0).clamp(160.0, 360.0);
+                    Frame::new()
+                        .fill(SURFACE_PANEL)
+                        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20)))
+                        .corner_radius(CornerRadius::same(16))
+                        .inner_margin(Margin::symmetric(10, 4))
+                        .show(ui, |ui| {
+                            ui.set_width(search_w);
+                            ui.horizontal(|ui| {
+                                let edit_w = (ui.available_width() - 28.0).max(80.0);
+                                let edit = egui::TextEdit::singleline(&mut self.search_query)
+                                    .hint_text("Cari lagu, artis, album, atau video…")
+                                    .frame(Frame::NONE)
+                                    .desired_width(edit_w)
+                                    .text_color(TEXT_MAIN);
+                                let resp = ui.add(edit);
+                                if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                                    self.trigger_search(ctx.clone());
+                                }
+                                if glisse_icon_button(
+                                    ui,
+                                    "exp_search_btn",
+                                    IconKind::Search,
+                                    Vec2::new(24.0, 24.0),
+                                    GlisseVariant::Ghost,
+                                )
+                                .clicked()
+                                {
+                                    self.trigger_search(ctx.clone());
+                                }
+                            });
+                        });
+
+                    // 4-tab capsule
+                    Frame::new()
+                        .fill(SURFACE_PANEL)
+                        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+                        .corner_radius(CornerRadius::same(16))
+                        .inner_margin(Margin::same(3))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                let pill_bg_idx = ui.painter().add(Shape::Noop);
+                                let tabs = [
+                                    (SearchTab::Tracks, "exp_tab_tracks", "Lagu", 50.0),
+                                    (SearchTab::Videos, "exp_tab_videos", "Video", 52.0),
+                                    (SearchTab::Albums, "exp_tab_albums", "Album", 54.0),
+                                    (SearchTab::Artists, "exp_tab_artists", "Artis", 50.0),
+                                ];
+                                let target_idx = tabs
+                                    .iter()
+                                    .position(|(t, _, _, _)| *t == self.search_tab)
+                                    .unwrap_or(0) as f32;
+                                let tab_pos = ui.ctx().animate_value_with_time(
+                                    Id::unique("exp_tab_pill_anim"),
+                                    target_idx,
+                                    0.18,
+                                );
+                                let mut tab_rects = [Rect::NOTHING; 4];
+                                for (i, (tab, id_str, label, w)) in tabs.iter().enumerate() {
+                                    let resp = glisse_button(
+                                        ui,
+                                        id_str,
+                                        label,
+                                        Vec2::new(*w, 24.0),
+                                        GlisseVariant::Ghost,
+                                    );
+                                    tab_rects[i] = resp.rect;
+                                    if resp.clicked() && self.search_tab != *tab {
+                                        self.search_tab = *tab;
+                                        if !self.search_query.trim().is_empty() {
+                                            self.trigger_search(ctx.clone());
+                                        }
+                                    }
+                                }
+                                let clamped = tab_pos.clamp(0.0, 3.0);
+                                let lo = (clamped.floor() as usize).min(3);
+                                let hi = (clamped.ceil() as usize).min(3);
+                                let frac = clamped - lo as f32;
+                                let r0 = tab_rects[lo];
+                                let r1 = tab_rects[hi];
+                                let pill = Rect::from_min_max(
+                                    Pos2::new(r0.left() + (r1.left() - r0.left()) * frac, r0.top()),
+                                    Pos2::new(r0.right() + (r1.right() - r0.right()) * frac, r0.bottom()),
+                                );
+                                ui.painter().set(
+                                    pill_bg_idx,
+                                    Shape::rect_filled(pill, CornerRadius::same(12), GLASS_TERRACOTTA),
+                                );
+                            });
+                        });
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if glisse_icon_button(
+                            ui,
+                            "exp_refresh_btn",
+                            IconKind::Refresh,
+                            Vec2::new(28.0, 28.0),
+                            GlisseVariant::Ghost,
+                        )
+                        .on_hover_text("Muat ulang")
+                        .clicked()
+                        {
+                            if in_detail {
+                                self.reload_detail(ctx);
+                            } else if self.view == ActiveView::Search
+                                && !self.search_query.trim().is_empty()
+                            {
+                                self.trigger_search(ctx.clone());
+                            } else {
+                                self.load_home(ctx.clone());
+                            }
+                        }
+                    });
+                });
+            });
+        ui.painter()
+            .set(bg_idx, paint_floating_glass(inner.response.rect, 16, 232));
+    }
+
+    fn render_expanded_player_bar(
+        &mut self,
+        ui: &mut Ui,
+        snap: &MediaSnapshot,
+        ctx: &egui::Context,
+    ) {
+        let dur = self.effective_duration(snap);
+        let cur = self.seeking_val.unwrap_or(snap.position_secs).clamp(0.0, dur.max(0.0));
+        let bg_idx = ui.painter().add(Shape::Noop);
+        let inner = Frame::new()
+            .fill(Color32::TRANSPARENT)
+            .corner_radius(CornerRadius::same(16))
+            .inner_margin(Margin::symmetric(16, 10))
+            .show(ui, |ui| {
+                let total_w = ui.available_width();
+                let side_w = (total_w * 0.27).clamp(180.0, 290.0);
+                let center_w = (total_w - side_w * 2.0 - 24.0).max(240.0);
+                let row_h = 56.0;
+                let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_w, row_h), Sense::hover());
+
+                // Left: mini art + title/artist
+                let left_rect = Rect::from_min_size(row_rect.min, Vec2::new(side_w, row_h));
+                let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect));
+                left_ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    let (cov_rect, _) = ui.allocate_exact_size(Vec2::splat(46.0), Sense::hover());
+                    if let Some(track) = self.current_track().cloned() {
+                        if let Some(tex) = track.cover.as_ref().and_then(|u| self.covers.get(u)) {
+                            paint_rounded_image(ui.painter(), cov_rect, tex.id(), 8);
+                        } else {
+                            ui.painter().rect_filled(cov_rect, CornerRadius::same(8), SURFACE_CARD);
+                        }
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&track.name)
+                                        .strong()
+                                        .size(13.0)
+                                        .color(ACCENT_GOLD),
+                                )
+                                .truncate(),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&track.artist).size(11.5).color(TEXT_MUTED),
+                                )
+                                .truncate(),
+                            );
+                        });
+                    } else {
+                        ui.painter().rect_filled(cov_rect, CornerRadius::same(8), SURFACE_CARD);
+                        ui.label(RichText::new("Belum ada lagu").size(12.5).color(TEXT_DIMMED));
+                    }
+                });
+
+                // Center: transport row + wide scrubber
+                let center_rect = Rect::from_center_size(row_rect.center(), Vec2::new(center_w, row_h));
+                let mut center_ui = ui.new_child(egui::UiBuilder::new().max_rect(center_rect));
+                center_ui.vertical_centered(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.horizontal(|ui| {
+                        let pad = ((center_w - 178.0) * 0.5).max(0.0);
+                        ui.add_space(pad);
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let shuf_var = if self.shuffle {
+                            GlisseVariant::ActiveTint(ACCENT_BRASS)
+                        } else {
+                            GlisseVariant::Ghost
+                        };
+                        if glisse_icon_button(ui, "exp_shuf_btn", IconKind::Shuffle, Vec2::new(28.0, 28.0), shuf_var).clicked() {
+                            self.toggle_shuffle();
+                        }
+                        if glisse_icon_button(ui, "exp_prev_btn", IconKind::Prev, Vec2::new(30.0, 30.0), GlisseVariant::Ghost).clicked() {
+                            self.prev_track(snap, ctx);
+                        }
+                        let play_icon = if snap.loading {
+                            IconKind::Loading
+                        } else if snap.playing {
+                            IconKind::Pause
+                        } else {
+                            IconKind::Play
+                        };
+                        if glisse_icon_button(ui, "exp_play_btn", play_icon, Vec2::new(36.0, 36.0), GlisseVariant::Filled(ACCENT_BRASS)).clicked() {
+                            self.toggle_play(snap, ctx);
+                        }
+                        if glisse_icon_button(ui, "exp_next_btn", IconKind::Next, Vec2::new(30.0, 30.0), GlisseVariant::Ghost).clicked() {
+                            self.next_track(false, ctx);
+                        }
+                        let (rep_icon, rep_var) = match self.repeat {
+                            RepeatMode::Off => (IconKind::Repeat, GlisseVariant::Ghost),
+                            RepeatMode::All => (IconKind::Repeat, GlisseVariant::ActiveTint(ACCENT_BRASS)),
+                            RepeatMode::One => (IconKind::RepeatOne, GlisseVariant::ActiveTint(ACCENT_BRASS)),
+                        };
+                        if glisse_icon_button(ui, "exp_rep_btn", rep_icon, Vec2::new(28.0, 28.0), rep_var).clicked() {
+                            self.toggle_repeat();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.add_sized(
+                            Vec2::new(36.0, 14.0),
+                            egui::Label::new(RichText::new(format_time(cur)).monospace().size(10.5).color(TEXT_MUTED)),
+                        );
+                        let sw = (ui.available_width() - 42.0).max(80.0);
+                        let mut spos = cur;
+                        let max_r = if dur > 0.5 { dur } else { 1.0 };
+                        let sresp = studio_slider(ui, "exp_seek_slider", &mut spos, 0.0..=max_r, sw, ACCENT_BRASS);
+                        if sresp.dragged() || sresp.changed() {
+                            self.seeking_val = Some(spos);
+                        }
+                        if sresp.drag_stopped() || (sresp.changed() && !ui.input(|i| i.pointer.any_down())) {
+                            self.seeking_val = None;
+                            self.media.seek(spos);
+                        }
+                        ui.add_sized(
+                            Vec2::new(36.0, 14.0),
+                            egui::Label::new(RichText::new(format_time(dur)).monospace().size(10.5).color(TEXT_DIMMED)),
+                        );
+                    });
+                });
+
+                // Right: Video pill, Volume, Queue, PiP/Fullscreen
+                let right_rect = Rect::from_min_max(Pos2::new(row_rect.right() - side_w, row_rect.top()), row_rect.right_bottom());
+                let mut right_ui = ui.new_child(egui::UiBuilder::new().max_rect(right_rect));
+                right_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if self.want_video {
+                        if glisse_icon_button(ui, "exp_fs_btn", IconKind::Fullscreen, Vec2::new(28.0, 28.0), GlisseVariant::Ghost)
+                            .on_hover_text("Layar penuh")
+                            .clicked()
+                        {
+                            self.fullscreen_open = true;
+                            self.pip_open = false;
+                            self.fs_last_pointer_move = Instant::now();
+                        }
+                        if glisse_icon_button(ui, "exp_pip_btn", IconKind::Pip, Vec2::new(28.0, 28.0), GlisseVariant::Ghost)
+                            .on_hover_text("Picture in Picture")
+                            .clicked()
+                        {
+                            self.pip_open = !self.pip_open;
+                        }
+                    }
+                    let q_var = if self.queue_open {
+                        GlisseVariant::ActiveTint(ACCENT_BRASS)
+                    } else {
+                        GlisseVariant::Ghost
+                    };
+                    if glisse_icon_button(ui, "exp_queue_btn", IconKind::Queue, Vec2::new(28.0, 28.0), q_var)
+                        .on_hover_text("Antrean")
+                        .clicked()
+                    {
+                        self.queue_open = !self.queue_open;
+                    }
+                    let mut vol = self.volume as f64;
+                    if studio_slider(ui, "exp_vol_slider", &mut vol, 0.0..=1.0, 62.0, ACCENT_BRASS).changed() {
+                        self.volume = vol as f32;
+                        self.media.set_volume(self.volume);
+                        self.prefs_dirty_at = Some(Instant::now() + Duration::from_millis(250));
+                    }
+                    let vol_icon = if self.volume <= 0.001 { IconKind::VolumeMuted } else { IconKind::Volume };
+                    if glisse_icon_button(ui, "exp_mute_btn", vol_icon, Vec2::new(26.0, 26.0), GlisseVariant::Ghost).clicked() {
+                        if self.volume > 0.001 {
+                            self.fs_pre_mute_volume = self.volume;
+                            self.volume = 0.0;
+                        } else {
+                            self.volume = self.fs_pre_mute_volume.max(0.8);
+                        }
+                        self.media.set_volume(self.volume);
+                        self.prefs_dirty_at = Some(Instant::now() + Duration::from_millis(250));
+                    }
+                    let vid_var = if self.want_video {
+                        GlisseVariant::ActiveTint(STATUS_JADE)
+                    } else {
+                        GlisseVariant::Glass
+                    };
+                    if glisse_button(ui, "exp_video_toggle", "Video", Vec2::new(56.0, 26.0), vid_var).clicked() {
+                        self.toggle_video_mode(snap, ctx);
+                    }
+                });
+            });
+        ui.painter()
+            .set(bg_idx, paint_floating_glass(inner.response.rect, 16, 238));
+    }
+
     fn render_main_body(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
 
@@ -4299,25 +4840,7 @@ impl NadaApp {
                 }
                 Frame::new()
                     .inner_margin(Margin::symmetric(14, 10))
-                    .show(ui, |ui| match self.view.clone() {
-                        ActiveView::Home => self.render_home_view(ui, &ctx),
-                        ActiveView::Search => match self.search_tab {
-                            SearchTab::Tracks | SearchTab::Videos => {
-                                self.render_tracks_list(ui, &ctx, None)
-                            }
-                            SearchTab::Albums => self.render_album_list(ui, &ctx),
-                            SearchTab::Artists => self.render_artist_list(ui, &ctx),
-                        },
-                        ActiveView::Collection { title } => {
-                            self.render_tracks_list(ui, &ctx, Some(&title))
-                        }
-                        ActiveView::Album { title } => {
-                            self.render_album_view(ui, &ctx, &title)
-                        }
-                        ActiveView::Artist { title } => {
-                            self.render_artist_view(ui, &ctx, &title)
-                        }
-                    });
+                    .show(ui, |ui| self.render_active_view(ui, &ctx));
                 // Bottom scroll clearance so the last item can scroll clear of the floating dock
                 ui.add_space(146.0);
             });
@@ -6214,66 +6737,192 @@ impl eframe::App for NadaApp {
         // Smooth cubic ease-out motion for video stage & ambient blur hide/show
         let video_t = ctx.animate_bool_with_time(Id::unique("video_stage_anim"), video_inline, 0.24);
         let video_ease = 1.0 - (1.0 - video_t).powi(3);
-
-        egui::CentralPanel::default()
-            .frame(
-                Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(17, 17, 16, 236))
-                    .corner_radius(CornerRadius::same(12))
-                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22))),
-            )
-            .show(ui, |ui| {
-                self.render_main_body(ui);
-            });
-
-        // Custom transparent title bar + Floating Liquid Glass Header & Player Dock
         let screen = ctx.content_rect();
-        let dock_w = (screen.width() - 20.0).max(260.0);
+        let expanded = screen.width() >= 760.0;
+        let mut header_t = 1.0_f32;
+        let titlebar_layer;
+        let mut header_layer = None;
+        let mut dock_layer = None;
 
-        // Smoothly fade the ambient blurred video backdrop and swallow pointer events over the background list
-        if video_ease > 0.005 {
-            egui::Area::new(Id::unique("video_blur_scrim"))
-                .order(Order::Middle)
-                .fixed_pos(screen.min)
-                .show(&ctx, |ui| {
-                    let (scrim_rect, _) =
-                        ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
-                    let painter = ui.painter_at(scrim_rect);
-                    if let Some(blur_tex) = &self.video_blur_tex {
-                        painter.image(
-                            blur_tex.id(),
-                            scrim_rect,
-                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                            Color32::from_rgba_unmultiplied(
-                                255,
-                                255,
-                                255,
-                                (195.0 * video_ease).round() as u8,
-                            ),
-                        );
-                        painter.rect_filled(
-                            scrim_rect,
-                            CornerRadius::same(12),
-                            Color32::from_rgba_unmultiplied(
-                                10,
-                                11,
-                                16,
-                                (138.0 * video_ease).round() as u8,
-                            ),
-                        );
-                    } else {
-                        painter.rect_filled(
-                            scrim_rect,
-                            CornerRadius::same(12),
-                            Color32::from_rgba_unmultiplied(
-                                10,
-                                11,
-                                16,
-                                (170.0 * video_ease).round() as u8,
-                            ),
-                        );
-                    }
+        if expanded {
+            egui::CentralPanel::default()
+                .frame(
+                    Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(17, 17, 16, 240))
+                        .corner_radius(CornerRadius::same(12))
+                        .stroke(Stroke::new(
+                            1.0,
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+                        ))
+                        .inner_margin(Margin {
+                            left: 10,
+                            right: 10,
+                            top: 32,
+                            bottom: 10,
+                        }),
+                )
+                .show(ui, |ui| {
+                    let avail = ui.available_size();
+                    let bar_h = 78.0;
+                    let body_h = (avail.y - bar_h - 10.0).max(160.0);
+
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(avail.x, body_h),
+                        Layout::left_to_right(Align::Min),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            let sb_w = 212.0;
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(sb_w, body_h),
+                                Layout::top_down(Align::Min),
+                                |ui| {
+                                    ui.set_width(sb_w);
+                                    ui.set_min_height(body_h);
+                                    self.render_expanded_sidebar(ui, &ctx);
+                                },
+                            );
+
+                            let main_w = (avail.x - sb_w - 10.0).max(260.0);
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(main_w, body_h),
+                                Layout::top_down(Align::Min),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.y = 10.0;
+                                    self.render_expanded_topbar(ui, &ctx);
+                                    if video_ease > 0.005 {
+                                        let stage_w = (main_w - 16.0).min(680.0);
+                                        ui.vertical_centered(|ui| {
+                                            ui.set_width(stage_w);
+                                            self.render_video_stage(ui, video_ease, snap.loading);
+                                        });
+                                    }
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("exp_main_scroll")
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            if let Some(st) = &self.status_text {
+                                                ui.label(
+                                                    RichText::new(st)
+                                                        .size(12.0)
+                                                        .color(ACCENT_GOLD),
+                                                );
+                                                ui.add_space(4.0);
+                                            }
+                                            Frame::new()
+                                                .inner_margin(Margin::symmetric(6, 4))
+                                                .show(ui, |ui| self.render_active_view(ui, &ctx));
+                                            ui.add_space(20.0);
+                                        });
+                                },
+                            );
+                        },
+                    );
+
+                    ui.add_space(10.0);
+                    self.render_expanded_player_bar(ui, &snap, &ctx);
                 });
+        } else {
+            egui::CentralPanel::default()
+                .frame(
+                    Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(17, 17, 16, 236))
+                        .corner_radius(CornerRadius::same(12))
+                        .stroke(Stroke::new(
+                            1.0,
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+                        )),
+                )
+                .show(ui, |ui| {
+                    self.render_main_body(ui);
+                });
+
+            // Smoothly fade the ambient blurred video backdrop and swallow pointer events over the background list
+            if video_ease > 0.005 {
+                egui::Area::new(Id::unique("video_blur_scrim"))
+                    .order(Order::Middle)
+                    .fixed_pos(screen.min)
+                    .show(&ctx, |ui| {
+                        let (scrim_rect, _) =
+                            ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+                        let painter = ui.painter_at(scrim_rect);
+                        if let Some(blur_tex) = &self.video_blur_tex {
+                            painter.image(
+                                blur_tex.id(),
+                                scrim_rect,
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                Color32::from_rgba_unmultiplied(
+                                    255,
+                                    255,
+                                    255,
+                                    (195.0 * video_ease).round() as u8,
+                                ),
+                            );
+                            painter.rect_filled(
+                                scrim_rect,
+                                CornerRadius::same(12),
+                                Color32::from_rgba_unmultiplied(
+                                    10,
+                                    11,
+                                    16,
+                                    (138.0 * video_ease).round() as u8,
+                                ),
+                            );
+                        } else {
+                            painter.rect_filled(
+                                scrim_rect,
+                                CornerRadius::same(12),
+                                Color32::from_rgba_unmultiplied(
+                                    10,
+                                    11,
+                                    16,
+                                    (170.0 * video_ease).round() as u8,
+                                ),
+                            );
+                        }
+                    });
+            }
+
+            let dock_w = (screen.width() - 20.0).max(260.0);
+            header_t = ctx.animate_bool_with_time(
+                Id::unique("header_collapse_anim"),
+                !self.header_collapsed,
+                0.22,
+            );
+            let header_ease = 1.0 - (1.0 - header_t).powi(3);
+            let header_y = 34.0 - (1.0 - header_ease) * (self.header_height + 10.0);
+            if header_ease > 0.01 {
+                let header_clip = Rect::from_min_max(
+                    Pos2::new(screen.left(), screen.top() + 30.0),
+                    screen.max,
+                );
+                let header_area = egui::Area::new(Id::unique("nada_floating_header"))
+                    .order(Order::Middle)
+                    .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, header_y))
+                    .constrain(false)
+                    .show(&ctx, |ui| {
+                        ui.set_clip_rect(ui.clip_rect().intersect(header_clip));
+                        ui.set_width(dock_w);
+                        self.render_header(ui);
+                    });
+                if header_ease > 0.98 {
+                    self.header_height = header_area.response.rect.bottom() + 6.0;
+                }
+                header_layer = Some(header_area.response.layer_id);
+            }
+
+            let dock_area = egui::Area::new(Id::unique("nada_floating_dock"))
+                .order(Order::Middle)
+                .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -10.0))
+                .constrain_to(screen)
+                .show(&ctx, |ui| {
+                    ui.set_width(dock_w);
+                    if video_ease > 0.005 {
+                        self.render_video_stage(ui, video_ease, snap.loading);
+                        ui.add_space(10.0 * video_ease);
+                    }
+                    self.render_player_dock(ui, &snap, video_ease);
+                });
+            dock_layer = Some(dock_area.response.layer_id);
         }
 
         let titlebar_area = egui::Area::new(Id::unique("nada_titlebar"))
@@ -6300,6 +6949,18 @@ impl eframe::App for NadaApp {
                         );
                         if drag_resp.drag_started_by(PointerButton::Primary) {
                             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                        }
+                        if drag_resp.double_clicked() {
+                            if expanded {
+                                ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+                                ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
+                                    430.0, 640.0,
+                                )));
+                            } else {
+                                ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
+                                    1160.0, 740.0,
+                                )));
+                            }
                         }
 
                         ui.add_space(12.0);
@@ -6339,55 +7000,18 @@ impl eframe::App for NadaApp {
                     },
                 );
             });
+        titlebar_layer = Some(titlebar_area.response.layer_id);
 
-        let header_t = ctx.animate_bool_with_time(
-            Id::unique("header_collapse_anim"),
-            !self.header_collapsed,
-            0.22,
-        );
-        let header_ease = 1.0 - (1.0 - header_t).powi(3);
-        let header_y = 34.0 - (1.0 - header_ease) * (self.header_height + 10.0);
-        let header_layer = if header_ease > 0.01 {
-            let header_clip = Rect::from_min_max(
-                Pos2::new(screen.left(), screen.top() + 30.0),
-                screen.max,
-            );
-            let header_area = egui::Area::new(Id::unique("nada_floating_header"))
-                .order(Order::Middle)
-                .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, header_y))
-                .constrain(false)
-                .show(&ctx, |ui| {
-                    ui.set_clip_rect(ui.clip_rect().intersect(header_clip));
-                    ui.set_width(dock_w);
-                    self.render_header(ui);
-                });
-            if header_ease > 0.98 {
-                self.header_height = header_area.response.rect.bottom() + 6.0;
+        if !expanded && video_ease > 0.005 && !self.queue_open && !self.close_dialog_open {
+            if let Some(tb) = titlebar_layer {
+                ctx.move_to_top(tb);
             }
-            Some(header_area.response.layer_id)
-        } else {
-            None
-        };
-
-        let dock_area = egui::Area::new(Id::unique("nada_floating_dock"))
-            .order(Order::Middle)
-            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -10.0))
-            .constrain_to(screen)
-            .show(&ctx, |ui| {
-                ui.set_width(dock_w);
-                if video_ease > 0.005 {
-                    self.render_video_stage(ui, video_ease, snap.loading);
-                    ui.add_space(10.0 * video_ease);
-                }
-                self.render_player_dock(ui, &snap, video_ease);
-            });
-
-        if video_ease > 0.005 && !self.queue_open && !self.close_dialog_open {
-            ctx.move_to_top(titlebar_area.response.layer_id);
-            if let Some(layer_id) = header_layer {
-                ctx.move_to_top(layer_id);
+            if let Some(hl) = header_layer {
+                ctx.move_to_top(hl);
             }
-            ctx.move_to_top(dock_area.response.layer_id);
+            if let Some(dl) = dock_layer {
+                ctx.move_to_top(dl);
+            }
         }
 
         let queue_anim = self.render_queue_drawer(&ctx);
@@ -6402,21 +7026,63 @@ impl eframe::App for NadaApp {
         self.render_pip_viewport(&ctx, &snap);
         self.render_fullscreen_viewport(&ctx, &snap);
 
-        // Bottom edge vertical resize handle for borderless window
+        // Borderless window resize handles (bottom, left, right, bottom-right corner)
         egui::Area::new(Id::unique("nada_bottom_resize"))
             .order(Order::Foreground)
             .anchor(egui::Align2::CENTER_BOTTOM, Vec2::ZERO)
             .constrain_to(screen)
             .show(&ctx, |ui| {
-                let (rect, resp) =
-                    ui.allocate_exact_size(Vec2::new(screen.width(), 5.0), Sense::drag());
+                let (_, resp) =
+                    ui.allocate_exact_size(Vec2::new((screen.width() - 24.0).max(120.0), 5.0), Sense::drag());
                 if resp.hovered() {
                     ctx.set_cursor_icon(CursorIcon::ResizeVertical);
                 }
                 if resp.drag_started_by(PointerButton::Primary) {
                     ctx.send_viewport_cmd(ViewportCommand::BeginResize(egui::ResizeDirection::South));
                 }
-                let _ = rect;
+            });
+        egui::Area::new(Id::unique("nada_right_resize"))
+            .order(Order::Foreground)
+            .anchor(egui::Align2::RIGHT_CENTER, Vec2::ZERO)
+            .constrain_to(screen)
+            .show(&ctx, |ui| {
+                let (_, resp) =
+                    ui.allocate_exact_size(Vec2::new(5.0, (screen.height() - 48.0).max(120.0)), Sense::drag());
+                if resp.hovered() {
+                    ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
+                }
+                if resp.drag_started_by(PointerButton::Primary) {
+                    ctx.send_viewport_cmd(ViewportCommand::BeginResize(egui::ResizeDirection::East));
+                }
+            });
+        egui::Area::new(Id::unique("nada_left_resize"))
+            .order(Order::Foreground)
+            .anchor(egui::Align2::LEFT_CENTER, Vec2::ZERO)
+            .constrain_to(screen)
+            .show(&ctx, |ui| {
+                let (_, resp) =
+                    ui.allocate_exact_size(Vec2::new(5.0, (screen.height() - 48.0).max(120.0)), Sense::drag());
+                if resp.hovered() {
+                    ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
+                }
+                if resp.drag_started_by(PointerButton::Primary) {
+                    ctx.send_viewport_cmd(ViewportCommand::BeginResize(egui::ResizeDirection::West));
+                }
+            });
+        egui::Area::new(Id::unique("nada_corner_resize"))
+            .order(Order::Foreground)
+            .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::ZERO)
+            .constrain_to(screen)
+            .show(&ctx, |ui| {
+                let (_, resp) = ui.allocate_exact_size(Vec2::new(14.0, 14.0), Sense::drag());
+                if resp.hovered() {
+                    ctx.set_cursor_icon(CursorIcon::ResizeNwSe);
+                }
+                if resp.drag_started_by(PointerButton::Primary) {
+                    ctx.send_viewport_cmd(ViewportCommand::BeginResize(
+                        egui::ResizeDirection::SouthEast,
+                    ));
+                }
             });
 
         if !self.window_hidden {

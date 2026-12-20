@@ -30,10 +30,10 @@ When modifying or extending this codebase, the agent acts as a **systems-level R
 
 Autonomous agents must **NEVER** violate the following five core invariants under any circumstance:
 
-#### Invariant 1: Window Geometry & Desktop Presence
-- **Fixed Width of 430px**: The main viewport width is locked to `430.0` logical pixels (`with_inner_size([430.0, 640.0])`, `with_min_inner_size([430.0, 520.0])`, `with_max_inner_size([430.0, 4096.0])` in `src-tauri/src/lib.rs`).
-- **Flexible Height**: Resizable vertically from `520.0` minimum (initial `640.0`), expanding up to the usable display height.
-- **Maximization Disabled**: Maximization is disabled on the main viewport (`.with_maximize_button(false)` in `src-tauri/src/lib.rs`).
+#### Invariant 1: Window Geometry & Desktop Presence (Nada 2.0 Expandable)
+- **Compact Mini-Player + Expandable Desktop**: The main viewport launches in Nada's signature compact companion size (`430.0 × 640.0`, min `430.0 × 520.0`), and can be freely resized or maximized up to `3840.0 × 2160.0` (`.with_maximize_button(true)` in `src-tauri/src/lib.rs`).
+- **One-Click Mode Switch**: Clicking **Expand** (`IconKind::Expand`) in Compact mode switches to Expanded Desktop (`1160 × 740`, sidebar + topbar + center stage + 3-zone Now Playing bar); clicking **Collapse** (`IconKind::Collapse`) in the sidebar returns to `430 × 640` Mini-Player. Double-clicking the titlebar toggles between both modes.
+- **Responsive Breakpoint**: `screen.width() >= 760.0` renders the Expanded Desktop layout; narrower widths render the classic Compact floating layout.
 - **Background Persistence via System Tray**: Closing the window intercepts `viewport().close_requested()` in `src-tauri/src/ui.rs` (`ViewportCommand::CancelClose` + `ViewportCommand::Visible(false)` when `has_tray` is true and `allow_quit` is false). Audio playback continues in the background until the user selects `"Keluar"` from the tray menu.
 - **Single-Instance Wake**: `SingleInstance` and a local `wake.port` TCP listener in `src-tauri/src/lib.rs` restore and focus the existing window on relaunch.
 
@@ -163,10 +163,10 @@ Saat memodifikasi basis kode ini, agen bertindak sebagai **Insinyur Sistem Rust 
 
 AI Agent **DILARANG KERAS** melanggar kelima invarian inti berikut dalam situasi apa pun:
 
-#### Invarian 1: Geometri Jendela & Perilaku Desktop
-- **Lebar Tetap 430px**: Lebar viewport utama dikunci pada `430.0` piksel logis (`with_inner_size([430.0, 640.0])`, `with_min_inner_size([430.0, 520.0])`, `with_max_inner_size([430.0, 4096.0])` di `src-tauri/src/lib.rs`).
-- **Tinggi Fleksibel**: Tinggi jendela dapat diubah mulai dari minimum `520.0` (awal `640.0`) hingga batas area kerja layar.
-- **Tombol Maksimalkan Dinonaktifkan**: Fitur maksimalkan dinonaktifkan pada viewport utama (`.with_maximize_button(false)` di `src-tauri/src/lib.rs`).
+#### Invarian 1: Geometri Jendela & Perilaku Desktop (Nada 2.0 Expandable)
+- **Mini-Player Ringkas + Desktop Expandable**: Viewport utama dimulai pada ukuran pendamping `430.0 × 640.0` (minimum `430.0 × 520.0`) dan kini dapat diperluas atau dimaksimalkan hingga `3840.0 × 2160.0` (`.with_maximize_button(true)` di `src-tauri/src/lib.rs`).
+- **Pindah Mode 1-Klik**: Tombol **Expand** (`IconKind::Expand`) di mode Compact beralih ke Mode Desktop (`1160 × 740`, sidebar kiri + topbar + area konten/video teater + bar Now Playing 3-zona); tombol **Collapse** (`IconKind::Collapse`) di sidebar mengembalikan ke `430 × 640`. Double-click titlebar juga menukar kedua mode.
+- **Breakpoint Responsif**: `screen.width() >= 760.0` menampilkan layout Expanded Desktop; di bawah `760px` menampilkan layout Compact klasik.
 - **Persistensi Latar Belakang via System Tray**: Penutupan jendela dicegat di `src-tauri/src/ui.rs` (`viewport().close_requested()` memicu `ViewportCommand::CancelClose` dan `ViewportCommand::Visible(false)`), menjaga pemutaran audio tetap berjalan hingga pengguna memilih `"Keluar"` dari menu tray.
 - **Single-Instance Wake**: `SingleInstance` dan listener TCP `wake.port` di `src-tauri/src/lib.rs` memulihkan dan memfokuskan jendela yang sudah aktif saat aplikasi dijalankan ulang.
 

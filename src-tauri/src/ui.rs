@@ -12,6 +12,7 @@ use egui::{
     TextureOptions, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId,
 };
 
+use crate::icons::{self, PackIcon};
 use crate::media::{MediaEngine, MediaSnapshot, PlayRequest, StreamInput};
 use crate::remote::DesktopBackend;
 use crate::{HomeItem, StreamsResponse, Track};
@@ -67,6 +68,19 @@ pub enum IconKind {
     Collapse,
     Volume,
     VolumeMuted,
+    // Nada 2.0 icon pack additions
+    Lyrics,
+    Library,
+    Video,
+    Device,
+    Favorite,
+    AddQueue,
+    AddPlaylist,
+    Download,
+    Share,
+    More,
+    Profile,
+    Settings,
 }
 
 /// Eased 0..1 fade-in progress for a texture, measured from the first time it is painted.
@@ -214,28 +228,51 @@ fn paint_video_skeleton(
     ctx.request_repaint_after(Duration::from_millis(16));
 }
 
-/// Material "refresh" circular arrow; `rot` (radians) spins the whole glyph for hover/click motion.
+/// Pack "Segarkan" circular arrow; `rot` (radians) spins the whole glyph for hover/click motion.
 fn paint_refresh_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Color32, rot: f32) {
-    let s = size * 0.5;
-    let stroke = Stroke::new((size * 0.115).clamp(1.4, 2.2), color);
-    let r = s * 0.66;
-    let start_ang: f32 = -0.55;
-    let sweep: f32 = 5.15;
-    let steps = 22usize;
-    let pts: Vec<Pos2> = (0..=steps)
-        .map(|i| {
-            let a = rot + start_ang - sweep * (i as f32 / steps as f32);
-            Pos2::new(center.x + r * a.cos(), center.y + r * a.sin())
+    icons::paint(painter, center, size, PackIcon::Refresh, color, rot);
+}
+
+impl IconKind {
+    /// Icon from the Nada 2.0 pack, or `None` for the few app-specific glyphs
+    /// (Clear, Minimize, Loading, ExitFullscreen) that the pack does not ship.
+    fn pack(self) -> Option<PackIcon> {
+        Some(match self {
+            IconKind::Search => PackIcon::Search,
+            IconKind::Home => PackIcon::Home,
+            IconKind::Refresh => PackIcon::Refresh,
+            IconKind::Back => PackIcon::Back,
+            IconKind::Prev => PackIcon::Prev,
+            IconKind::Play => PackIcon::Play,
+            IconKind::Pause => PackIcon::Pause,
+            IconKind::Next => PackIcon::Next,
+            IconKind::Repeat => PackIcon::Repeat,
+            IconKind::RepeatOne => PackIcon::RepeatOne,
+            IconKind::Shuffle => PackIcon::Shuffle,
+            IconKind::Queue => PackIcon::Queue,
+            IconKind::Pip => PackIcon::Pip,
+            IconKind::Fullscreen => PackIcon::Fullscreen,
+            IconKind::Expand => PackIcon::Expand,
+            IconKind::Collapse => PackIcon::Collapse,
+            IconKind::Volume => PackIcon::Volume,
+            IconKind::VolumeMuted => PackIcon::Muted,
+            IconKind::Lyrics => PackIcon::Lyrics,
+            IconKind::Library => PackIcon::Library,
+            IconKind::Video => PackIcon::Video,
+            IconKind::Device => PackIcon::Device,
+            IconKind::Favorite => PackIcon::Favorite,
+            IconKind::AddQueue => PackIcon::AddQueue,
+            IconKind::AddPlaylist => PackIcon::AddPlaylist,
+            IconKind::Download => PackIcon::Download,
+            IconKind::Share => PackIcon::Share,
+            IconKind::More => PackIcon::More,
+            IconKind::Profile => PackIcon::Profile,
+            IconKind::Settings => PackIcon::Settings,
+            IconKind::Clear | IconKind::Minimize | IconKind::Loading | IconKind::ExitFullscreen => {
+                return None
+            }
         })
-        .collect();
-    painter.add(Shape::line(pts, stroke));
-    let tip_a = rot + start_ang;
-    let tip = Pos2::new(center.x + r * tip_a.cos(), center.y + r * tip_a.sin());
-    let head = s * 0.34;
-    let (sn, cs) = rot.sin_cos();
-    let rotv = |v: Vec2| Vec2::new(v.x * cs - v.y * sn, v.x * sn + v.y * cs);
-    painter.line_segment([tip, tip + rotv(Vec2::new(-head, 0.0))], stroke);
-    painter.line_segment([tip, tip + rotv(Vec2::new(0.0, -head))], stroke);
+    }
 }
 
 fn paint_icon(
@@ -246,17 +283,15 @@ fn paint_icon(
     kind: IconKind,
     color: Color32,
 ) {
+    if let Some(pack) = kind.pack() {
+        icons::paint(painter, center, size, pack, color, 0.0);
+        return;
+    }
+
     let s = size * 0.5;
     let stroke = Stroke::new((size * 0.115).clamp(1.4, 2.2), color);
 
     match kind {
-        IconKind::Search => {
-            let r = s * 0.56;
-            let c = Pos2::new(center.x - s * 0.16, center.y - s * 0.16);
-            painter.circle_stroke(c, r, stroke);
-            let dir = Vec2::new(0.707, 0.707);
-            painter.line_segment([c + dir * r, center + Vec2::new(s * 0.78, s * 0.78)], stroke);
-        }
         IconKind::Clear => {
             let d = s * 0.56;
             painter.line_segment(
@@ -275,72 +310,6 @@ fn paint_icon(
                 stroke,
             );
         }
-        IconKind::Home => {
-            // Material Symbols Rounded "home" outline (Apache-2.0)
-            let pts = vec![
-                Pos2::new(center.x, center.y - s * 0.78),
-                Pos2::new(center.x - s * 0.78, center.y - s * 0.14),
-                Pos2::new(center.x - s * 0.62, center.y - s * 0.14),
-                Pos2::new(center.x - s * 0.62, center.y + s * 0.72),
-                Pos2::new(center.x - s * 0.22, center.y + s * 0.72),
-                Pos2::new(center.x - s * 0.22, center.y + s * 0.20),
-                Pos2::new(center.x + s * 0.22, center.y + s * 0.20),
-                Pos2::new(center.x + s * 0.22, center.y + s * 0.72),
-                Pos2::new(center.x + s * 0.62, center.y + s * 0.72),
-                Pos2::new(center.x + s * 0.62, center.y - s * 0.14),
-                Pos2::new(center.x + s * 0.78, center.y - s * 0.14),
-                Pos2::new(center.x, center.y - s * 0.78),
-            ];
-            painter.add(Shape::line(pts, stroke));
-        }
-        IconKind::Refresh => paint_refresh_icon(painter, center, size, color, 0.0),
-        IconKind::Back => {
-            // Arrow-left: shaft + chevron head
-            painter.line_segment(
-                [Pos2::new(center.x + s * 0.64, center.y), Pos2::new(center.x - s * 0.62, center.y)],
-                stroke,
-            );
-            painter.line_segment(
-                [Pos2::new(center.x - s * 0.62, center.y), Pos2::new(center.x - s * 0.06, center.y - s * 0.56)],
-                stroke,
-            );
-            painter.line_segment(
-                [Pos2::new(center.x - s * 0.62, center.y), Pos2::new(center.x - s * 0.06, center.y + s * 0.56)],
-                stroke,
-            );
-        }
-        IconKind::Play => {
-            // Optically centered right-pointing triangle
-            let ox = s * 0.12;
-            let pts = vec![
-                Pos2::new(center.x - s * 0.52 + ox, center.y - s * 0.68),
-                Pos2::new(center.x + s * 0.72 + ox, center.y),
-                Pos2::new(center.x - s * 0.52 + ox, center.y + s * 0.68),
-            ];
-            painter.add(Shape::convex_polygon(pts, color, Stroke::NONE));
-        }
-        IconKind::Pause => {
-            let bar_w = (s * 0.36).max(2.6);
-            let bar_h = s * 1.24;
-            let gap = s * 0.24;
-            let r = CornerRadius::same(2);
-            painter.rect_filled(
-                Rect::from_center_size(
-                    Pos2::new(center.x - gap - bar_w * 0.5, center.y),
-                    Vec2::new(bar_w, bar_h),
-                ),
-                r,
-                color,
-            );
-            painter.rect_filled(
-                Rect::from_center_size(
-                    Pos2::new(center.x + gap + bar_w * 0.5, center.y),
-                    Vec2::new(bar_w, bar_h),
-                ),
-                r,
-                color,
-            );
-        }
         IconKind::Loading => {
             let t = ui.input(|i| i.time) as f32;
             ui.ctx().request_repaint();
@@ -355,178 +324,6 @@ fn paint_icon(
                 })
                 .collect();
             painter.add(Shape::line(pts, Stroke::new(2.0, color)));
-        }
-        IconKind::Prev => {
-            let bar_w = (s * 0.24).max(2.0);
-            let h = s * 1.1;
-            painter.rect_filled(
-                Rect::from_center_size(
-                    Pos2::new(center.x - s * 0.58, center.y),
-                    Vec2::new(bar_w, h),
-                ),
-                CornerRadius::same(1),
-                color,
-            );
-            let pts = vec![
-                Pos2::new(center.x + s * 0.62, center.y - h * 0.5),
-                Pos2::new(center.x - s * 0.36, center.y),
-                Pos2::new(center.x + s * 0.62, center.y + h * 0.5),
-            ];
-            painter.add(Shape::convex_polygon(pts, color, Stroke::NONE));
-        }
-        IconKind::Next => {
-            let bar_w = (s * 0.24).max(2.0);
-            let h = s * 1.1;
-            painter.rect_filled(
-                Rect::from_center_size(
-                    Pos2::new(center.x + s * 0.58, center.y),
-                    Vec2::new(bar_w, h),
-                ),
-                CornerRadius::same(1),
-                color,
-            );
-            let pts = vec![
-                Pos2::new(center.x - s * 0.62, center.y - h * 0.5),
-                Pos2::new(center.x + s * 0.36, center.y),
-                Pos2::new(center.x - s * 0.62, center.y + h * 0.5),
-            ];
-            painter.add(Shape::convex_polygon(pts, color, Stroke::NONE));
-        }
-        IconKind::Repeat | IconKind::RepeatOne => {
-            let w = s * 0.78;
-            let h = s * 0.52;
-            let arr = s * 0.28;
-            // Top path -> right
-            painter.add(Shape::line(
-                vec![
-                    Pos2::new(center.x - w, center.y - h * 0.2),
-                    Pos2::new(center.x - w, center.y - h),
-                    Pos2::new(center.x + w, center.y - h),
-                ],
-                stroke,
-            ));
-            // Top-right arrowhead
-            painter.add(Shape::line(
-                vec![
-                    Pos2::new(center.x + w - arr, center.y - h - arr),
-                    Pos2::new(center.x + w, center.y - h),
-                    Pos2::new(center.x + w - arr, center.y - h + arr),
-                ],
-                stroke,
-            ));
-            // Bottom path -> left
-            painter.add(Shape::line(
-                vec![
-                    Pos2::new(center.x + w, center.y + h * 0.2),
-                    Pos2::new(center.x + w, center.y + h),
-                    Pos2::new(center.x - w, center.y + h),
-                ],
-                stroke,
-            ));
-            // Bottom-left arrowhead
-            painter.add(Shape::line(
-                vec![
-                    Pos2::new(center.x - w + arr, center.y + h - arr),
-                    Pos2::new(center.x - w, center.y + h),
-                    Pos2::new(center.x - w + arr, center.y + h + arr),
-                ],
-                stroke,
-            ));
-            if kind == IconKind::RepeatOne {
-                painter.text(
-                    center,
-                    egui::Align2::CENTER_CENTER,
-                    "1",
-                    FontId::proportional((size * 0.5).max(8.0)),
-                    color,
-                );
-            }
-        }
-        IconKind::Shuffle => {
-            let w = s * 0.78;
-            let h = s * 0.52;
-            let arr = s * 0.26;
-            // Bottom-left to top-right
-            painter.add(Shape::line(
-                vec![
-                    Pos2::new(center.x - w, center.y + h),
-                    Pos2::new(center.x - w * 0.25, center.y + h),
-                    Pos2::new(center.x + w * 0.25, center.y - h),
-                    Pos2::new(center.x + w, center.y - h),
-                ],
-                stroke,
-            ));
-            // Top-left to bottom-right
-            painter.add(Shape::line(
-                vec![
-                    Pos2::new(center.x - w, center.y - h),
-                    Pos2::new(center.x - w * 0.25, center.y - h),
-                    Pos2::new(center.x + w * 0.25, center.y + h),
-                    Pos2::new(center.x + w, center.y + h),
-                ],
-                stroke,
-            ));
-            // Arrowheads on right
-            painter.add(Shape::line(
-                vec![
-                    Pos2::new(center.x + w - arr, center.y - h - arr),
-                    Pos2::new(center.x + w, center.y - h),
-                    Pos2::new(center.x + w - arr, center.y - h + arr),
-                ],
-                stroke,
-            ));
-            painter.add(Shape::line(
-                vec![
-                    Pos2::new(center.x + w - arr, center.y + h - arr),
-                    Pos2::new(center.x + w, center.y + h),
-                    Pos2::new(center.x + w - arr, center.y + h + arr),
-                ],
-                stroke,
-            ));
-        }
-        IconKind::Queue => {
-            let w = s * 0.76;
-            let dy = s * 0.48;
-            painter.line_segment(
-                [Pos2::new(center.x - w, center.y - dy), Pos2::new(center.x + w, center.y - dy)],
-                stroke,
-            );
-            painter.line_segment(
-                [Pos2::new(center.x - w, center.y), Pos2::new(center.x + w, center.y)],
-                stroke,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - w, center.y + dy),
-                    Pos2::new(center.x + w * 0.45, center.y + dy),
-                ],
-                stroke,
-            );
-        }
-        IconKind::Pip => {
-            let outer = Rect::from_center_size(center, Vec2::new(s * 1.75, s * 1.32));
-            painter.rect_stroke(outer, CornerRadius::same(2), stroke, StrokeKind::Middle);
-            let inner = Rect::from_min_max(
-                Pos2::new(center.x + s * 0.05, center.y + s * 0.02),
-                Pos2::new(outer.right() - s * 0.22, outer.bottom() - s * 0.20),
-            );
-            painter.rect_filled(inner, CornerRadius::same(1), color);
-        }
-        IconKind::Fullscreen => {
-            let d = s * 0.68;
-            let arm = s * 0.42;
-            for (sx, sy) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let cx = center.x + sx * d;
-                let cy = center.y + sy * d;
-                painter.add(Shape::line(
-                    vec![
-                        Pos2::new(cx - sx * arm, cy),
-                        Pos2::new(cx, cy),
-                        Pos2::new(cx, cy - sy * arm),
-                    ],
-                    stroke,
-                ));
-            }
         }
         IconKind::ExitFullscreen => {
             let d = s * 0.68;
@@ -544,70 +341,7 @@ fn paint_icon(
                 ));
             }
         }
-        IconKind::Expand => {
-            let d = s * 0.62;
-            let k = s * 0.36;
-            // Top-right outward arrow
-            painter.line_segment([Pos2::new(center.x + d - k, center.y - d), Pos2::new(center.x + d, center.y - d)], stroke);
-            painter.line_segment([Pos2::new(center.x + d, center.y - d), Pos2::new(center.x + d, center.y - d + k)], stroke);
-            painter.line_segment([Pos2::new(center.x + d, center.y - d), Pos2::new(center.x + s * 0.14, center.y - s * 0.14)], stroke);
-            // Bottom-left outward arrow
-            painter.line_segment([Pos2::new(center.x - d + k, center.y + d), Pos2::new(center.x - d, center.y + d)], stroke);
-            painter.line_segment([Pos2::new(center.x - d, center.y + d), Pos2::new(center.x - d, center.y + d - k)], stroke);
-            painter.line_segment([Pos2::new(center.x - d, center.y + d), Pos2::new(center.x - s * 0.14, center.y + s * 0.14)], stroke);
-        }
-        IconKind::Collapse => {
-            let d = s * 0.62;
-            let p = s * 0.18;
-            let k = s * 0.32;
-            // Top-right inward arrow
-            painter.line_segment([Pos2::new(center.x + d, center.y - d), Pos2::new(center.x + p, center.y - p)], stroke);
-            painter.line_segment([Pos2::new(center.x + p, center.y - p), Pos2::new(center.x + p + k, center.y - p)], stroke);
-            painter.line_segment([Pos2::new(center.x + p, center.y - p), Pos2::new(center.x + p, center.y - p - k)], stroke);
-            // Bottom-left inward arrow
-            painter.line_segment([Pos2::new(center.x - d, center.y + d), Pos2::new(center.x - p, center.y + p)], stroke);
-            painter.line_segment([Pos2::new(center.x - p, center.y + p), Pos2::new(center.x - p - k, center.y + p)], stroke);
-            painter.line_segment([Pos2::new(center.x - p, center.y + p), Pos2::new(center.x - p, center.y + p + k)], stroke);
-        }
-        IconKind::Volume | IconKind::VolumeMuted => {
-            let pts = vec![
-                Pos2::new(center.x - s * 0.75, center.y - s * 0.28),
-                Pos2::new(center.x - s * 0.35, center.y - s * 0.28),
-                Pos2::new(center.x + s * 0.08, center.y - s * 0.65),
-                Pos2::new(center.x + s * 0.08, center.y + s * 0.65),
-                Pos2::new(center.x - s * 0.35, center.y + s * 0.28),
-                Pos2::new(center.x - s * 0.75, center.y + s * 0.28),
-            ];
-            painter.add(Shape::convex_polygon(pts, color, Stroke::NONE));
-            if kind == IconKind::Volume {
-                let r1 = s * 0.38;
-                let r2 = s * 0.66;
-                for r in [r1, r2] {
-                    let pts: Vec<Pos2> = (-3..=3)
-                        .map(|k| {
-                            let a = (k as f32 / 3.0) * 0.72;
-                            Pos2::new(center.x + s * 0.14 + a.cos() * r, center.y + a.sin() * r)
-                        })
-                        .collect();
-                    painter.add(Shape::line(pts, stroke));
-                }
-            } else {
-                painter.line_segment(
-                    [
-                        Pos2::new(center.x + s * 0.28, center.y - s * 0.32),
-                        Pos2::new(center.x + s * 0.80, center.y + s * 0.32),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        Pos2::new(center.x + s * 0.80, center.y - s * 0.32),
-                        Pos2::new(center.x + s * 0.28, center.y + s * 0.32),
-                    ],
-                    stroke,
-                );
-            }
-        }
+        _ => {}
     }
 }
 

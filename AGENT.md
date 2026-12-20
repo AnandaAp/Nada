@@ -62,7 +62,7 @@ Autonomous agents must **NEVER** violate the following five core invariants unde
   - Surfaces: `SURFACE_PANEL` (`#181820`, `--surface-panel`), `SURFACE_CARD` (`#22222b`, `--surface-card`)
   - Gamelan brass & status accents: `ACCENT_BRASS` (`#d97706`), `ACCENT_GOLD` (`#f59e0b`), `GLASS_TERRACOTTA` (`#d65a38`), `STATUS_JADE` (`#10b981`)
   - Premultiplied liquid glass tokens (`GLASS_BASE`, `GLASS_HOVER`, `GLASS_EDGE`, `GLASS_RIM_LIGHT`) & 5-layer `paint_floating_glass` chrome
-  - Pure vector iconography (`IconKind` / `icons.rs`) — never place raw Unicode symbols (`▶`, `✕`) inside buttons; use measured vector icon + label centering (`glisse_icon_text_button`)
+  - Pure vector iconography from the **Nada 2.0 icon pack** (`src-tauri/src/icons.rs` `PackIcon` + `IconKind::pack()`; web mirror `crates/nada-web/src/icons.rs`; source `docs/designs/stitch-v2/html/NadaIconPack.html`) — add new icons there, never hand-draw them in `ui.rs` (`IconKind`) — never place raw Unicode symbols (`▶`, `✕`) inside buttons; use measured vector icon + label centering (`glisse_icon_text_button`)
   - Fluid Apple-style motion: `90ms` tactile press shrink, `180ms–240ms` cubic ease-out panels/pills, `340ms` shared-component Artist hero transition (`SharedHero`), and `1.45s` diagonal video skeleton/buffering shimmer (`paint_video_skeleton`)
   - Typography: Native Windows `Segoe UI` (loaded via `configure_visuals`, with system CJK/Arabic & `egui` fallbacks) and matching system sans-serif + tabular monospace timestamps on Web.
 
@@ -195,7 +195,7 @@ AI Agent **DILARANG KERAS** melanggar kelima invarian inti berikut dalam situasi
   - Permukaan: `SURFACE_PANEL` (`#181820`, `--surface-panel`), `SURFACE_CARD` (`#22222b`, `--surface-card`)
   - Aksen kuningan gamelan & status: `ACCENT_BRASS` (`#d97706`), `ACCENT_GOLD` (`#f59e0b`), `GLASS_TERRACOTTA` (`#d65a38`), `STATUS_JADE` (`#10b981`)
   - Token liquid glass premultiplied (`GLASS_BASE`, `GLASS_HOVER`, `GLASS_EDGE`, `GLASS_RIM_LIGHT`) & resep 5-lapis `paint_floating_glass`
-  - Ikonografi vektor murni (`IconKind` / `icons.rs`) — dilarang memakai simbol Unicode mentah (`▶`, `✕`) di dalam tombol; gunakan ikon vektor terukur (`glisse_icon_text_button`)
+  - Ikonografi vektor murni dari **paket ikon Nada 2.0** (`src-tauri/src/icons.rs` `PackIcon` + `IconKind::pack()`; cermin web `crates/nada-web/src/icons.rs`; sumber `docs/designs/stitch-v2/html/NadaIconPack.html`) — ikon baru ditambahkan di sana, jangan digambar manual di `ui.rs` (`IconKind`) — dilarang memakai simbol Unicode mentah (`▶`, `✕`) di dalam tombol; gunakan ikon vektor terukur (`glisse_icon_text_button`)
   - Gerak halus bergaya Apple: tekan taktil `90ms`, panel/pill *cubic ease-out* `180ms–240ms`, transisi *shared-component* Artis `340ms` (`SharedHero`), serta *skeleton/buffering shimmer* diagonal `1.45s` (`paint_video_skeleton`)
   - Tipografi: Font sistem Windows `Segoe UI` (dengan fallback CJK/Arab & font bawaan `egui`) serta sans-serif sistem + timestamp monospace tabular yang selaras di Web.
 

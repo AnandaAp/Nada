@@ -5308,8 +5308,7 @@ impl NadaApp {
         let mut open_settings = false;
         let mut open_pl_id: Option<String> = None;
 
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+        ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.label(RichText::new("PUSTAKA").monospace().size(10.0).color(ACCENT_GOLD));
                 ui.label(RichText::new("Pustaka Lokal").strong().size(19.0).color(TEXT_MAIN));
@@ -5320,7 +5319,7 @@ impl NadaApp {
                     "lib_new_pl_btn",
                     IconKind::AddPlaylist,
                     "Buat Playlist",
-                    Vec2::new(124.0, 30.0),
+                    Vec2::new(124.0, 32.0),
                     GlisseVariant::Filled(ACCENT_BRASS),
                 )
                 .clicked()
@@ -5330,101 +5329,119 @@ impl NadaApp {
             });
         });
 
-        ui.add_space(12.0);
-        let avail_w = ui.available_width();
-        let cols = if avail_w >= 620.0 { 2 } else { 1 };
-        let card_w = ((avail_w - (cols as f32 - 1.0) * 10.0) / cols as f32).max(200.0);
+        ui.add_space(14.0);
+        let wide = ui.available_width() >= 560.0;
+        let liked_count = self.library.liked_tracks.len();
+        let off_count = self.offline_index.entries.len();
 
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
-            // Liked Tracks shortcut card
-            let liked_count = self.library.liked_tracks.len();
-            let liked_resp = Frame::new()
+        let render_shortcut = |ui: &mut Ui,
+                               icon: IconKind,
+                               tint: Color32,
+                               bg_tint: Color32,
+                               stroke_tint: Color32,
+                               title: &str,
+                               subtitle: &str|
+         -> bool {
+            let resp = Frame::new()
                 .fill(SURFACE_PANEL)
-                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(214, 90, 56, 70)))
+                .stroke(Stroke::new(1.0, stroke_tint))
                 .corner_radius(CornerRadius::same(12))
                 .inner_margin(Margin::same(14))
                 .show(ui, |ui| {
-                    ui.set_width(card_w - 28.0);
+                    ui.set_min_width(ui.available_width());
+                    ui.set_min_height(44.0);
                     ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
-                        ui.painter().rect_filled(
-                            r,
-                            CornerRadius::same(8),
-                            Color32::from_rgba_unmultiplied(214, 90, 56, 48),
-                        );
-                        paint_icon(ui, ui.painter(), r.center(), 18.0, IconKind::Favorite, GLASS_TERRACOTTA);
-                        ui.add_space(8.0);
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
+                        ui.painter().rect_filled(r, CornerRadius::same(10), bg_tint);
+                        paint_icon(ui, ui.painter(), r.center(), 18.0, icon, tint);
+                        ui.add_space(10.0);
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("Lagu Disukai").strong().size(14.0).color(TEXT_MAIN));
-                            ui.label(
-                                RichText::new(format!("{liked_count} lagu"))
-                                    .size(11.5)
-                                    .color(TEXT_MUTED),
-                            );
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.label(RichText::new(title).strong().size(14.0).color(TEXT_MAIN));
+                            ui.label(RichText::new(subtitle).size(11.5).color(TEXT_MUTED));
                         });
                     });
                 })
                 .response
                 .interact(Sense::click());
-            if liked_resp.hovered() {
+            if resp.hovered() {
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             }
-            if liked_resp.clicked() {
+            resp.clicked()
+        };
+
+        let liked_sub = format!("{liked_count} lagu");
+        let off_sub = format!("{off_count} lagu · Opus / M4A");
+        if wide {
+            ui.columns(2, |cols| {
+                if render_shortcut(
+                    &mut cols[0],
+                    IconKind::Favorite,
+                    GLASS_TERRACOTTA,
+                    Color32::from_rgba_unmultiplied(214, 90, 56, 48),
+                    Color32::from_rgba_unmultiplied(214, 90, 56, 70),
+                    "Lagu Disukai",
+                    &liked_sub,
+                ) {
+                    open_liked = true;
+                }
+                if render_shortcut(
+                    &mut cols[1],
+                    IconKind::Download,
+                    STATUS_JADE,
+                    Color32::from_rgba_unmultiplied(16, 185, 129, 42),
+                    Color32::from_rgba_unmultiplied(16, 185, 129, 60),
+                    "Unduhan Luring",
+                    &off_sub,
+                ) {
+                    open_settings = true;
+                }
+            });
+        } else {
+            if render_shortcut(
+                ui,
+                IconKind::Favorite,
+                GLASS_TERRACOTTA,
+                Color32::from_rgba_unmultiplied(214, 90, 56, 48),
+                Color32::from_rgba_unmultiplied(214, 90, 56, 70),
+                "Lagu Disukai",
+                &liked_sub,
+            ) {
                 open_liked = true;
             }
-
-            // Offline Manager shortcut card
-            let off_resp = Frame::new()
-                .fill(SURFACE_PANEL)
-                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(16, 185, 129, 60)))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(14))
-                .show(ui, |ui| {
-                    ui.set_width(card_w - 28.0);
-                    ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
-                        ui.painter().rect_filled(
-                            r,
-                            CornerRadius::same(8),
-                            Color32::from_rgba_unmultiplied(16, 185, 129, 42),
-                        );
-                        paint_icon(ui, ui.painter(), r.center(), 18.0, IconKind::Download, STATUS_JADE);
-                        ui.add_space(8.0);
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new("Unduhan Luring").strong().size(14.0).color(TEXT_MAIN));
-                            ui.label(
-                                RichText::new("Opus / M4A lokal")
-                                    .size(11.5)
-                                    .color(TEXT_MUTED),
-                            );
-                        });
-                    });
-                })
-                .response
-                .interact(Sense::click());
-            if off_resp.hovered() {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            }
-            if off_resp.clicked() {
+            ui.add_space(10.0);
+            if render_shortcut(
+                ui,
+                IconKind::Download,
+                STATUS_JADE,
+                Color32::from_rgba_unmultiplied(16, 185, 129, 42),
+                Color32::from_rgba_unmultiplied(16, 185, 129, 60),
+                "Unduhan Luring",
+                &off_sub,
+            ) {
                 open_settings = true;
             }
-        });
+        }
 
-        ui.add_space(16.0);
+        ui.add_space(18.0);
         ui.label(RichText::new("Playlist Lokal").strong().size(14.5).color(TEXT_MAIN));
-        ui.add_space(6.0);
+        ui.add_space(8.0);
+
+        let avail_w = ui.available_width();
+        let cols = if wide { 2 } else { 1 };
+        let card_w = ((avail_w - (cols as f32 - 1.0) * 10.0) / cols as f32).max(200.0);
 
         if self.library.playlists.is_empty() {
             Frame::new()
                 .fill(SURFACE_PANEL)
                 .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
                 .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(16))
+                .inner_margin(Margin::same(18))
                 .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
                     ui.label(
                         RichText::new("Belum ada playlist lokal. Klik \"Buat Playlist\" untuk mulai menyusun koleksi.")
-                            .size(12.0)
+                            .size(12.5)
                             .color(TEXT_DIMMED),
                     );
                 });
@@ -6754,24 +6771,25 @@ impl NadaApp {
                 .fill(SURFACE_PANEL)
                 .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
                 .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(14))
+                .inner_margin(Margin::same(18))
                 .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
                     ui.label(
                         RichText::new("Ketik judul lagu, artis, atau album di kolom pencarian, atau coba:")
-                            .size(12.0)
+                            .size(12.5)
                             .color(TEXT_MUTED),
                     );
-                    ui.add_space(8.0);
+                    ui.add_space(10.0);
                     let mut chosen: Option<&'static str> = None;
                     ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
                         for (i, sug) in ["Hindia", "Nadin Amizah", "Tulus", "Bernadya"].iter().enumerate() {
-                            let cw = (sug.len() as f32 * 6.8 + 24.0).max(64.0);
+                            let cw = (sug.len() as f32 * 7.0 + 26.0).max(72.0);
                             if glisse_button(
                                 ui,
                                 ("search_sug_chip", i),
                                 sug,
-                                Vec2::new(cw, 26.0),
+                                Vec2::new(cw, 28.0),
                                 GlisseVariant::Glass,
                             )
                             .clicked()

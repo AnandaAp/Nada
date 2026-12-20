@@ -12,10 +12,14 @@ use egui::{
     TextureOptions, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId,
 };
 
+use crate::eq::{EqPreset, EqSettings, EQ_BAND_LABELS, EQ_MAX_GAIN_DB};
 use crate::icons::{self, PackIcon};
 use crate::library::{load_library, save_library, LocalLibrary};
 use crate::lyrics::{active_lyric_index, fetch_lyrics, LyricsData};
 use crate::media::{MediaEngine, MediaSnapshot, PlayRequest, StreamInput};
+use crate::offline::{
+    format_bytes, load_offline_index, offline_dir, save_offline_index, OfflineIndex,
+};
 use crate::profile::{
     containing_folder_url, default_backup_path, format_listen_duration, profile_initials,
     read_backup, write_backup, AudioQualityPref, LocalBackup, ONBOARDING_TASTES,
@@ -753,6 +757,7 @@ struct UserPrefs {
     total_listen_secs: u64,
     total_plays: u64,
     artist_plays: HashMap<String, u32>,
+    eq: EqSettings,
 }
 
 impl Default for UserPrefs {
@@ -775,6 +780,7 @@ impl Default for UserPrefs {
             total_listen_secs: 0,
             total_plays: 0,
             artist_plays: HashMap::new(),
+            eq: EqSettings::default(),
         }
     }
 }
@@ -809,6 +815,7 @@ fn load_prefs(path: &Path) -> UserPrefs {
     } else {
         prefs.profile_name = prefs.profile_name.trim().chars().take(48).collect();
     }
+    prefs.eq.sanitize();
     prefs
 }
 
@@ -841,6 +848,7 @@ enum ActiveView {
     Lyrics,
     Profile,
     Settings,
+    Offline,
     Collection { title: String },
     Album { title: String },
     Artist { title: String },
@@ -872,6 +880,13 @@ enum PlaylistModal {
     Create,
     AddTrack { track: Track },
     Status { ok: bool, title: String, body: String },
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum OfflineModal {
+    None,
+    ConfirmDelete { id: String, title: String },
+    SyncStatus { ok_count: usize, removed_count: usize },
 }
 
 #[derive(Clone)]
@@ -1202,6 +1217,12 @@ pub struct NadaApp {
     playlist_modal: PlaylistModal,
     new_pl_name: String,
     new_pl_desc: String,
+    // Equalizer 5-band & Offline manager (Batch 5)
+    eq: EqSettings,
+    offline_dir: PathBuf,
+    offline_index: OfflineIndex,
+    offline_modal: OfflineModal,
+    offline_filter: u8,
     fs_last_pointer_move: Instant,
     fs_last_pointer_pos: Option<Pos2>,
     fs_quality_menu_open: bool,
@@ -1230,6 +1251,8 @@ impl NadaApp {
         let prefs = load_prefs(&prefs_path);
         let library_path = crate::resolve_storage_dir().join("library.json");
         let library = load_library(&library_path);
+        let offline_path = offline_dir();
+        let offline_index = load_offline_index(&offline_path);
         tray_close_item.set_checked(prefs.close_action == Some(CloseAction::MinimizeToTray));
         let (ev_tx, ev_rx) = mpsc::channel();
         let shared_pb = Arc::new(Mutex::new(AutoAdvanceState {
@@ -1529,6 +1552,11 @@ impl NadaApp {
             playlist_modal: PlaylistModal::None,
             new_pl_name: String::new(),
             new_pl_desc: String::new(),
+            eq: prefs.eq,
+            offline_dir: offline_path,
+            offline_index,
+            offline_modal: OfflineModal::None,
+            offline_filter: 0,
             fs_last_pointer_move: Instant::now(),
             fs_last_pointer_pos: None,
             fs_quality_menu_open: false,
@@ -1580,6 +1608,7 @@ impl NadaApp {
             total_listen_secs: self.total_listen_secs,
             total_plays: self.total_plays,
             artist_plays: self.artist_plays.clone(),
+            eq: self.eq.clone(),
         };
         if let Some(parent) = self.prefs_path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -2846,6 +2875,7 @@ impl NadaApp {
                             Some(ActiveView::Lyrics) => "Kembali ke Lirik",
                             Some(ActiveView::Profile) => "Kembali ke Profil",
                             Some(ActiveView::Settings) => "Kembali ke Pengaturan",
+                            Some(ActiveView::Offline) => "Kembali ke Unduhan",
                             Some(ActiveView::Album { .. }) => "Kembali ke Album",
                             Some(ActiveView::Artist { .. }) => "Kembali ke Artis",
                             Some(ActiveView::Collection { .. }) => "Kembali ke Koleksi",
@@ -4306,9 +4336,8 @@ impl NadaApp {
             ActiveView::LocalPlaylist { id } => self.render_local_playlist_view(ui, ctx, &id),
             ActiveView::Lyrics => self.render_lyrics_view(ui, ctx),
             ActiveView::Profile => self.render_profile_view(ui, ctx),
-            ActiveView::Settings => {
-                self.render_section_placeholder(ui, "PENGATURAN", "Pengaturan Audio & Aplikasi", "Equalizer 5-band, kualitas audio, dan pengelolaan unduhan luring.");
-            }
+            ActiveView::Settings => self.render_settings_view(ui, ctx),
+            ActiveView::Offline => self.render_offline_view(ui, ctx),
             ActiveView::Collection { title } => self.render_tracks_list(ui, ctx, Some(&title)),
             ActiveView::Album { title } => self.render_album_view(ui, ctx, &title),
             ActiveView::Artist { title } => self.render_artist_view(ui, ctx, &title),
@@ -5455,7 +5484,7 @@ impl NadaApp {
             self.view = ActiveView::LikedTracks;
         }
         if open_settings {
-            self.view = ActiveView::Settings;
+            self.view = ActiveView::Offline;
         }
         if let Some(id) = open_pl_id {
             self.view = ActiveView::LocalPlaylist { id };
@@ -6136,20 +6165,514 @@ impl NadaApp {
         }
     }
 
-    fn render_section_placeholder(&self, ui: &mut Ui, eyebrow: &str, title: &str, desc: &str) {
+    fn render_settings_view(&mut self, ui: &mut Ui, _ctx: &egui::Context) {
         ui.vertical(|ui| {
-            ui.label(RichText::new(eyebrow).monospace().size(10.0).color(ACCENT_GOLD));
-            ui.label(RichText::new(title).strong().size(19.0).color(TEXT_MAIN));
-            ui.add_space(10.0);
-            Frame::new()
-                .fill(SURFACE_PANEL)
-                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(16))
-                .show(ui, |ui| {
-                    ui.label(RichText::new(desc).size(12.5).color(TEXT_MUTED));
-                });
+            ui.label(RichText::new("PENGATURAN").monospace().size(10.0).color(ACCENT_GOLD));
+            ui.label(RichText::new("Audio & Aplikasi").strong().size(19.0).color(TEXT_MAIN));
         });
+        ui.add_space(12.0);
+
+        // Equalizer 5-Band card (60 Hz, 230 Hz, 910 Hz, 3.6 kHz, 14 kHz)
+        let mut eq_changed = false;
+        Frame::new()
+            .fill(SURFACE_PANEL)
+            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+            .corner_radius(CornerRadius::same(14))
+            .inner_margin(Margin::same(16))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Equalizer 5-Band").strong().size(14.5).color(TEXT_MAIN));
+                        ui.label(
+                            RichText::new(format!("Preset aktif: {}", self.eq.preset.label()))
+                                .size(11.0)
+                                .color(TEXT_MUTED),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let tog_var = if self.eq.enabled {
+                            GlisseVariant::ActiveTint(STATUS_JADE)
+                        } else {
+                            GlisseVariant::Glass
+                        };
+                        if glisse_button(
+                            ui,
+                            "eq_toggle_btn",
+                            if self.eq.enabled { "Aktif" } else { "Mati" },
+                            Vec2::new(62.0, 26.0),
+                            tog_var,
+                        )
+                        .clicked()
+                        {
+                            self.eq.enabled = !self.eq.enabled;
+                            eq_changed = true;
+                        }
+                        ui.add_space(6.0);
+                        if glisse_button(
+                            ui,
+                            "eq_reset_btn",
+                            "Reset",
+                            Vec2::new(58.0, 26.0),
+                            GlisseVariant::Ghost,
+                        )
+                        .clicked()
+                        {
+                            self.eq.apply_preset(EqPreset::Flat);
+                            eq_changed = true;
+                        }
+                    });
+                });
+
+                ui.add_space(10.0);
+                // 7 preset chips
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                    for (i, preset) in EqPreset::SELECTABLE.iter().enumerate() {
+                        let active = self.eq.preset == *preset;
+                        let var = if active {
+                            GlisseVariant::ActiveTint(ACCENT_BRASS)
+                        } else {
+                            GlisseVariant::Glass
+                        };
+                        let w = (preset.label().len() as f32 * 7.2 + 22.0).max(58.0);
+                        if glisse_button(ui, ("eq_preset", i), preset.label(), Vec2::new(w, 26.0), var)
+                            .clicked()
+                        {
+                            self.eq.apply_preset(*preset);
+                            eq_changed = true;
+                        }
+                    }
+                });
+
+                ui.add_space(12.0);
+                // 5 frequency band sliders
+                let slider_w = (ui.available_width() - 125.0).clamp(110.0, 320.0);
+                for (i, label) in EQ_BAND_LABELS.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(*label)
+                                .monospace()
+                                .size(11.0)
+                                .color(TEXT_MUTED),
+                        );
+                        ui.add_space(8.0);
+                        let mut val = self.eq.gains_db[i] as f64;
+                        if studio_slider(
+                            ui,
+                            ("eq_band", i),
+                            &mut val,
+                            -(EQ_MAX_GAIN_DB as f64)..=(EQ_MAX_GAIN_DB as f64),
+                            slider_w,
+                            if self.eq.enabled { ACCENT_BRASS } else { TEXT_DIMMED },
+                        )
+                        .changed()
+                        {
+                            self.eq.gains_db[i] = val as f32;
+                            self.eq.preset = EqPreset::Custom;
+                            self.eq.enabled = true;
+                            eq_changed = true;
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("{:+.1} dB", self.eq.gains_db[i]))
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(if self.eq.enabled { ACCENT_GOLD } else { TEXT_DIMMED }),
+                            );
+                        });
+                    });
+                    ui.add_space(4.0);
+                }
+            });
+        if eq_changed {
+            self.eq.sanitize();
+            self.prefs_dirty_at = Some(Instant::now());
+        }
+
+        ui.add_space(12.0);
+        // Audio Quality card (real rustypipe tiers)
+        Frame::new()
+            .fill(SURFACE_PANEL)
+            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+            .corner_radius(CornerRadius::same(14))
+            .inner_margin(Margin::same(16))
+            .show(ui, |ui| {
+                ui.label(RichText::new("Kualitas Audio").strong().size(14.5).color(TEXT_MAIN));
+                ui.label(
+                    RichText::new("Pilih kualitas streaming dan unduhan (Opus / AAC).")
+                        .size(11.5)
+                        .color(TEXT_MUTED),
+                );
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                    for (i, q) in AudioQualityPref::ALL.iter().enumerate() {
+                        let active = self.audio_quality == *q;
+                        let var = if active {
+                            GlisseVariant::ActiveTint(ACCENT_BRASS)
+                        } else {
+                            GlisseVariant::Glass
+                        };
+                        let label = format!("{} · {}", q.label(), q.detail());
+                        let w = (label.len() as f32 * 6.5 + 22.0).max(116.0);
+                        if glisse_button(ui, ("set_qual", i), &label, Vec2::new(w, 28.0), var)
+                            .clicked()
+                        {
+                            self.audio_quality = *q;
+                            self.save_prefs();
+                        }
+                    }
+                });
+            });
+
+        ui.add_space(12.0);
+        // Playback & Offline Manager shortcut
+        let mut open_offline = false;
+        Frame::new()
+            .fill(SURFACE_PANEL)
+            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+            .corner_radius(CornerRadius::same(14))
+            .inner_margin(Margin::same(16))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Unduhan Luring").strong().size(14.5).color(TEXT_MAIN));
+                        ui.label(
+                            RichText::new(format!(
+                                "{} lagu · {}",
+                                self.offline_index.entries.len(),
+                                format_bytes(self.offline_index.total_bytes())
+                            ))
+                            .size(11.5)
+                            .color(TEXT_MUTED),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if glisse_icon_text_button(
+                            ui,
+                            "set_open_offline_btn",
+                            IconKind::Download,
+                            "Kelola",
+                            Vec2::new(92.0, 28.0),
+                            GlisseVariant::Glass,
+                        )
+                        .clicked()
+                        {
+                            open_offline = true;
+                        }
+                    });
+                });
+            });
+        if open_offline {
+            self.view = ActiveView::Offline;
+        }
+    }
+
+    fn render_offline_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let total = self.offline_index.total_bytes();
+        let count = self.offline_index.entries.len();
+        let mut do_sync = false;
+        let mut do_shuffle = false;
+        let mut ask_delete: Option<(String, String)> = None;
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new("PENYIMPANAN LOKAL").monospace().size(10.0).color(STATUS_JADE));
+                ui.label(RichText::new("Unduhan Luring").strong().size(19.0).color(TEXT_MAIN));
+                ui.label(
+                    RichText::new(format!(
+                        "{count} lagu · {} terpakai (Opus / M4A)",
+                        format_bytes(total)
+                    ))
+                    .size(11.5)
+                    .color(TEXT_MUTED),
+                );
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if glisse_icon_text_button(
+                    ui,
+                    "off_sync_btn",
+                    IconKind::Refresh,
+                    "Sinkronkan Semua",
+                    Vec2::new(146.0, 30.0),
+                    GlisseVariant::Glass,
+                )
+                .clicked()
+                {
+                    do_sync = true;
+                }
+                if count > 0
+                    && glisse_icon_text_button(
+                        ui,
+                        "off_shuffle_btn",
+                        IconKind::Shuffle,
+                        "Putar Acak",
+                        Vec2::new(108.0, 30.0),
+                        GlisseVariant::Filled(ACCENT_BRASS),
+                    )
+                    .clicked()
+                {
+                    do_shuffle = true;
+                }
+            });
+        });
+
+        ui.add_space(10.0);
+        // Storage bar (16 GB soft reference)
+        let cap_bytes = 16.0 * 1024.0 * 1024.0 * 1024.0;
+        let frac = (total as f32 / cap_bytes as f32).clamp(0.0, 1.0);
+        Frame::new()
+            .fill(SURFACE_PANEL)
+            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::same(12))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Kapasitas").size(11.5).color(TEXT_MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{} / 16 GB", format_bytes(total)))
+                                .monospace()
+                                .size(11.0)
+                                .color(STATUS_JADE),
+                        );
+                    });
+                });
+                ui.add_space(6.0);
+                let (bar_r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 6.0), Sense::hover());
+                ui.painter().rect_filled(bar_r, CornerRadius::same(3), SURFACE_CARD);
+                if frac > 0.002 {
+                    let fill_r = Rect::from_min_size(bar_r.min, Vec2::new((bar_r.width() * frac).max(6.0), bar_r.height()));
+                    ui.painter().rect_filled(fill_r, CornerRadius::same(3), STATUS_JADE);
+                }
+            });
+
+        ui.add_space(10.0);
+        // Filter chips: Semua / Opus / M4A
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for (idx, lbl) in [(0u8, "Semua"), (1u8, "Opus"), (2u8, "M4A")] {
+                let var = if self.offline_filter == idx {
+                    GlisseVariant::ActiveTint(ACCENT_BRASS)
+                } else {
+                    GlisseVariant::Glass
+                };
+                if glisse_button(ui, ("off_filter", idx), lbl, Vec2::new(66.0, 26.0), var).clicked() {
+                    self.offline_filter = idx;
+                }
+            }
+        });
+
+        ui.add_space(10.0);
+        let filtered: Vec<_> = self
+            .offline_index
+            .entries
+            .iter()
+            .filter(|e| match self.offline_filter {
+                1 => e.format.eq_ignore_ascii_case("opus"),
+                2 => e.format.eq_ignore_ascii_case("m4a"),
+                _ => true,
+            })
+            .cloned()
+            .collect();
+
+        Frame::new()
+            .fill(SURFACE_PANEL)
+            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::same(12))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                if filtered.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "Belum ada file unduhan. Folder lokal: {}",
+                            self.offline_dir.display()
+                        ))
+                        .size(12.0)
+                        .color(TEXT_DIMMED),
+                    );
+                } else {
+                    for (idx, e) in filtered.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&e.title).strong().size(13.0).color(TEXT_MAIN),
+                                    )
+                                    .truncate(),
+                                );
+                                ui.label(
+                                    RichText::new(format!("{} · {} · {}", e.artist, e.format, format_bytes(e.size_bytes)))
+                                        .size(11.0)
+                                        .color(TEXT_MUTED),
+                                );
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if glisse_icon_button(
+                                    ui,
+                                    ("off_del", idx),
+                                    IconKind::Clear,
+                                    Vec2::new(26.0, 26.0),
+                                    GlisseVariant::Ghost,
+                                )
+                                .on_hover_text("Hapus file")
+                                .clicked()
+                                {
+                                    ask_delete = Some((e.id.clone(), e.title.clone()));
+                                }
+                            });
+                        });
+                        if idx + 1 < filtered.len() {
+                            ui.separator();
+                        }
+                    }
+                }
+            });
+
+        if do_sync {
+            let (ok_count, removed_count) = self.offline_index.sync_verify(&self.offline_dir);
+            let _ = save_offline_index(&self.offline_dir, &self.offline_index);
+            self.offline_modal = OfflineModal::SyncStatus {
+                ok_count,
+                removed_count,
+            };
+        }
+        if do_shuffle && !filtered.is_empty() {
+            let mut tracks: Vec<Track> = filtered
+                .into_iter()
+                .map(|e| Track {
+                    id: e.id,
+                    name: e.title,
+                    artist: e.artist,
+                    duration: e.duration,
+                    cover: None,
+                    video: false,
+                })
+                .collect();
+            simple_shuffle(&mut tracks);
+            self.set_queue(tracks, 0);
+            self.start_current_track(0.0, true, ctx.clone());
+        }
+        if let Some((id, title)) = ask_delete {
+            self.offline_modal = OfflineModal::ConfirmDelete { id, title };
+        }
+    }
+
+    fn render_offline_modal(&mut self, ctx: &egui::Context) -> bool {
+        if self.offline_modal == OfflineModal::None {
+            return false;
+        }
+        let screen = ctx.content_rect();
+        egui::Area::new(Id::unique("nada_off_modal_scrim"))
+            .order(Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (_, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter().rect_filled(
+                    screen,
+                    CornerRadius::ZERO,
+                    Color32::from_rgba_unmultiplied(6, 7, 11, 175),
+                );
+                if resp.clicked() {
+                    self.offline_modal = OfflineModal::None;
+                }
+            });
+
+        let modal_w = (screen.width() - 32.0).clamp(280.0, 390.0);
+        let state = self.offline_modal.clone();
+        egui::Area::new(Id::unique("nada_off_modal_card"))
+            .order(Order::Tooltip)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .constrain_to(screen)
+            .show(ctx, |ui| {
+                ui.set_width(modal_w);
+                let bg_idx = ui.painter().add(Shape::Noop);
+                let inner = Frame::new()
+                    .fill(Color32::TRANSPARENT)
+                    .corner_radius(CornerRadius::same(16))
+                    .inner_margin(Margin::same(18))
+                    .show(ui, |ui| match state {
+                        OfflineModal::None => {}
+                        OfflineModal::ConfirmDelete { id, title } => {
+                            ui.label(RichText::new("HAPUS FILE").monospace().size(9.5).color(GLASS_TERRACOTTA));
+                            ui.label(RichText::new("Hapus unduhan luring?").strong().size(16.0).color(TEXT_MAIN));
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!("File \"{title}\" akan dihapus dari penyimpanan lokal."))
+                                    .size(12.0)
+                                    .color(TEXT_MUTED),
+                            );
+                            ui.add_space(14.0);
+                            ui.horizontal(|ui| {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if glisse_button(
+                                        ui,
+                                        "off_confirm_del_btn",
+                                        "Hapus",
+                                        Vec2::new(78.0, 30.0),
+                                        GlisseVariant::Filled(GLASS_TERRACOTTA),
+                                    )
+                                    .clicked()
+                                    {
+                                        self.offline_index.remove_entry(&self.offline_dir, &id);
+                                        let _ = save_offline_index(&self.offline_dir, &self.offline_index);
+                                        self.offline_modal = OfflineModal::None;
+                                        self.show_toast("Unduhan dihapus");
+                                    }
+                                    ui.add_space(6.0);
+                                    if glisse_button(
+                                        ui,
+                                        "off_cancel_del_btn",
+                                        "Batal",
+                                        Vec2::new(72.0, 30.0),
+                                        GlisseVariant::Glass,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.offline_modal = OfflineModal::None;
+                                    }
+                                });
+                            });
+                        }
+                        OfflineModal::SyncStatus {
+                            ok_count,
+                            removed_count,
+                        } => {
+                            ui.label(RichText::new("SINKRONISASI").monospace().size(9.5).color(STATUS_JADE));
+                            ui.label(RichText::new("Pemeriksaan selesai").strong().size(16.0).color(TEXT_MAIN));
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "{ok_count} file siap diputar offline. {removed_count} entri tidak ditemukan dibersihkan."
+                                ))
+                                .size(12.0)
+                                .color(TEXT_MUTED),
+                            );
+                            ui.add_space(14.0);
+                            ui.horizontal(|ui| {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if glisse_button(
+                                        ui,
+                                        "off_sync_ok_btn",
+                                        "Tutup",
+                                        Vec2::new(78.0, 30.0),
+                                        GlisseVariant::Filled(ACCENT_BRASS),
+                                    )
+                                    .clicked()
+                                    {
+                                        self.offline_modal = OfflineModal::None;
+                                    }
+                                });
+                            });
+                        }
+                    });
+                ui.painter()
+                    .set(bg_idx, paint_floating_glass(inner.response.rect, 16, 244));
+            });
+        true
     }
 
     fn render_search_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
@@ -6598,6 +7121,7 @@ impl NadaApp {
                             Some(ActiveView::Lyrics) => "Kembali ke Lirik",
                             Some(ActiveView::Profile) => "Kembali ke Profil",
                             Some(ActiveView::Settings) => "Kembali ke Pengaturan",
+                            Some(ActiveView::Offline) => "Kembali ke Unduhan",
                             Some(ActiveView::Album { .. }) => "Kembali ke Album",
                             Some(ActiveView::Artist { .. }) => "Kembali ke Artis",
                             Some(ActiveView::Collection { .. }) => "Kembali ke Koleksi",
@@ -9158,6 +9682,7 @@ impl eframe::App for NadaApp {
         let close_anim = self.render_close_dialog(&ctx);
         let _modal_open = self.render_profile_modal(&ctx);
         let _pl_modal_open = self.render_playlist_modal(&ctx);
+        let _off_modal_open = self.render_offline_modal(&ctx);
         let toast_anim = self.render_toast(&ctx);
 
         // Accumulate real listening seconds while audio is actively playing

@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nada 2.0 â€” Unduhan Luring</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <style>
+    .glisse-glass {
+      background: linear-gradient(180deg, rgba(32, 34, 48, 0.52) 0%, rgba(16, 17, 26, 0.44) 100%);
+      backdrop-filter: blur(26px) saturate(180%);
+      -webkit-backdrop-filter: blur(26px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.06), 0 16px 40px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.35);
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-bg-studio text-text-main font-body antialiased selection:bg-accent-brass selection:text-on-accent-brass">
+  <div class="min-h-screen w-full flex flex-col bg-bg-studio relative">
+    <!-- Main Workspace Area -->
+    <div class="flex flex-1 min-h-0">
+      <!-- Left Collapsible Sidebar -->
+      <aside class="w-60 shrink-0 bg-surface-panel border-r border-border-subtle flex flex-col justify-between p-gutter-lg min-h-screen pb-28">
+        <div class="flex flex-col gap-gutter-xl">
+          <div class="flex items-center justify-between">
+            <a href="../expanded-home/ExpandedHome.html" class="font-display text-headline-lg tracking-tight flex items-baseline">
+              <span class="text-text-main">nada</span><span class="text-accent-gold">.</span>
+            </a>
+            <a
+              href="../compact-offline/CompactOffline.html"
+              data-component-id="button-icon"
+              data-component-type="button"
+              data-component-variant="icon"
+              aria-label="Ciutkan ke Mode Mini-Player"
+              title="Ciutkan ke Mini-Player (430Ã—640)"
+              class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-surface-card text-text-muted hover:text-text-main hover:bg-card-hover border border-border-subtle transition-colors duration-state-change"
+            >
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="4 14 10 14 10 20" />
+                <polyline points="20 10 14 10 14 4" />
+                <line x1="14" y1="10" x2="21" y2="3" />
+                <line x1="3" y1="21" x2="10" y2="14" />
+              </svg>
+            </a>
+          </div>
+
+          <nav aria-label="Navigasi utama" class="flex flex-col gap-gutter-xs">
+            <a href="../expanded-home/ExpandedHome.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9Z" />
+                <path d="M9 21V12h6v9" />
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Beranda</span>
+            </a>
+            <a href="../expanded-search/ExpandedSearch.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <line x1="20" y1="20" x2="16.2" y2="16.2" />
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Cari</span>
+            </a>
+            <a href="../expanded-library/ExpandedLibrary.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 19V5a2 2 0 0 1 2-2h13v18H6a2 2 0 0 1-2-2Z" />
+                <path d="M4 17h15" />
+                <circle cx="11.5" cy="9.5" r="2" />
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Pustaka</span>
+            </a>
+            <a href="../expanded-offline/ExpandedOffline.html" aria-current="page" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT bg-surface-card text-text-main border border-border-subtle">
+              <svg class="w-4 h-4 text-accent-gold shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Unduhan Luring</span>
+            </a>
+            <a href="../expanded-queue/ExpandedQueue.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="9" y1="6" x2="20" y2="6" />
+                <line x1="9" y1="12" x2="20" y2="12" />
+                <line x1="9" y1="18" x2="20" y2="18" />
+                <circle cx="4.5" cy="6" r="1.2" fill="currentColor" stroke="none" />
+                <circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none" />
+                <circle cx="4.5" cy="18" r="1.2" fill="currentColor" stroke="none" />
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Antrean</span>
+            </a>
+          </nav>
+
+          <div class="flex flex-col gap-gutter-sm pt-gutter-md border-t border-border-subtle">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-dimmed uppercase tracking-wider px-gutter-md">Playlist Cepat</span>
+            <ul class="flex flex-col gap-gutter-xs">
+              <li>
+                <a href="../expanded-playlist/ExpandedPlaylist.html" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm text-body-sm text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+                  <span>Senja di Jakarta</span>
+                </a>
+              </li>
+              <li>
+                <a href="../expanded-playlist/ExpandedPlaylist.html" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm text-body-sm text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+                  <span>Fokus Studio</span>
+                </a>
+              </li>
+              <li>
+                <a href="../expanded-playlist/ExpandedPlaylist.html" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm text-body-sm text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+                  <span>Akustik Nusantara</span>
+                </a>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <a
+          href="../compact-offline/CompactOffline.html"
+          class="w-full flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-DEFAULT bg-surface-card hover:bg-card-hover border border-border-subtle text-text-muted hover:text-text-main transition-colors duration-state-change"
+        >
+          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <rect x="11" y="11" width="8" height="8" rx="1" />
+          </svg>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Mode Mini-Player</span>
+        </a>
+      </aside>
+
+      <!-- Main Content Column -->
+      <div class="flex-1 min-w-0 flex flex-col">
+        <!-- Top Floating Glass Bar -->
+        <header class="sticky top-0 z-20 px-page-margin pt-gutter-lg pb-gutter-md">
+          <div class="glisse-glass rounded-xl px-gutter-lg py-gutter-sm flex items-center justify-between gap-gutter-lg">
+            <div class="flex items-center gap-gutter-md shrink-0">
+              <div class="flex items-center gap-gutter-xs">
+                <button type="button" aria-label="Kembali" class="w-8 h-8 rounded-full bg-surface-card text-text-muted hover:text-text-main border border-border-subtle flex items-center justify-center transition-colors duration-state-change">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="15 18 9 12 15 6" />
+                  </svg>
+                </button>
+                <button type="button" aria-label="Maju" class="w-8 h-8 rounded-full bg-surface-card text-text-dimmed border border-border-subtle flex items-center justify-center opacity-60 cursor-not-allowed" disabled>
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="9 18 15 12 9 6" />
+                  </svg>
+                </button>
+              </div>
+              <span class="font-label text-label-md text-text-muted">Unduhan Luring</span>
+            </div>
+
+            <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="with-icon" class="relative flex items-center flex-1 max-w-md rounded-full bg-surface-panel border border-border-glass px-gutter-lg py-gutter-xs focus-within:border-accent-gold">
+              <span class="sr-only font-label text-label-md" data-design-text-token="label-md">Cari unduhan</span>
+              <span aria-hidden="true" class="text-text-muted mr-gutter-sm flex items-center">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="7" />
+                  <line x1="20" y1="20" x2="16.2" y2="16.2" />
+                </svg>
+              </span>
+              <input type="search" placeholder="Cari lagu atau playlist tersimpanâ€¦" class="w-full bg-transparent border-0 p-0 text-body-sm text-text-main placeholder:text-text-dimmed focus:ring-0 focus:outline-none">
+            </label>
+
+            <div class="flex items-center gap-gutter-sm shrink-0">
+              <span class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-status-jade/15 border border-status-jade/40 text-status-jade font-mono text-mono-sm">
+                <span>18 Lagu Luring</span>
+              </span>
+            </div>
+          </div>
+        </header>
+
+        <!-- Offline Manager Content -->
+        <main class="px-page-margin pb-32 flex flex-col gap-gutter-xl">
+          <!-- Page Header & Storage Summary -->
+          <section class="flex items-end justify-between gap-gutter-lg pt-gutter-xs">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-accent-gold tracking-widest uppercase">PENYIMPANAN PERANGKAT â€¢ OPUS / M4A</span>
+              <h1 data-design-text-token="display-lg" class="font-display text-display-lg text-text-main">Unduhan Luring</h1>
+            </div>
+            <div class="flex items-center gap-gutter-sm">
+              <button type="button" onclick="openOfflineModal('modal-sinkron-luring')" class="px-gutter-lg py-gutter-sm rounded-full bg-surface-card hover:bg-card-hover border border-border-subtle text-text-main font-label text-label-md transition-colors">
+                Sinkronkan Semua
+              </button>
+              <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-lg py-gutter-sm rounded-full bg-accent-brass text-on-accent-brass hover:bg-accent-gold font-label text-label-md transition-colors">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4" /></svg>
+                <span>Putar Acak Luring</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- Storage Meter Card -->
+          <section class="rounded-xl bg-surface-panel border border-border-subtle p-gutter-lg flex flex-col gap-gutter-md">
+            <div class="flex items-center justify-between gap-gutter-md">
+              <div class="flex flex-col gap-0.5">
+                <h2 class="font-title text-title-md text-text-main">Kapasitas Penyimpanan Luring</h2>
+                <span class="font-body text-body-sm text-text-muted">Semua berkas disimpan lokal di perangkat tanpa akun</span>
+              </div>
+              <div class="flex items-center gap-gutter-md">
+                <span class="font-mono text-mono-sm text-accent-gold tabular-nums">112 MB / 16 GB</span>
+                <button type="button" class="px-gutter-md py-gutter-xs rounded-full bg-surface-card hover:bg-card-hover border border-border-subtle text-text-muted hover:text-text-main font-label text-label-sm transition-colors">
+                  Bersihkan Cache
+                </button>
+              </div>
+            </div>
+            <div class="w-full h-2.5 rounded-full bg-surface-card overflow-hidden">
+              <div class="h-full w-1/12 rounded-full bg-status-jade"></div>
+            </div>
+            <div class="flex items-center justify-between text-body-sm text-text-muted">
+              <span>18 lagu Opus / M4A (96 MB) â€¢ Sampul &amp; Lirik (16 MB)</span>
+              <span class="font-mono text-mono-sm text-status-jade">15,89 GB tersedia</span>
+            </div>
+          </section>
+
+          <!-- Filter Tabs & Downloaded Offline Tracks Table -->
+          <section class="flex flex-col gap-gutter-md">
+            <div class="flex items-center justify-between">
+              <div role="tablist" aria-label="Filter unduhan" class="inline-flex items-center gap-gutter-xs p-gutter-xs rounded-full bg-surface-panel border border-border-glass">
+                <button role="tab" aria-selected="true" class="px-gutter-lg py-gutter-xs rounded-full bg-accent-brass text-on-accent-brass font-label text-label-md">Semua (18)</button>
+                <button role="tab" aria-selected="false" class="px-gutter-lg py-gutter-xs rounded-full text-text-muted hover:text-text-main font-label text-label-md">Opus / M4A</button>
+                <button role="tab" aria-selected="false" class="px-gutter-lg py-gutter-xs rounded-full text-text-muted hover:text-text-main font-label text-label-md">Playlist Luring</button>
+              </div>
+              <span class="font-label text-label-sm text-text-dimmed">Diurutkan: Terbaru diunduh</span>
+            </div>
+
+            <div class="rounded-xl bg-surface-panel border border-border-subtle divide-y divide-border-subtle">
+              <!-- Row 1 -->
+              <div class="flex items-center justify-between gap-gutter-md p-gutter-md hover:bg-card-hover transition-colors">
+                <div class="flex items-center gap-gutter-md min-w-0 flex-1">
+                  <img src="../../images/album_hindia_lagipula.jpg" alt="Evaluasi" class="w-12 h-12 rounded-md object-cover border border-border-subtle shrink-0">
+                  <div class="flex flex-col min-w-0">
+                    <span class="font-label text-label-lg text-accent-gold truncate">Evaluasi</span>
+                    <span class="font-body text-body-sm text-text-muted truncate">Hindia â€¢ Menari dengan Bayangan</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-gutter-lg shrink-0">
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-accent-brass/15 text-accent-gold font-mono text-mono-sm">Opus â€¢ 160 kbps</span>
+                  <span class="font-mono text-mono-sm text-text-muted tabular-nums w-20 text-right">5,4 MB</span>
+                  <span class="font-label text-label-sm text-status-jade w-20 text-right">Tersimpan</span>
+                  <button type="button" onclick="openDeleteModal('Evaluasi â€” Hindia', 'Opus 160 kbps â€¢ 5,4 MB', '../../images/album_hindia_lagipula.jpg', this)" aria-label="Hapus Evaluasi dari perangkat" class="w-8 h-8 rounded-full bg-surface-card hover:bg-glass-terracotta/25 border border-border-subtle text-text-muted hover:text-glass-terracotta flex items-center justify-center transition-colors">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="3 6 5 6 21 6" />
+                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                      <path d="M10 11v6" /><path d="M14 11v6" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Row 2 -->
+              <div class="flex items-center justify-between gap-gutter-md p-gutter-md hover:bg-card-hover transition-colors">
+                <div class="flex items-center gap-gutter-md min-w-0 flex-1">
+                  <img src="../../images/album_nadin_selamat.jpg" alt="Bertaut" class="w-12 h-12 rounded-md object-cover border border-border-subtle shrink-0">
+                  <div class="flex flex-col min-w-0">
+                    <span class="font-label text-label-lg text-text-main truncate">Bertaut</span>
+                    <span class="font-body text-body-sm text-text-muted truncate">Nadin Amizah â€¢ Selamat Ulang Tahun</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-gutter-lg shrink-0">
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-accent-brass/15 text-accent-gold font-mono text-mono-sm">Opus â€¢ 160 kbps</span>
+                  <span class="font-mono text-mono-sm text-text-muted tabular-nums w-20 text-right">6,1 MB</span>
+                  <span class="font-label text-label-sm text-status-jade w-20 text-right">Tersimpan</span>
+                  <button type="button" onclick="openDeleteModal('Bertaut â€” Nadin Amizah', 'Opus 160 kbps â€¢ 6,1 MB', '../../images/album_nadin_selamat.jpg', this)" aria-label="Hapus Bertaut dari perangkat" class="w-8 h-8 rounded-full bg-surface-card hover:bg-glass-terracotta/25 border border-border-subtle text-text-muted hover:text-glass-terracotta flex items-center justify-center transition-colors">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="3 6 5 6 21 6" />
+                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                      <path d="M10 11v6" /><path d="M14 11v6" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Row 3 -->
+              <div class="flex items-center justify-between gap-gutter-md p-gutter-md hover:bg-card-hover transition-colors">
+                <div class="flex items-center gap-gutter-md min-w-0 flex-1">
+                  <img src="../../images/album_tulus_manusia.jpg" alt="Hati-Hati di Jalan" class="w-12 h-12 rounded-md object-cover border border-border-subtle shrink-0">
+                  <div class="flex flex-col min-w-0">
+                    <span class="font-label text-label-lg text-text-main truncate">Hati-Hati di Jalan</span>
+                    <span class="font-body text-body-sm text-text-muted truncate">Tulus â€¢ Manusia</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-gutter-lg shrink-0">
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-accent-brass/15 text-accent-gold font-mono text-mono-sm">M4A â€¢ 128 kbps</span>
+                  <span class="font-mono text-mono-sm text-text-muted tabular-nums w-20 text-right">4,6 MB</span>
+                  <span class="font-label text-label-sm text-status-jade w-20 text-right">Tersimpan</span>
+                  <button type="button" onclick="openDeleteModal('Hati-Hati di Jalan â€” Tulus', 'M4A 128 kbps â€¢ 4,6 MB', '../../images/album_tulus_manusia.jpg', this)" aria-label="Hapus Hati-Hati di Jalan dari perangkat" class="w-8 h-8 rounded-full bg-surface-card hover:bg-glass-terracotta/25 border border-border-subtle text-text-muted hover:text-glass-terracotta flex items-center justify-center transition-colors">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="3 6 5 6 21 6" />
+                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                      <path d="M10 11v6" /><path d="M14 11v6" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Row 4 -->
+              <div class="flex items-center justify-between gap-gutter-md p-gutter-md hover:bg-card-hover transition-colors">
+                <div class="flex items-center gap-gutter-md min-w-0 flex-1">
+                  <img src="../../images/album_bernadya_sialnya.jpg" alt="Satu Bulan" class="w-12 h-12 rounded-md object-cover border border-border-subtle shrink-0">
+                  <div class="flex flex-col min-w-0">
+                    <span class="font-label text-label-lg text-text-main truncate">Satu Bulan</span>
+                    <span class="font-body text-body-sm text-text-muted truncate">Bernadya â€¢ Sialnya, Hidup Harus Tetap Berjalan</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-gutter-lg shrink-0">
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-accent-brass/15 text-accent-gold font-mono text-mono-sm">Opus â€¢ 160 kbps</span>
+                  <span class="font-mono text-mono-sm text-text-muted tabular-nums w-20 text-right">5,1 MB</span>
+                  <span class="font-label text-label-sm text-status-jade w-20 text-right">Tersimpan</span>
+                  <button type="button" onclick="openDeleteModal('Satu Bulan â€” Bernadya', 'Opus 160 kbps â€¢ 5,1 MB', '../../images/album_bernadya_sialnya.jpg', this)" aria-label="Hapus Satu Bulan dari perangkat" class="w-8 h-8 rounded-full bg-surface-card hover:bg-glass-terracotta/25 border border-border-subtle text-text-muted hover:text-glass-terracotta flex items-center justify-center transition-colors">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="3 6 5 6 21 6" />
+                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                      <path d="M10 11v6" /><path d="M14 11v6" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <!-- Persistent Bottom Glass Now Playing Bar -->
+    <footer class="fixed bottom-0 left-0 right-0 z-30 px-page-margin pb-gutter-lg pointer-events-none">
+      <div class="glisse-glass rounded-2xl px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-xl pointer-events-auto">
+        <div class="flex items-center gap-gutter-md w-72 shrink-0 min-w-0">
+          <img src="../../images/album_hindia_lagipula.jpg" alt="Evaluasi" class="w-12 h-12 rounded-md object-cover border border-border-subtle shrink-0">
+          <div class="flex flex-col min-w-0">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-accent-gold truncate">Evaluasi</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted truncate">Hindia</span>
+          </div>
+        </div>
+
+        <div class="flex-1 max-w-xl flex flex-col items-center gap-gutter-xs">
+          <div class="flex items-center gap-gutter-lg">
+            <button type="button" aria-label="Acak" class="text-text-muted hover:text-text-main transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="16 3 21 3 21 8" /><line x1="4" y1="20" x2="21" y2="3" />
+                <polyline points="21 16 21 21 16 21" /><line x1="15" y1="15" x2="21" y2="21" />
+                <line x1="4" y1="4" x2="9" y2="9" />
+              </svg>
+            </button>
+            <button type="button" aria-label="Sebelumnya" class="text-text-main hover:text-accent-gold transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="5" y1="5" x2="5" y2="19" /><polygon points="19 5 9 12 19 19 19 5" fill="currentColor" />
+              </svg>
+            </button>
+            <button type="button" aria-label="Jeda" class="w-9 h-9 rounded-full bg-accent-brass text-on-accent-brass hover:bg-accent-gold flex items-center justify-center shadow-md transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="6" y="4" width="4.5" height="16" rx="1.5" /><rect x="13.5" y="4" width="4.5" height="16" rx="1.5" />
+              </svg>
+            </button>
+            <button type="button" aria-label="Berikutnya" class="text-text-main hover:text-accent-gold transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="5 5 15 12 5 19 5 5" fill="currentColor" /><line x1="19" y1="5" x2="19" y2="19" />
+              </svg>
+            </button>
+            <button type="button" aria-label="Ulangi" class="text-text-muted hover:text-text-main transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="17 2 21 6 17 10" /><path d="M3 11V9a4 4 0 0 1 4-4h14" />
+                <polyline points="7 22 3 18 7 14" /><path d="M21 13v2a4 4 0 0 1-4 4H3" />
+              </svg>
+            </button>
+          </div>
+          <div class="w-full flex items-center gap-gutter-sm">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-muted tabular-nums">01:42</span>
+            <div class="flex-1 h-1.5 rounded-full bg-surface-card overflow-hidden relative">
+              <div class="h-full w-1/2 rounded-full bg-accent-brass"></div>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-dimmed tabular-nums">03:18</span>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-gutter-md w-72 shrink-0">
+          <div class="flex items-center gap-gutter-xs w-20">
+            <svg class="w-4 h-4 text-text-muted shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+            </svg>
+            <div class="flex-1 h-1 rounded-full bg-surface-card overflow-hidden">
+              <div class="h-full w-3/4 rounded-full bg-accent-brass"></div>
+            </div>
+          </div>
+          <button type="button" aria-label="Buka Antrean" class="text-text-muted hover:text-text-main">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="9" y1="6" x2="20" y2="6" /><line x1="9" y1="12" x2="20" y2="12" /><line x1="9" y1="18" x2="20" y2="18" />
+              <circle cx="4.5" cy="6" r="1.2" fill="currentColor" stroke="none" /><circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none" /><circle cx="4.5" cy="18" r="1.2" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Modal Konfirmasi Hapus Berkas Luring -->
+  <div id="modal-hapus-luring" role="dialog" aria-modal="true" aria-labelledby="modal-hapus-title" class="hidden fixed inset-0 z-50 bg-bg-studio/80 backdrop-blur-sm flex items-center justify-center p-gutter-lg" onclick="if(event.target===this) closeOfflineModal('modal-hapus-luring')">
+    <div class="w-full max-w-md rounded-2xl bg-surface-panel border border-border-glass p-gutter-xl shadow-2xl flex flex-col gap-gutter-lg">
+      <div class="flex items-start justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md">
+          <div class="w-10 h-10 rounded-full bg-glass-terracotta/15 border border-glass-terracotta/40 text-accent-gold flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6" /><path d="M14 11v6" />
+            </svg>
+          </div>
+          <div class="flex flex-col">
+            <span class="font-label text-label-sm text-accent-gold uppercase tracking-wider">PENYIMPANAN LOKAL</span>
+            <h2 id="modal-hapus-title" class="font-headline text-headline-md text-text-main">Hapus Berkas Luring?</h2>
+          </div>
+        </div>
+        <button type="button" onclick="closeOfflineModal('modal-hapus-luring')" aria-label="Tutup modal" class="w-8 h-8 rounded-full bg-surface-card hover:bg-card-hover border border-border-subtle text-text-muted hover:text-text-main flex items-center justify-center transition-colors">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+        </button>
+      </div>
+
+      <div class="rounded-xl bg-surface-card border border-border-subtle p-gutter-md flex items-center gap-gutter-md">
+        <img id="hapus-track-cover" src="../../images/album_hindia_lagipula.jpg" alt="Sampul lagu" class="w-12 h-12 rounded-md object-cover border border-border-subtle shrink-0">
+        <div class="flex flex-col min-w-0">
+          <span id="hapus-track-title" class="font-label text-label-lg text-text-main truncate">Evaluasi â€” Hindia</span>
+          <span id="hapus-track-spec" class="font-mono text-mono-sm text-text-muted truncate">Opus 160 kbps â€¢ 5,4 MB</span>
+        </div>
+      </div>
+
+      <p class="font-body text-body-sm text-text-muted">
+        Berkas audio akan dihapus dari penyimpanan perangkat. Lagu tetap dapat diputar saat tersambung ke internet.
+      </p>
+
+      <div class="flex items-center justify-end gap-gutter-sm pt-gutter-sm border-t border-border-subtle">
+        <button type="button" onclick="closeOfflineModal('modal-hapus-luring')" class="px-gutter-lg py-gutter-xs rounded-full bg-surface-card hover:bg-card-hover border border-border-subtle text-text-main font-label text-label-md transition-colors">
+          Batal
+        </button>
+        <button type="button" onclick="confirmDeleteTrack()" class="px-gutter-lg py-gutter-xs rounded-full bg-accent-brass hover:bg-accent-gold text-on-accent-brass font-label text-label-md transition-colors">
+          Hapus Berkas
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Status Sinkronisasi Luring -->
+  <div id="modal-sinkron-luring" role="dialog" aria-modal="true" aria-labelledby="modal-sinkron-title" class="hidden fixed inset-0 z-50 bg-bg-studio/80 backdrop-blur-sm flex items-center justify-center p-gutter-lg" onclick="if(event.target===this) closeOfflineModal('modal-sinkron-luring')">
+    <div class="w-full max-w-md rounded-2xl bg-surface-panel border border-border-glass p-gutter-xl shadow-2xl flex flex-col gap-gutter-lg">
+      <div class="flex items-start justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md">
+          <div class="w-10 h-10 rounded-full bg-status-jade/15 border border-status-jade/40 text-status-jade flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+          </div>
+          <div class="flex flex-col">
+            <span class="font-label text-label-sm text-status-jade uppercase tracking-wider">SINKRONISASI SELESAI</span>
+            <h2 id="modal-sinkron-title" class="font-headline text-headline-md text-text-main">Unduhan Siap Luring</h2>
+          </div>
+        </div>
+        <button type="button" onclick="closeOfflineModal('modal-sinkron-luring')" aria-label="Tutup modal" class="w-8 h-8 rounded-full bg-surface-card hover:bg-card-hover border border-border-subtle text-text-muted hover:text-text-main flex items-center justify-center transition-colors">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+        </button>
+      </div>
+
+      <div class="rounded-xl bg-surface-card border border-border-subtle p-gutter-md flex flex-col gap-gutter-xs">
+        <div class="flex items-center justify-between">
+          <span class="font-label text-label-md text-text-main">Total Lagu Tersimpan</span>
+          <span class="font-mono text-mono-sm text-status-jade tabular-nums">18 / 18 lagu</span>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="font-label text-label-md text-text-main">Ukuran Terpakai</span>
+          <span class="font-mono text-mono-sm text-accent-gold tabular-nums">112 MB</span>
+        </div>
+      </div>
+
+      <p class="font-body text-body-sm text-text-muted">
+        Seluruh berkas audio luring (Opus/M4A) siap diputar tanpa koneksi internet.
+      </p>
+
+      <div class="flex items-center justify-end gap-gutter-sm pt-gutter-sm border-t border-border-subtle">
+        <button type="button" onclick="closeOfflineModal('modal-sinkron-luring')" class="px-gutter-lg py-gutter-xs rounded-full bg-accent-brass hover:bg-accent-gold text-on-accent-brass font-label text-label-md transition-colors">
+          Selesai
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let pendingDeleteRow = null;
+    function openOfflineModal(id) {
+      const el = document.getElementById(id);
+      if (el) el.classList.remove('hidden');
+    }
+    function closeOfflineModal(id) {
+      const el = document.getElementById(id);
+      if (el) el.classList.add('hidden');
+    }
+    function openDeleteModal(title, spec, cover, btn) {
+      document.getElementById('hapus-track-title').textContent = title;
+      document.getElementById('hapus-track-spec').textContent = spec;
+      document.getElementById('hapus-track-cover').src = cover;
+      pendingDeleteRow = btn.closest('.flex.items-center.justify-between');
+      openOfflineModal('modal-hapus-luring');
+    }
+    function confirmDeleteTrack() {
+      if (pendingDeleteRow) {
+        pendingDeleteRow.remove();
+        pendingDeleteRow = null;
+      }
+      closeOfflineModal('modal-hapus-luring');
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeOfflineModal('modal-hapus-luring');
+        closeOfflineModal('modal-sinkron-luring');
+      }
+    });
+  </script>
+</body>
+</html>

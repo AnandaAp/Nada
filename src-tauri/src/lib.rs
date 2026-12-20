@@ -12,10 +12,12 @@ pub use nada_server::{
     bg_engine, parse_community_home, proxy, resolve_storage_dir, streams, Backend,
 };
 
+pub mod eq;
 pub mod icons;
 pub mod library;
 pub mod lyrics;
 pub mod media;
+pub mod offline;
 pub mod profile;
 pub mod remote;
 pub mod ui;

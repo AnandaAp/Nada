@@ -6865,7 +6865,7 @@ impl NadaApp {
 
     fn sidebar_nav_item(
         ui: &mut Ui,
-        id_salt: impl std::hash::Hash,
+        id_salt: impl std::hash::Hash + std::fmt::Debug,
         icon: IconKind,
         label: &str,
         width: f32,

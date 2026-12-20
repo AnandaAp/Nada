@@ -7466,6 +7466,7 @@ mod tests {
             close_action: Some(CloseAction::MinimizeToTray),
             autoplay: true,
             video_quality: VideoQualityPref::P720,
+            recent_searches: vec!["Hindia".to_string()],
         };
         std::fs::write(&path, serde_json::to_string(&prefs).unwrap()).unwrap();
         let loaded = load_prefs(&path);
@@ -7476,6 +7477,7 @@ mod tests {
         assert_eq!(loaded.queue_index, Some(0));
         assert_eq!(loaded.close_action, Some(CloseAction::MinimizeToTray));
         assert_eq!(loaded.video_quality, VideoQualityPref::P720);
+        assert_eq!(loaded.recent_searches, vec!["Hindia".to_string()]);
 
         // Out-of-bounds volume & queue_index get sanitized; missing video_quality defaults to Auto
         std::fs::write(

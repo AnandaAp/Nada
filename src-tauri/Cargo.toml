@@ -30,7 +30,7 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 getrandom = "0.3"
 
 [dev-dependencies]
-rustypipe = { git = "https://codeberg.org/ThetaDev/rustypipe", rev = "71712e4eda5d78516fa9a5a7c3ab85daf1dc0bbc", default-features = false, features = ["rustls-tls-webpki-roots"] }
+rustypipe = { git = "https://github.com/AnandaAp/rustypipe", rev = "71712e4eda5d78516fa9a5a7c3ab85daf1dc0bbc", default-features = false, features = ["rustls-tls-webpki-roots"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"

@@ -1,9 +1,12 @@
+//! Nada 2.0 icon pack (MIT) as Leptos SVG views. Geometry mirrors `src-tauri/src/icons.rs`
+//! and `docs/designs/stitch-v2/html/NadaIconPack.html` so desktop and web stay identical.
+
 use leptos::prelude::*;
 
 pub fn icon_play() -> impl IntoView {
     view! {
         <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-            <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.02-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14Z"/>
+            <path d="M7.5 4.86a1.25 1.25 0 0 1 1.9-.1l10.2 7.14a1.25 1.25 0 0 1 0 2.04L9.4 21.08a1.25 1.25 0 0 1-1.9-1.02V4.86Z"/>
         </svg>
     }
 }
@@ -11,26 +14,26 @@ pub fn icon_play() -> impl IntoView {
 pub fn icon_pause() -> impl IntoView {
     view! {
         <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-            <rect x="6" y="4" width="4.5" height="16" rx="1.2"/>
-            <rect x="13.5" y="4" width="4.5" height="16" rx="1.2"/>
+            <rect x="6" y="4" width="4.5" height="16" rx="1.5"/>
+            <rect x="13.5" y="4" width="4.5" height="16" rx="1.5"/>
         </svg>
     }
 }
 
 pub fn icon_prev() -> impl IntoView {
     view! {
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
-            <rect x="5" y="5" width="2.5" height="14" rx="1"/>
-            <path d="M18.5 5.6v12.8a.9.9 0 0 1-1.38.76L8.7 12.76a.9.9 0 0 1 0-1.52l8.42-6.4a.9.9 0 0 1 1.38.76Z"/>
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="5" y1="5" x2="5" y2="19"/>
+            <polygon points="19 5 9 12 19 19 19 5" fill="currentColor"/>
         </svg>
     }
 }
 
 pub fn icon_next() -> impl IntoView {
     view! {
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
-            <rect x="16.5" y="5" width="2.5" height="14" rx="1"/>
-            <path d="M5.5 5.6v12.8a.9.9 0 0 0 1.38.76l8.42-6.4a.9.9 0 0 0 0-1.52L6.88 4.84a.9.9 0 0 0-1.38.76Z"/>
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="5 5 15 12 5 19 5 5" fill="currentColor"/>
+            <line x1="19" y1="5" x2="19" y2="19"/>
         </svg>
     }
 }
@@ -50,9 +53,9 @@ pub fn icon_shuffle() -> impl IntoView {
 pub fn icon_repeat() -> impl IntoView {
     view! {
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="17 1 21 5 17 9"/>
+            <polyline points="17 2 21 6 17 10"/>
             <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
-            <polyline points="7 23 3 19 7 15"/>
+            <polyline points="7 22 3 18 7 14"/>
             <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
         </svg>
     }
@@ -60,10 +63,13 @@ pub fn icon_repeat() -> impl IntoView {
 
 pub fn icon_queue() -> impl IntoView {
     view! {
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <line x1="4" y1="6" x2="20" y2="6"/>
-            <line x1="4" y1="12" x2="20" y2="12"/>
-            <line x1="4" y1="18" x2="14" y2="18"/>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="9" y1="6" x2="20" y2="6"/>
+            <line x1="9" y1="12" x2="20" y2="12"/>
+            <line x1="9" y1="18" x2="20" y2="18"/>
+            <circle cx="4.5" cy="6" r="1.2" fill="currentColor" stroke="none"/>
+            <circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none"/>
+            <circle cx="4.5" cy="18" r="1.2" fill="currentColor" stroke="none"/>
         </svg>
     }
 }
@@ -71,8 +77,8 @@ pub fn icon_queue() -> impl IntoView {
 pub fn icon_video() -> impl IntoView {
     view! {
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="2" y="6" width="14" height="12" rx="2"/>
-            <polygon points="22 8 16 12 22 16 22 8"/>
+            <rect x="2" y="5" width="20" height="14" rx="3"/>
+            <polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none"/>
         </svg>
     }
 }
@@ -80,8 +86,8 @@ pub fn icon_video() -> impl IntoView {
 pub fn icon_pip() -> impl IntoView {
     view! {
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="2" y="4" width="20" height="16" rx="2"/>
-            <rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor"/>
+            <rect x="2" y="4" width="20" height="16" rx="2.5"/>
+            <rect x="12" y="11" width="7" height="6" rx="1.2" fill="currentColor" stroke="none"/>
         </svg>
     }
 }
@@ -89,10 +95,10 @@ pub fn icon_pip() -> impl IntoView {
 pub fn icon_fullscreen() -> impl IntoView {
     view! {
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="15 3 21 3 21 9"/>
-            <polyline points="9 21 3 21 3 15"/>
-            <line x1="21" y1="3" x2="14" y2="10"/>
-            <line x1="3" y1="21" x2="10" y2="14"/>
+            <path d="M8 3H5a2 2 0 0 0-2 2v3"/>
+            <path d="M21 8V5a2 2 0 0 0-2-2h-3"/>
+            <path d="M3 16v3a2 2 0 0 0 2 2h3"/>
+            <path d="M16 21h3a2 2 0 0 0 2-2v-3"/>
         </svg>
     }
 }
@@ -123,11 +129,12 @@ pub fn icon_search() -> impl IntoView {
     view! {
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="7"/>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            <line x1="20" y1="20" x2="16.2" y2="16.2"/>
         </svg>
     }
 }
 
+/// App-specific glyph (not part of the Nada 2.0 pack): API-key entry.
 pub fn icon_key() -> impl IntoView {
     view! {
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

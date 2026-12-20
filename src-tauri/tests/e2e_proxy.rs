@@ -548,7 +548,10 @@ fn t1_f1_04_zero_external_binary_in_rust_sources() {
         );
     }
     assert!(cargo_toml.contains("rustls-tls"));
-    assert!(cargo_toml.contains("rustypipe = { git = \"https://codeberg.org/ThetaDev/rustypipe\""));
+    assert!(
+        cargo_toml.contains("rustypipe = { git = \"https://github.com/AnandaAp/rustypipe\"")
+            || cargo_toml.contains("rustypipe = { git = \"https://codeberg.org/ThetaDev/rustypipe\"")
+    );
     assert!(cargo_toml.contains("default-features = false"));
     assert!(cargo_toml.contains("rustls-tls-webpki-roots"));
     assert!(!cargo_toml.contains("native-tls"));
@@ -1088,7 +1091,14 @@ fn t2_f3_02_10_file_lru_eviction_preserves_active_reader() {
             Some(total as u64),
             Some("audio/mp4"),
         );
-        let bytes = client.get(&ui).send().unwrap().bytes().unwrap();
+        let mut resp = client.get(&ui).send().unwrap();
+        if resp.status() == reqwest::StatusCode::GATEWAY_TIMEOUT {
+            std::thread::sleep(Duration::from_millis(50));
+            resp = client.get(&ui).send().unwrap();
+        }
+        let status = resp.status();
+        let bytes = resp.bytes().unwrap();
+        assert_eq!(status, reqwest::StatusCode::OK, "LRU track {i} failed: {}", String::from_utf8_lossy(&bytes));
         assert_eq!(bytes.len(), total);
     }
 

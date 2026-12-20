@@ -1949,9 +1949,43 @@ throw new Error("missing __nada_minter and __nada_fallback_pot");
         Ok(())
     }
 
+    async fn fetch_external_pot(&self, video_id: &str) -> Option<String> {
+        let base_url = match std::env::var("NADA_POT_PROVIDER_URL") {
+            Ok(v) if v.trim().is_empty() => return None,
+            Ok(v) => v.trim().trim_end_matches('/').to_string(),
+            Err(_) => {
+                if cfg!(windows) {
+                    return None;
+                }
+                "http://127.0.0.1:4416".to_string()
+            }
+        };
+        let url = format!("{base_url}/get_pot");
+        let resp = self
+            .http
+            .post(&url)
+            .json(&serde_json::json!({ "content_binding": video_id }))
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let val: Value = resp.json().await.ok()?;
+        val.get("poToken")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+    }
+
     pub async fn prepare_for_video(&self, video_id: &str) -> Result<VideoContext, String> {
+        let ext_pot = self.fetch_external_pot(video_id).await;
         let mut st = self.state.lock().await;
-        self.ensure_botguard_locked(&mut st, false).await?;
+        if ext_pot.is_none() {
+            self.ensure_botguard_locked(&mut st, false).await?;
+        }
         let ua = st
             .user_agent
             .as_deref()
@@ -1965,12 +1999,15 @@ throw new Error("missing __nada_minter and __nada_fallback_pot");
         let sts = player.sts;
         st.visitor_data = Some(vd);
         st.player = Some(player);
-        let content_pot = match self.mint_pot_locked(video_id).await {
-            Ok(p) => p,
-            Err(_) => {
-                self.ensure_botguard_locked(&mut st, true).await?;
-                self.mint_pot_locked(video_id).await?
-            }
+        let content_pot = match ext_pot {
+            Some(p) => p,
+            None => match self.mint_pot_locked(video_id).await {
+                Ok(p) => p,
+                Err(_) => {
+                    self.ensure_botguard_locked(&mut st, true).await?;
+                    self.mint_pot_locked(video_id).await?
+                }
+            },
         };
         let user_agent = st
             .user_agent

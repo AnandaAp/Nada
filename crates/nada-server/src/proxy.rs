@@ -684,7 +684,28 @@ fn is_allowed_media_url_strict(url: &str) -> bool {
     })
 }
 
-pub fn is_allowed_media_url(url: &str) -> bool {
+pub fn strip_pot_param(url: &str) -> Option<String> {
+    let (base, query) = url.split_once('?')?;
+    let mut kept = Vec::new();
+    let mut removed = false;
+    for part in query.split('&') {
+        if part.starts_with("pot=") {
+            removed = true;
+        } else if !part.is_empty() {
+            kept.push(part);
+        }
+    }
+    if !removed {
+        return None;
+    }
+    if kept.is_empty() {
+        Some(base.to_string())
+    } else {
+        Some(format!("{base}?{}", kept.join("&")))
+    }
+}
+
+fn is_allowed_media_url(url: &str) -> bool {
     #[cfg(test)]
     {
         if let Ok(parsed) = reqwest::Url::parse(url) {
@@ -782,6 +803,7 @@ async fn download_worker(
     let mut writer = BufWriter::with_capacity(64 * 1024, file);
 
     let mut current_url = session.url.clone();
+    let mut stripped_pot = false;
     let mut alr_hops = 0u32;
     let mut offset = 0u64;
     let mut total_size = *session.progress.total.lock().unwrap();
@@ -923,6 +945,20 @@ async fn download_worker(
         }
 
         if status != reqwest::StatusCode::OK && status != reqwest::StatusCode::PARTIAL_CONTENT {
+            if status == reqwest::StatusCode::FORBIDDEN && !stripped_pot {
+                if let Some(no_pot) = strip_pot_param(&current_url) {
+                    log_line(
+                        &log,
+                        format!(
+                            "download_worker {} 403 with pot, retrying without pot",
+                            session.token
+                        ),
+                    );
+                    stripped_pot = true;
+                    current_url = no_pot;
+                    continue;
+                }
+            }
             let err_msg = format!("upstream status {status}");
             log_line(
                 &log,

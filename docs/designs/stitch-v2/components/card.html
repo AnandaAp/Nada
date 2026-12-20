@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Card — Nada 2.0 — iLaras v2.0</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+</head>
+<body class="bg-bg-studio text-text-main font-body p-gutter-xl max-w-5xl mx-auto">
+
+  <header class="mb-section">
+    <h1 class="font-headline text-headline-lg text-text-main mb-gutter-sm">Card</h1>
+    <p class="text-body-md text-text-muted">
+      Kartu album, lagu, video, dan playlist komunitas dengan permukaan obsidian hangat serta sorotan hover emas.
+    </p>
+  </header>
+
+  <section class="mb-section">
+    <h2 class="font-headline text-headline-md text-text-main mb-gutter-xs">elevated</h2>
+    <p class="text-body-sm text-text-muted mb-gutter-lg">
+      Kartu tampilan informasi statis atau pratinjau rilis terbaru.
+    </p>
+    <div class="flex flex-wrap items-center gap-gutter-lg">
+      <!-- COMPONENT: card-elevated -->
+      <article
+        data-component-id="card-elevated"
+        data-component-type="card"
+        data-component-variant="elevated"
+        class="w-48 rounded-lg bg-surface-card border border-border-subtle p-gutter-md flex flex-col gap-gutter-sm"
+      >
+        <div class="aspect-square w-full rounded-md bg-surface-panel overflow-hidden flex items-center justify-center">
+          <svg class="w-10 h-10 text-text-dimmed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="2.5" />
+          </svg>
+        </div>
+        <header class="flex flex-col gap-gutter-xs">
+          <h3 data-design-text-token="title-md" class="font-title text-title-md text-text-main">Malam di Jakarta</h3>
+          <p data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted">Hindia • 2024</p>
+        </header>
+      </article>
+    </div>
+  </section>
+
+  <section class="mb-section">
+    <h2 class="font-headline text-headline-md text-text-main mb-gutter-xs">action</h2>
+    <p class="text-body-sm text-text-muted mb-gutter-lg">
+      Kartu dengan tombol aksi eksplisit di bagian bawah untuk pengelolaan antrean atau pustaka.
+    </p>
+    <div class="flex flex-wrap items-center gap-gutter-lg">
+      <!-- COMPONENT: card-action -->
+      <article
+        data-component-id="card-action"
+        data-component-type="card"
+        data-component-variant="action"
+        class="w-64 rounded-lg bg-surface-card border border-border-subtle p-gutter-lg flex flex-col gap-gutter-md"
+      >
+        <header class="flex flex-col gap-gutter-xs">
+          <h3 data-design-text-token="title-md" class="font-title text-title-md text-text-main">Kumpulan Senja</h3>
+          <p data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted">Playlist Komunitas • 24 lagu</p>
+        </header>
+        <div>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-text-muted">Kurasi akustik dan indie Nusantara untuk menemani sore.</p>
+        </div>
+        <footer class="flex items-center gap-gutter-sm">
+          <button type="button" class="px-gutter-lg py-gutter-sm rounded-full bg-accent-brass text-on-accent-brass font-label text-label-md">
+            <span data-design-text-token="label-md">Putar Semua</span>
+          </button>
+        </footer>
+      </article>
+    </div>
+  </section>
+
+  <section class="mb-section">
+    <h2 class="font-headline text-headline-md text-text-main mb-gutter-xs">interactive</h2>
+    <p class="text-body-sm text-text-muted mb-gutter-lg">
+      Kartu interaktif untuk rak Beranda dengan transisi latar #181921 ke #262732 dan batas hover emas.
+    </p>
+    <div class="flex flex-wrap items-center gap-gutter-lg">
+      <!-- COMPONENT: card-interactive -->
+      <a
+        href="#album"
+        data-component-id="card-interactive"
+        data-component-type="card"
+        data-component-variant="interactive"
+        class="group w-48 rounded-lg bg-card-idle hover:bg-card-hover border border-border-subtle hover:border-accent-gold p-gutter-md flex flex-col gap-gutter-sm transition-colors duration-state-change ease-state-change"
+      >
+        <div class="relative aspect-square w-full rounded-md bg-surface-panel overflow-hidden flex items-center justify-center">
+          <svg class="w-10 h-10 text-text-dimmed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path d="M9 18V5l12-2v13" />
+            <circle cx="6" cy="18" r="3" />
+            <circle cx="18" cy="16" r="3" />
+          </svg>
+        </div>
+        <header class="flex flex-col gap-gutter-xs">
+          <h3 data-design-text-token="title-md" class="font-title text-title-md text-text-main">Menari di Atas Awan</h3>
+          <p data-design-text-token="body-sm" class="font-body text-body-sm text-accent-gold">Nadin Amizah</p>
+        </header>
+      </a>
+
+      <!-- COMPONENT: card-interactive-2 -->
+      <div
+        role="button"
+        tabindex="0"
+        data-component-id="card-interactive-2"
+        data-component-type="card"
+        data-component-variant="interactive"
+        class="w-64 rounded-lg bg-card-idle hover:bg-card-hover border border-border-subtle hover:border-accent-gold p-gutter-md flex flex-col gap-gutter-xs transition-colors duration-state-change ease-state-change cursor-pointer"
+      >
+        <header>
+          <h3 data-design-text-token="title-md" class="font-title text-title-md text-text-main">Putar Selanjutnya</h3>
+          <p data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted">Tambahkan ke antrean aktif</p>
+        </header>
+      </div>
+    </div>
+  </section>
+
+</body>
+</html>

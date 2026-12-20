@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nada 2.0 â€” Lirik Tersinkron</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <style>
+    .glisse-glass {
+      background: linear-gradient(180deg, rgba(32, 34, 48, 0.52) 0%, rgba(16, 17, 26, 0.44) 100%);
+      backdrop-filter: blur(26px) saturate(180%);
+      -webkit-backdrop-filter: blur(26px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.06), 0 16px 40px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.35);
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-bg-studio text-text-main font-body antialiased selection:bg-accent-brass selection:text-on-accent-brass">
+  <div class="min-h-screen w-full flex flex-col bg-bg-studio relative">
+    <!-- Main Workspace Area -->
+    <div class="flex flex-1 min-h-0">
+      <!-- Left Collapsible Sidebar -->
+      <aside class="w-60 shrink-0 bg-surface-panel border-r border-border-subtle flex flex-col justify-between p-gutter-lg min-h-screen pb-28">
+        <div class="flex flex-col gap-gutter-xl">
+          <!-- Brand Header + Collapse to Mini-Player -->
+          <div class="flex items-center justify-between">
+            <a href="../expanded-home/ExpandedHome.html" class="font-display text-headline-lg tracking-tight flex items-baseline">
+              <span class="text-text-main">nada</span><span class="text-accent-gold">.</span>
+            </a>
+            <a
+              href="../compact-lyrics-eq/CompactLyricsEQ.html"
+              data-component-id="button-icon"
+              data-component-type="button"
+              data-component-variant="icon"
+              aria-label="Ciutkan ke Mode Mini-Player"
+              title="Ciutkan ke Mini-Player (430Ã—640)"
+              class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-surface-card text-text-muted hover:text-text-main hover:bg-card-hover border border-border-subtle transition-colors duration-state-change"
+            >
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="4 14 10 14 10 20" />
+                <polyline points="20 10 14 10 14 4" />
+                <line x1="14" y1="10" x2="21" y2="3" />
+                <line x1="3" y1="21" x2="10" y2="14" />
+              </svg>
+            </a>
+          </div>
+
+          <!-- Primary Navigation -->
+          <nav aria-label="Navigasi utama" class="flex flex-col gap-gutter-xs">
+            <a href="../expanded-home/ExpandedHome.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9Z" />
+                <path d="M9 21V12h6v9" />
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Beranda</span>
+            </a>
+            <a href="../expanded-search/ExpandedSearch.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <line x1="20" y1="20" x2="16.2" y2="16.2" />
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Cari</span>
+            </a>
+            <a href="../expanded-library/ExpandedLibrary.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 19V5a2 2 0 0 1 2-2h13v18H6a2 2 0 0 1-2-2Z" />
+                <path d="M4 17h15" />
+                <circle cx="11.5" cy="9.5" r="2" />
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Pustaka</span>
+            </a>
+            <a href="../expanded-queue/ExpandedQueue.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="9" y1="6" x2="20" y2="6" />
+                <line x1="9" y1="12" x2="20" y2="12" />
+                <line x1="9" y1="18" x2="20" y2="18" />
+                <circle cx="4.5" cy="6" r="1.2" fill="currentColor" stroke="none" />
+                <circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none" />
+                <circle cx="4.5" cy="18" r="1.2" fill="currentColor" stroke="none" />
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Antrean</span>
+            </a>
+          </nav>
+
+          <!-- Quick Playlists -->
+          <div class="flex flex-col gap-gutter-sm pt-gutter-md border-t border-border-subtle">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-dimmed uppercase tracking-wider px-gutter-md">Playlist Cepat</span>
+            <ul class="flex flex-col gap-gutter-xs">
+              <li>
+                <a href="../expanded-playlist/ExpandedPlaylist.html" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm text-body-sm text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+                  <span>Senja di Jakarta</span>
+                </a>
+              </li>
+              <li>
+                <a href="../expanded-playlist/ExpandedPlaylist.html" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm text-body-sm text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+                  <span>Fokus Studio</span>
+                </a>
+              </li>
+              <li>
+                <a href="../expanded-playlist/ExpandedPlaylist.html" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm text-body-sm text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+                  <span>Akustik Nusantara</span>
+                </a>
+              </li>
+              <li>
+                <a href="../expanded-playlist/ExpandedPlaylist.html" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm text-body-sm text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+                  <span>Elektronik Malam</span>
+                </a>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- Mini-Player Mode Toggle Footer -->
+        <a
+          href="../compact-lyrics-eq/CompactLyricsEQ.html"
+          class="w-full flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-DEFAULT bg-surface-card hover:bg-card-hover border border-border-subtle text-text-muted hover:text-text-main transition-colors duration-state-change"
+        >
+          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <rect x="11" y="11" width="8" height="8" rx="1" />
+          </svg>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Mode Mini-Player</span>
+        </a>
+      </aside>
+
+      <!-- Main Content Column -->
+      <div class="flex-1 min-w-0 flex flex-col">
+        <!-- Top Floating Glass Bar -->
+        <header class="sticky top-0 z-20 px-page-margin pt-gutter-lg pb-gutter-md">
+          <div class="glisse-glass rounded-xl px-gutter-lg py-gutter-sm flex items-center justify-between gap-gutter-lg">
+            <div class="flex items-center gap-gutter-md shrink-0">
+              <div class="flex items-center gap-gutter-xs">
+                <button type="button" aria-label="Kembali" class="w-8 h-8 rounded-full bg-surface-card text-text-muted hover:text-text-main border border-border-subtle flex items-center justify-center transition-colors duration-state-change">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="15 18 9 12 15 6" />
+                  </svg>
+                </button>
+                <button type="button" aria-label="Maju" class="w-8 h-8 rounded-full bg-surface-card text-text-dimmed border border-border-subtle flex items-center justify-center opacity-60 cursor-not-allowed" disabled>
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="9 18 15 12 9 6" />
+                  </svg>
+                </button>
+              </div>
+              <span class="font-label text-label-md text-text-muted">Lirik Tersinkron</span>
+            </div>
+
+            <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="with-icon" class="relative flex items-center flex-1 max-w-md rounded-full bg-surface-panel border border-border-glass px-gutter-lg py-gutter-xs focus-within:border-accent-gold">
+              <span class="sr-only font-label text-label-md" data-design-text-token="label-md">Cari</span>
+              <span aria-hidden="true" class="text-text-muted mr-gutter-sm flex items-center">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="7" />
+                  <line x1="20" y1="20" x2="16.2" y2="16.2" />
+                </svg>
+              </span>
+              <input type="search" placeholder="Cari lagu, artis, album, atau videoâ€¦" class="w-full bg-transparent border-0 p-0 text-body-sm text-text-main placeholder:text-text-dimmed focus:ring-0 focus:outline-none">
+            </label>
+
+            <div class="flex items-center gap-gutter-sm shrink-0">
+              <span class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-surface-panel border border-border-glass text-status-jade font-mono text-mono-sm">
+                <span>LRCLIB â€¢ Opus 160 kbps</span>
+              </span>
+              <a href="../expanded-settings/ExpandedSettings.html#equalizer" aria-label="Buka Pengaturan & Equalizer" title="Equalizer ada di Pengaturan" class="w-8 h-8 rounded-full bg-surface-card text-text-muted hover:text-accent-gold border border-border-subtle flex items-center justify-center transition-colors duration-state-change">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                </svg>
+              </a>
+            </div>
+          </div>
+        </header>
+
+        <!-- Synchronized Lyrics Content -->
+        <main class="px-page-margin pb-32 flex-1 flex flex-col gap-gutter-xl">
+          <!-- Track Context Banner -->
+          <section class="flex items-center justify-between gap-gutter-lg pt-gutter-xs">
+            <div class="flex items-center gap-gutter-lg min-w-0">
+              <img src="../../images/album_hindia_lagipula.jpg" alt="Evaluasi oleh Hindia" class="w-16 h-16 rounded-xl object-cover border border-border-glass shadow-lg shrink-0">
+              <div class="flex flex-col gap-gutter-xs min-w-0">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-accent-gold uppercase tracking-widest">SEDANG DIPUTAR â€¢ LIRIK TERSINKRON</span>
+                <h1 data-design-text-token="headline-lg" class="font-display text-headline-lg text-text-main truncate">Evaluasi â€” Hindia</h1>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-gutter-sm shrink-0">
+              <button type="button" aria-pressed="true" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-surface-card border border-accent-gold/50 text-accent-gold font-label text-label-md transition-colors">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4" />
+                </svg>
+                <span>Sinkron Otomatis</span>
+              </button>
+              <button type="button" aria-pressed="false" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-surface-panel hover:bg-card-hover border border-border-subtle text-text-muted hover:text-text-main font-label text-label-md transition-colors">
+                <span>Ukuran Teks: Sedang</span>
+              </button>
+              <a href="../expanded-settings/ExpandedSettings.html#equalizer" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-surface-panel hover:bg-card-hover border border-border-subtle text-text-muted hover:text-accent-gold font-label text-label-md transition-colors">
+                <span>Atur Equalizer</span>
+              </a>
+            </div>
+          </section>
+
+          <!-- Full-Width Studio Lyrics Panel -->
+          <section class="rounded-2xl bg-surface-panel border border-border-subtle p-gutter-xl flex flex-col justify-between gap-gutter-lg max-w-4xl">
+            <div class="flex items-center justify-between border-b border-border-subtle pb-gutter-md">
+              <div class="flex items-center gap-gutter-sm">
+                <svg class="w-4 h-4 text-accent-gold" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 18V5l12-2v13" />
+                  <circle cx="6" cy="18" r="3" />
+                  <circle cx="18" cy="16" r="3" />
+                </svg>
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-text-main">Lirik Lagu</h2>
+              </div>
+              <span class="font-mono text-mono-sm text-text-dimmed tabular-nums">01:42 / 03:18</span>
+            </div>
+
+            <div class="flex flex-col gap-gutter-lg py-gutter-sm">
+              <p class="font-body text-title-md text-text-dimmed leading-relaxed">
+                Yang lalu biarlah berlalu, jangan terus kau sesali
+              </p>
+              <p class="font-body text-title-md text-text-dimmed leading-relaxed">
+                Semua yang terjadi kemarin adalah bagian dari hari ini
+              </p>
+              <div class="pl-gutter-lg border-l-2 border-accent-gold flex flex-col gap-gutter-xs">
+                <p class="font-display text-headline-lg text-accent-gold leading-snug">
+                  Bilang pada diri sendiri, semua baik-baik saja
+                </p>
+                <span class="font-mono text-mono-sm text-accent-gold/80 tabular-nums">01:40 â€” Bait 2</span>
+              </div>
+              <p class="font-body text-title-md text-text-muted leading-relaxed">
+                Masalah yang datang esok hari biar kita hadapi nanti
+              </p>
+              <p class="font-body text-title-md text-text-muted leading-relaxed">
+                Tarik napas perlahan, lepaskan beban di pundakmu
+              </p>
+              <p class="font-body text-title-md text-text-dimmed leading-relaxed">
+                Tak perlu terburu-buru mengejar semua yang belum pasti
+              </p>
+            </div>
+
+            <div class="flex items-center justify-between pt-gutter-md border-t border-border-subtle">
+              <span class="font-body text-body-sm text-text-dimmed">Sumber lirik: Komunitas Nada LRC (Tersimpan lokal)</span>
+              <button type="button" class="font-label text-label-md text-accent-gold hover:underline">Salin Lirik</button>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <!-- Persistent Bottom Glass Now Playing Bar -->
+    <footer class="fixed bottom-0 left-0 right-0 z-30 px-page-margin pb-gutter-lg pointer-events-none">
+      <div class="glisse-glass rounded-2xl px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-xl pointer-events-auto">
+        <div class="flex items-center gap-gutter-md w-72 shrink-0 min-w-0">
+          <img src="../../images/album_hindia_lagipula.jpg" alt="Evaluasi" class="w-12 h-12 rounded-md object-cover border border-border-subtle shrink-0">
+          <div class="flex flex-col min-w-0">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-text-main truncate">Evaluasi</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted truncate">Hindia</span>
+          </div>
+          <button type="button" aria-label="Sukai lagu ini" class="text-accent-gold hover:text-accent-brass ml-gutter-xs shrink-0">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="flex-1 max-w-xl flex flex-col items-center gap-gutter-xs">
+          <div class="flex items-center gap-gutter-lg">
+            <button type="button" aria-label="Acak" class="text-text-muted hover:text-text-main transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="16 3 21 3 21 8" /><line x1="4" y1="20" x2="21" y2="3" />
+                <polyline points="21 16 21 21 16 21" /><line x1="15" y1="15" x2="21" y2="21" />
+                <line x1="4" y1="4" x2="9" y2="9" />
+              </svg>
+            </button>
+            <button type="button" aria-label="Sebelumnya" class="text-text-main hover:text-accent-gold transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="5" y1="5" x2="5" y2="19" /><polygon points="19 5 9 12 19 19 19 5" fill="currentColor" />
+              </svg>
+            </button>
+            <button type="button" aria-label="Jeda" class="w-9 h-9 rounded-full bg-accent-brass text-on-accent-brass hover:bg-accent-gold flex items-center justify-center shadow-md transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="6" y="4" width="4.5" height="16" rx="1.5" /><rect x="13.5" y="4" width="4.5" height="16" rx="1.5" />
+              </svg>
+            </button>
+            <button type="button" aria-label="Berikutnya" class="text-text-main hover:text-accent-gold transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="5 5 15 12 5 19 5 5" fill="currentColor" /><line x1="19" y1="5" x2="19" y2="19" />
+              </svg>
+            </button>
+            <button type="button" aria-label="Ulangi" class="text-text-muted hover:text-text-main transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="17 2 21 6 17 10" /><path d="M3 11V9a4 4 0 0 1 4-4h14" />
+                <polyline points="7 22 3 18 7 14" /><path d="M21 13v2a4 4 0 0 1-4 4H3" />
+              </svg>
+            </button>
+          </div>
+          <div class="w-full flex items-center gap-gutter-sm">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-muted tabular-nums">01:42</span>
+            <div class="flex-1 h-1.5 rounded-full bg-surface-card overflow-hidden relative">
+              <div class="h-full w-1/2 rounded-full bg-accent-brass"></div>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-dimmed tabular-nums">03:18</span>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-gutter-md w-72 shrink-0">
+          <button type="button" aria-pressed="true" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-accent-brass text-on-accent-brass transition-colors">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 18V5l12-2v13" />
+              <circle cx="6" cy="18" r="3" />
+              <circle cx="18" cy="16" r="3" />
+            </svg>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Lirik</span>
+          </button>
+          <div class="flex items-center gap-gutter-xs w-20">
+            <svg class="w-4 h-4 text-text-muted shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+            </svg>
+            <div class="flex-1 h-1 rounded-full bg-surface-card overflow-hidden">
+              <div class="h-full w-3/4 rounded-full bg-accent-brass"></div>
+            </div>
+          </div>
+          <button type="button" aria-label="Buka Antrean" class="text-text-muted hover:text-text-main">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="9" y1="6" x2="20" y2="6" /><line x1="9" y1="12" x2="20" y2="12" /><line x1="9" y1="18" x2="20" y2="18" />
+              <circle cx="4.5" cy="6" r="1.2" fill="currentColor" stroke="none" /><circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none" /><circle cx="4.5" cy="18" r="1.2" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+          <button type="button" aria-label="Picture-in-Picture" class="text-text-muted hover:text-text-main">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="16" rx="2.5" /><rect x="12" y="11" width="7" height="6" rx="1.2" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>

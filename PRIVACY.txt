@@ -1,0 +1,24 @@
+PRIVACY NOTICE - NADA DESKTOP PLAYER
+
+Nada Desktop Player is an open-source media player licensed under the MIT License.
+This notice explains how Nada handles data on your device.
+
+1. No Telemetry or Tracking
+   Nada does not collect, sell, or transmit personal data, analytics, crash
+   reports, or usage telemetry to the developer or advertising networks.
+
+2. Local Storage Only
+   Application preferences, playback state, and temporary stream caches are
+   stored locally on your computer under:
+   %LOCALAPPDATA%\com.anand.nada
+   You can delete this folder at any time to remove all local app data.
+
+3. Third-Party Network Requests
+   To search and play audio or video, Nada sends direct, unauthenticated
+   requests from your device to YouTube / YouTube Music public endpoints.
+   These requests are subject to Google and YouTube's own Privacy Policy.
+   No Google or YouTube account login is required to use Nada.
+
+4. Open-Source Transparency
+   The complete source code is publicly available for inspection at:
+   https://github.com/AnandaAp/Nada

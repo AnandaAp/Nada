@@ -4,6 +4,8 @@ use serde_json::Value;
 
 const IOS_USER_AGENT: &str =
     "com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X)";
+const VISIONOS_USER_AGENT: &str =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 const MWEB_USER_AGENT: &str =
     "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36";
 
@@ -37,6 +39,7 @@ enum ClientKind {
     WebRemix,
     Mweb,
     Ios,
+    VisionOs,
 }
 
 #[derive(Clone, Debug)]
@@ -313,6 +316,16 @@ async fn fetch_player_json(
                 "20.03.02",
                 false,
             ),
+            ClientKind::VisionOs => (
+                "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+                VISIONOS_USER_AGENT,
+                None,
+                None,
+                "101",
+                "VISIONOS",
+                "1.02",
+                false,
+            ),
         };
 
     let body = if use_web_ctx {
@@ -336,6 +349,25 @@ async fn fetch_player_json(
             "serviceIntegrityDimensions": {
                 "poToken": ctx.content_pot
             },
+            "contentCheckOk": true,
+            "racyCheckOk": true
+        })
+    } else if kind == ClientKind::VisionOs {
+        serde_json::json!({
+            "context": {
+                "client": {
+                    "clientName": client_name,
+                    "clientVersion": client_ver,
+                    "deviceMake": "Apple",
+                    "deviceModel": "RealityDevice17,1",
+                    "osName": "visionOS",
+                    "osVersion": "26.5.23O471",
+                    "visitorData": ctx.visitor_data,
+                    "hl": "en",
+                    "gl": "ID"
+                }
+            },
+            "videoId": video_id,
             "contentCheckOk": true,
             "racyCheckOk": true
         })
@@ -421,6 +453,14 @@ fn register_client_candidates(
             },
             false,
         ),
+        ClientKind::VisionOs => (
+            StreamRegisterHeaders {
+                user_agent: Some(VISIONOS_USER_AGENT.to_string()),
+                origin: None,
+                referer: None,
+            },
+            false,
+        ),
     };
 
     let mut muxed = Vec::new();
@@ -491,7 +531,7 @@ async fn resolve_with_client(
         return Err(format!("{kind:?} returned 0 playable formats"));
     }
 
-    let final_urls = if kind == ClientKind::Ios {
+    let final_urls = if kind == ClientKind::Ios || kind == ClientKind::VisionOs {
         candidates.iter().map(|c| c.raw_url.clone()).collect()
     } else {
         let batch: Vec<(String, String, String)> = candidates
@@ -520,18 +560,36 @@ pub async fn resolve_streams(
 
     let ctx = bg.prepare_for_video(video_id).await?;
 
+    if cfg!(not(windows)) {
+        match resolve_with_client(http, bg, proxy, ClientKind::VisionOs, video_id, &ctx).await {
+            Ok(res) if !res.audio.is_empty() || !res.muxed.is_empty() || !res.video_only.is_empty() => {
+                eprintln!("[nada-streams] {video_id} resolved via VisionOs");
+                return Ok(res);
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("[nada-streams] {video_id} VisionOs err: {e}"),
+        }
+    }
+
     let mut last_err;
     match resolve_with_client(http, bg, proxy, ClientKind::WebRemix, video_id, &ctx).await {
         Ok(res) if !res.audio.is_empty() || !res.muxed.is_empty() || !res.video_only.is_empty() => {
+            eprintln!("[nada-streams] {video_id} resolved via WebRemix (pot_len={})", ctx.content_pot.len());
             return Ok(res);
         }
         Ok(_) => last_err = "WEB_REMIX returned empty stream sets".to_string(),
-        Err(e) => last_err = e,
+        Err(e) => {
+            eprintln!("[nada-streams] {video_id} WebRemix err: {e}");
+            last_err = e;
+        }
     }
 
     let mweb_res = resolve_with_client(http, bg, proxy, ClientKind::Mweb, video_id, &ctx).await;
     match mweb_res {
-        Ok(res) if !res.audio.is_empty() => return Ok(res),
+        Ok(res) if !res.audio.is_empty() => {
+            eprintln!("[nada-streams] {video_id} resolved via Mweb (pot_len={})", ctx.content_pot.len());
+            return Ok(res);
+        }
         Ok(mut mweb_only) => {
             // MWEB sometimes returns only muxed (itag=18) without adaptive audio;
             // supplement with IOS adaptive audio/video_only for non-PO-enforced videos.
@@ -546,16 +604,21 @@ pub async fn resolve_streams(
                 }
             }
             if !mweb_only.audio.is_empty() || !mweb_only.muxed.is_empty() {
+                eprintln!("[nada-streams] {video_id} resolved via Mweb+Ios (pot_len={})", ctx.content_pot.len());
                 return Ok(mweb_only);
             }
         }
         Err(e) => {
+            eprintln!("[nada-streams] {video_id} Mweb err: {e}");
             last_err = format!("{last_err}; {e}");
         }
     }
 
     match resolve_with_client(http, bg, proxy, ClientKind::Ios, video_id, &ctx).await {
-        Ok(res) => Ok(res),
+        Ok(res) => {
+            eprintln!("[nada-streams] {video_id} resolved via Ios fallback");
+            Ok(res)
+        }
         Err(e) => Err(format!("All Innertube clients failed ({last_err}; {e})")),
     }
 }

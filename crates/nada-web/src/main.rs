@@ -2,7 +2,8 @@
 use leptos::html;
 use leptos::prelude::*;
 use nada_core::{
-    format_duration, target_video_height, HomeItem, RepeatMode, SearchTab, StreamsResponse, Track,
+    format_duration, format_subscriber_count, target_video_height, AlbumDetail, AlbumSummary,
+    ArtistDetail, ArtistSummary, HomeItem, RepeatMode, SearchTab, StreamsResponse, Track,
     VideoQualityPref,
 };
 use wasm_bindgen::closure::Closure;
@@ -19,6 +20,8 @@ enum ActiveView {
     Home,
     Search,
     Collection { title: String },
+    Album { title: String },
+    Artist { title: String },
 }
 
 #[derive(Clone)]
@@ -112,6 +115,10 @@ fn App() -> impl IntoView {
     let (search_query, set_search_query) = signal(String::new());
     let (search_tab, set_search_tab) = signal(SearchTab::Tracks);
     let (results, set_results) = signal(Vec::<Track>::new());
+    let (album_results, set_album_results) = signal(Vec::<AlbumSummary>::new());
+    let (artist_results, set_artist_results) = signal(Vec::<ArtistSummary>::new());
+    let (album_detail, set_album_detail) = signal(Option::<AlbumDetail>::None);
+    let (artist_detail, set_artist_detail) = signal(Option::<ArtistDetail>::None);
     let (loading, set_loading) = signal(false);
     let (error_msg, set_error_msg) = signal(Option::<String>::None);
     let (toast_msg, set_toast_msg) = signal(Option::<String>::None);
@@ -121,14 +128,14 @@ fn App() -> impl IntoView {
         ShelfData {
             key: "indonesia",
             title: "Lagu HITS Indonesia",
-            subtitle: "Daily Top Music Videos â€” Indonesia",
+            subtitle: "Daily Top Music Videos - Indonesia",
             loading: true,
             items: Vec::new(),
         },
         ShelfData {
             key: "international",
             title: "Chart Internasional",
-            subtitle: "Daily Top Music Videos â€” Global",
+            subtitle: "Daily Top Music Videos - Global",
             loading: true,
             items: Vec::new(),
         },
@@ -156,6 +163,7 @@ fn App() -> impl IntoView {
     let (media_plan, set_media_plan) = signal(Option::<MediaSourcePlan>::None);
     let (is_playing, set_is_playing) = signal(false);
     let (buffering, set_buffering) = signal(false);
+    let (video_stalled, set_video_stalled) = signal(false);
     let (current_time, set_current_time) = signal(0.0_f64);
     let (duration, set_duration) = signal(0.0_f64);
     let (volume, set_volume) = signal(initial_prefs.volume);
@@ -263,6 +271,7 @@ fn App() -> impl IntoView {
         set_error_msg.set(None);
         set_loading.set(true);
         set_buffering.set(true);
+        set_video_stalled.set(false);
 
         let cover_url = api::cover_proxy_url(track.cover.as_deref());
         browser::set_media_session_metadata(&track.name, &track.artist, &cover_url);
@@ -498,23 +507,75 @@ fn App() -> impl IntoView {
         }
     };
 
-    let on_search_submit = move |e: ev::SubmitEvent| {
-        e.prevent_default();
+    let run_search = move || {
         let q = search_query.get_untracked();
         if q.trim().is_empty() {
             return;
         }
-        let kind = match search_tab.get_untracked() {
-            SearchTab::Tracks => "tracks",
-            SearchTab::Videos => "videos",
-        };
+        let tab = search_tab.get_untracked();
         let tok = auth_token.get_untracked();
         set_view.set(ActiveView::Search);
         set_loading.set(true);
         set_error_msg.set(None);
         spawn_local(async move {
-            match api::fetch_search(&q, kind, &tok).await {
-                Ok(tracks) => set_results.set(tracks),
+            match tab {
+                SearchTab::Tracks | SearchTab::Videos => {
+                    let kind = if tab == SearchTab::Videos { "videos" } else { "tracks" };
+                    match api::fetch_search(&q, kind, &tok).await {
+                        Ok(tracks) => set_results.set(tracks),
+                        Err(err) => set_error_msg.set(Some(err)),
+                    }
+                }
+                SearchTab::Albums => match api::fetch_search_albums(&q, &tok).await {
+                    Ok(albums) => set_album_results.set(albums),
+                    Err(err) => set_error_msg.set(Some(err)),
+                },
+                SearchTab::Artists => match api::fetch_search_artists(&q, &tok).await {
+                    Ok(artists) => set_artist_results.set(artists),
+                    Err(err) => set_error_msg.set(Some(err)),
+                },
+            }
+            set_loading.set(false);
+        });
+    };
+
+    let on_search_submit = move |e: ev::SubmitEvent| {
+        e.prevent_default();
+        run_search();
+    };
+
+    let open_album = move |id: String, title: String| {
+        let tok = auth_token.get_untracked();
+        set_view.set(ActiveView::Album { title });
+        set_album_detail.set(None);
+        set_results.set(Vec::new());
+        set_loading.set(true);
+        set_error_msg.set(None);
+        spawn_local(async move {
+            match api::fetch_album(&id, &tok).await {
+                Ok(detail) => {
+                    set_results.set(detail.tracks.clone());
+                    set_album_detail.set(Some(detail));
+                }
+                Err(err) => set_error_msg.set(Some(err)),
+            }
+            set_loading.set(false);
+        });
+    };
+
+    let open_artist = move |id: String, title: String| {
+        let tok = auth_token.get_untracked();
+        set_view.set(ActiveView::Artist { title });
+        set_artist_detail.set(None);
+        set_results.set(Vec::new());
+        set_loading.set(true);
+        set_error_msg.set(None);
+        spawn_local(async move {
+            match api::fetch_artist(&id, &tok).await {
+                Ok(detail) => {
+                    set_results.set(detail.tracks.clone());
+                    set_artist_detail.set(Some(detail));
+                }
                 Err(err) => set_error_msg.set(Some(err)),
             }
             set_loading.set(false);
@@ -524,6 +585,10 @@ fn App() -> impl IntoView {
     let open_home_item = move |item: HomeItem| {
         if item.kind == "track" {
             start_track_at(vec![item.into_track()], 0);
+            return;
+        }
+        if item.kind == "album" {
+            open_album(item.id, item.name);
             return;
         }
         let title = item.name.clone();
@@ -580,9 +645,8 @@ fn App() -> impl IntoView {
             </Show>
 
             <header class="topbar">
-                <button class="brand" on:click=move |_| set_view.set(ActiveView::Home)>
-                    <span class="brand-dot"/>
-                    "NADA"
+                <button class="brand" title="Beranda" on:click=move |_| set_view.set(ActiveView::Home)>
+                    <img class="brand-logo" src="logo.png" alt="Nada" />
                 </button>
                 <form class="search-form" on:submit=on_search_submit>
                     <input
@@ -658,88 +722,62 @@ fn App() -> impl IntoView {
             </Show>
 
             <Show when=move || error_msg.get().is_some()>
-                <div class="status-banner">
-                    {move || error_msg.get().unwrap_or_default()}
+                <div class="status-banner" role="alert">
+                    <div class="status-banner-main">
+                        <span class="status-banner-icon" aria-hidden="true">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="12" r="9"/>
+                                <path d="M12 8v5"/>
+                                <path d="M12 16h.01"/>
+                            </svg>
+                        </span>
+                        <span class="status-banner-text">
+                            {move || error_msg.get().unwrap_or_default()}
+                        </span>
+                    </div>
+                    <div class="status-banner-actions">
+                        <button
+                            class="status-retry-btn"
+                            on:click=move |_| {
+                                set_error_msg.set(None);
+                                load_home();
+                            }
+                        >
+                            "Muat ulang"
+                        </button>
+                        <button
+                            class="status-dismiss-btn"
+                            title="Tutup"
+                            aria-label="Tutup"
+                            on:click=move |_| set_error_msg.set(None)
+                        >
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M18 6 6 18"/>
+                                <path d="m6 6 12 12"/>
+                            </svg>
+                        </button>
+                    </div>
                 </div>
             </Show>
 
             <Show when=move || video_src().is_some()>
-                <div class="video-stage">
-                    <Show when=move || buffering.get()>
-                        <div class="video-buffering-pill">
-                            <span class="brand-dot"/>
-                            "Memuat video..."
+                {move || {
+                    let cover = queue_state
+                        .get()
+                        .current_track()
+                        .map(|t| api::cover_proxy_url(t.cover.as_deref()))
+                        .unwrap_or_default();
+                    view! {
+                        <div class="video-ambient-backdrop" aria-hidden="true">
+                            {if !cover.is_empty() {
+                                Some(view! { <img class="video-ambient-img" src=cover alt="" /> })
+                            } else {
+                                None
+                            }}
+                            <div class="video-ambient-scrim"></div>
                         </div>
-                    </Show>
-                    <video
-                        node_ref=video_ref
-                        src=move || video_src().unwrap_or_default()
-                        autoplay=true
-                        playsinline=true
-                        muted=move || matches!(media_plan.get(), Some(MediaSourcePlan::SplitDash { .. }))
-                        on:playing=move |_| {
-                            set_buffering.set(false);
-                            set_is_playing.set(true);
-                        }
-                        on:waiting=move |_| set_buffering.set(true)
-                        on:timeupdate=move |_| {
-                            if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::MuxedVideo { .. })) {
-                                if let Some(el) = video_ref.get() {
-                                    set_current_time.set(el.current_time());
-                                    let d = el.duration();
-                                    if d.is_finite() { set_duration.set(d); }
-                                }
-                            }
-                        }
-                        on:ended=move |_| {
-                            if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::MuxedVideo { .. })) {
-                                on_next(false);
-                            }
-                        }
-                    />
-                    <div class="video-hud">
-                        <div class="video-hud-group">
-                            <span class="shelf-sub">{active_quality_badge}</span>
-                            {VideoQualityPref::ALL.into_iter().map(|q| {
-                                view! {
-                                    <button
-                                        class=move || if video_quality.get() == q { "quality-chip active" } else { "quality-chip" }
-                                        on:click=move |_| apply_quality(q)
-                                    >
-                                        {q.label()}
-                                    </button>
-                                }
-                            }).collect_view()}
-                        </div>
-                        <div class="video-hud-group">
-                            <button
-                                class="btn"
-                                title="Picture-in-Picture"
-                                on:click=move |_| {
-                                    if let Some(v) = video_ref.get() {
-                                        if !browser::request_video_pip(&v) {
-                                            show_toast("PiP tidak didukung browser ini");
-                                        }
-                                    }
-                                }
-                            >
-                                {icons::icon_pip()}
-                                "PiP"
-                            </button>
-                            <button
-                                class="btn"
-                                title="Fullscreen (F)"
-                                on:click=move |_| {
-                                    if let Some(v) = video_ref.get() {
-                                        let _ = browser::request_video_fullscreen(&v);
-                                    }
-                                }
-                            >
-                                {icons::icon_fullscreen()}
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                    }
+                }}
             </Show>
 
             <Show when=move || audio_src().is_some()>
@@ -748,23 +786,36 @@ fn App() -> impl IntoView {
                     src=move || audio_src().unwrap_or_default()
                     autoplay=true
                     on:playing=move |_| {
-                        set_buffering.set(false);
-                        set_is_playing.set(true);
-                        if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. })) {
-                            if let Some(v) = video_ref.get() {
-                                let _ = v.play();
+                        if !video_stalled.get_untracked() {
+                            set_buffering.set(false);
+                            set_is_playing.set(true);
+                            if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. })) {
+                                if let Some(v) = video_ref.get() {
+                                    let _ = v.play();
+                                }
                             }
                         }
                     }
                     on:pause=move |_| {
-                        set_is_playing.set(false);
-                        if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. })) {
-                            if let Some(v) = video_ref.get() {
-                                let _ = v.pause();
+                        if !video_stalled.get_untracked() {
+                            set_is_playing.set(false);
+                            if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. })) {
+                                if let Some(v) = video_ref.get() {
+                                    let _ = v.pause();
+                                }
                             }
                         }
                     }
-                    on:waiting=move |_| set_buffering.set(true)
+                    on:waiting=move |_| {
+                        set_buffering.set(true);
+                        if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. })) {
+                            if let Some(v) = video_ref.get() {
+                                if !v.paused() {
+                                    let _ = v.pause();
+                                }
+                            }
+                        }
+                    }
                     on:timeupdate=move |_| {
                         if let Some(a) = audio_ref.get() {
                             let t = a.current_time();
@@ -790,7 +841,7 @@ fn App() -> impl IntoView {
                     <div>
                         <For
                             each=move || shelves.get()
-                            key=|s| s.key
+                            key=|s| (s.key, s.loading, s.items.len())
                             children=move |shelf| {
                                 view! {
                                     <section class="shelf">
@@ -851,18 +902,173 @@ fn App() -> impl IntoView {
                                 <div class="tabs">
                                     <button
                                         class=move || if search_tab.get() == SearchTab::Tracks { "btn btn-active" } else { "btn" }
-                                        on:click=move |_| set_search_tab.set(SearchTab::Tracks)
+                                        on:click=move |_| { set_search_tab.set(SearchTab::Tracks); run_search(); }
                                     >
                                         "Lagu"
                                     </button>
                                     <button
                                         class=move || if search_tab.get() == SearchTab::Videos { "btn btn-active" } else { "btn" }
-                                        on:click=move |_| set_search_tab.set(SearchTab::Videos)
+                                        on:click=move |_| { set_search_tab.set(SearchTab::Videos); run_search(); }
                                     >
                                         "Video"
                                     </button>
+                                    <button
+                                        class=move || if search_tab.get() == SearchTab::Albums { "btn btn-active" } else { "btn" }
+                                        on:click=move |_| { set_search_tab.set(SearchTab::Albums); run_search(); }
+                                    >
+                                        "Album"
+                                    </button>
+                                    <button
+                                        class=move || if search_tab.get() == SearchTab::Artists { "btn btn-active" } else { "btn" }
+                                        on:click=move |_| { set_search_tab.set(SearchTab::Artists); run_search(); }
+                                    >
+                                        "Artis"
+                                    </button>
                                 </div>
                             </Show>
+                            {move || {
+                                let show_albums = is_search && search_tab.get() == SearchTab::Albums;
+                                let show_artists = is_search && search_tab.get() == SearchTab::Artists;
+                                if show_albums {
+                                    let list = album_results.get();
+                                    view! {
+                                        <div class="track-list">
+                                            {list.into_iter().map(|album| {
+                                                let cover = api::cover_proxy_url(album.cover.as_deref());
+                                                let id = album.id.clone();
+                                                let name = album.name.clone();
+                                                let meta = match (album.artist.is_empty(), album.year) {
+                                                    (false, Some(y)) => format!("{} • {} • {}", album.album_type, album.artist, y),
+                                                    (false, None) => format!("{} • {}", album.album_type, album.artist),
+                                                    (true, Some(y)) => format!("{} • {}", album.album_type, y),
+                                                    (true, None) => album.album_type.clone(),
+                                                };
+                                                view! {
+                                                    <button
+                                                        class="track-row"
+                                                        on:click=move |_| open_album(id.clone(), name.clone())
+                                                    >
+                                                        <img class="track-thumb" src=cover loading="lazy" alt=album.name.clone() />
+                                                        <div class="track-meta">
+                                                            <div class="card-name">{album.name}</div>
+                                                            <div class="card-artist">{meta}</div>
+                                                        </div>
+                                                    </button>
+                                                }
+                                            }).collect_view()}
+                                        </div>
+                                    }.into_any()
+                                } else if show_artists {
+                                    let list = artist_results.get();
+                                    view! {
+                                        <div class="track-list">
+                                            {list.into_iter().map(|artist| {
+                                                let cover = api::cover_proxy_url(artist.avatar.as_deref());
+                                                let id = artist.id.clone();
+                                                let name = artist.name.clone();
+                                                let sub = artist
+                                                    .subscriber_count
+                                                    .map(format_subscriber_count)
+                                                    .unwrap_or_else(|| "Artis".to_string());
+                                                view! {
+                                                    <button
+                                                        class="track-row"
+                                                        on:click=move |_| open_artist(id.clone(), name.clone())
+                                                    >
+                                                        <img class="track-thumb artist-avatar" src=cover loading="lazy" alt=artist.name.clone() />
+                                                        <div class="track-meta">
+                                                            <div class="card-name">{artist.name}</div>
+                                                            <div class="card-artist">{sub}</div>
+                                                        </div>
+                                                    </button>
+                                                }
+                                            }).collect_view()}
+                                        </div>
+                                    }.into_any()
+                                } else {
+                                    let all = results.get();
+                                    let cur_id = queue_state.get().current_track().map(|t| t.id.clone());
+                                    view! {
+                                        <div class="track-list">
+                                            {all.iter().enumerate().map(|(idx, track)| {
+                                                let cover = api::cover_proxy_url(track.cover.as_deref());
+                                                let all_clone = all.clone();
+                                                let active = cur_id.as_deref() == Some(track.id.as_str());
+                                                let dur_str = track.duration.map(|d| format_duration(d as f64)).unwrap_or_default();
+                                                view! {
+                                                    <button
+                                                        class=if active { "track-row playing" } else { "track-row" }
+                                                        on:click=move |_| start_track_at(all_clone.clone(), idx)
+                                                    >
+                                                        <img class="track-thumb" src=cover loading="lazy" alt=track.name.clone() />
+                                                        <div class="track-meta">
+                                                            <div class="card-name">{track.name.clone()}</div>
+                                                            <div class="card-artist">{track.artist.clone()}</div>
+                                                        </div>
+                                                        <span class="track-dur">{dur_str}</span>
+                                                    </button>
+                                                }
+                                            }).collect_view()}
+                                        </div>
+                                    }.into_any()
+                                }
+                            }}
+                        </div>
+                    }.into_any()
+                }
+                ActiveView::Album { title } => {
+                    view! {
+                        <div>
+                            <div class="shelf-header">
+                                <h2 class="shelf-title">{title}</h2>
+                                <button class="btn" on:click=move |_| set_view.set(ActiveView::Home)>
+                                    "Beranda"
+                                </button>
+                            </div>
+                            {move || album_detail.get().map(|album| {
+                                let cover = api::cover_proxy_url(album.cover.as_deref());
+                                let meta = match album.year {
+                                    Some(y) => format!("{} • {} • {} lagu", album.album_type, y, album.tracks.len()),
+                                    None => format!("{} • {} lagu", album.album_type, album.tracks.len()),
+                                };
+                                let tracks_for_play = album.tracks.clone();
+                                let has_tracks = !tracks_for_play.is_empty();
+                                let aid = album.artist_id.clone();
+                                let aname = album.artist.clone();
+                                view! {
+                                    <div class="detail-hero">
+                                        <img class="detail-cover" src=cover alt=album.name.clone() />
+                                        <div class="detail-info">
+                                            <h3 class="detail-title">{album.name}</h3>
+                                            {if let Some(artist_id) = aid {
+                                                let artist_label = aname.clone();
+                                                view! {
+                                                    <button
+                                                        class="detail-artist-link"
+                                                        on:click=move |_| open_artist(artist_id.clone(), artist_label.clone())
+                                                    >
+                                                        {aname}
+                                                    </button>
+                                                }.into_any()
+                                            } else {
+                                                view! { <div class="card-artist">{aname}</div> }.into_any()
+                                            }}
+                                            <div class="card-artist">{meta}</div>
+                                            <Show when=move || has_tracks>
+                                                <button
+                                                    class="btn btn-accent"
+                                                    on:click={
+                                                        let tp = tracks_for_play.clone();
+                                                        move |_| start_track_at(tp.clone(), 0)
+                                                    }
+                                                >
+                                                    "Putar Semua"
+                                                </button>
+                                            </Show>
+                                        </div>
+                                    </div>
+                                }
+                            })}
                             <div class="track-list">
                                 {move || {
                                     let all = results.get();
@@ -891,51 +1097,359 @@ fn App() -> impl IntoView {
                         </div>
                     }.into_any()
                 }
+                ActiveView::Artist { title } => {
+                    view! {
+                        <div>
+                            <div class="shelf-header">
+                                <h2 class="shelf-title">{title}</h2>
+                                <button class="btn" on:click=move |_| set_view.set(ActiveView::Home)>
+                                    "Beranda"
+                                </button>
+                            </div>
+                            {move || artist_detail.get().map(|artist| {
+                                let cover = api::cover_proxy_url(artist.header_image.as_deref());
+                                let sub = artist
+                                    .subscriber_count
+                                    .map(format_subscriber_count)
+                                    .unwrap_or_default();
+                                let tracks_for_play = artist.tracks.clone();
+                                let has_tracks = !tracks_for_play.is_empty();
+                                let albums = artist.albums.clone();
+                                let has_albums = !albums.is_empty();
+                                let similar = artist.similar_artists.clone();
+                                let has_similar = !similar.is_empty();
+                                view! {
+                                    <div>
+                                        <div class="detail-hero">
+                                            <img class="detail-cover artist-avatar" src=cover alt=artist.name.clone() />
+                                            <div class="detail-info">
+                                                <h3 class="detail-title">{artist.name}</h3>
+                                                <div class="card-artist">{sub}</div>
+                                                <Show when=move || has_tracks>
+                                                    <button
+                                                        class="btn btn-accent"
+                                                        on:click={
+                                                            let tp = tracks_for_play.clone();
+                                                            move |_| start_track_at(tp.clone(), 0)
+                                                        }
+                                                    >
+                                                        "Putar Populer"
+                                                    </button>
+                                                </Show>
+                                            </div>
+                                        </div>
+                                        {artist.description.map(|d| view! { <p class="detail-desc">{d}</p> })}
+
+                                        <Show when=move || !results.get().is_empty()>
+                                            <h3 class="shelf-title" style="margin: 14px 0 8px;">"Lagu Populer"</h3>
+                                            <div class="track-list">
+                                                {move || {
+                                                    let all = results.get();
+                                                    let cur_id = queue_state.get().current_track().map(|t| t.id.clone());
+                                                    all.iter().enumerate().map(|(idx, track)| {
+                                                        let cover = api::cover_proxy_url(track.cover.as_deref());
+                                                        let all_clone = all.clone();
+                                                        let active = cur_id.as_deref() == Some(track.id.as_str());
+                                                        let dur_str = track.duration.map(|d| format_duration(d as f64)).unwrap_or_default();
+                                                        view! {
+                                                            <button
+                                                                class=if active { "track-row playing" } else { "track-row" }
+                                                                on:click=move |_| start_track_at(all_clone.clone(), idx)
+                                                            >
+                                                                <img class="track-thumb" src=cover loading="lazy" alt=track.name.clone() />
+                                                                <div class="track-meta">
+                                                                    <div class="card-name">{track.name.clone()}</div>
+                                                                    <div class="card-artist">{track.artist.clone()}</div>
+                                                                </div>
+                                                                <span class="track-dur">{dur_str}</span>
+                                                            </button>
+                                                        }
+                                                    }).collect_view()
+                                                }}
+                                            </div>
+                                        </Show>
+
+                                        <Show when=move || has_albums>
+                                            <h3 class="shelf-title" style="margin: 18px 0 8px;">"Album & Single"</h3>
+                                            <div class="shelf-grid">
+                                                {albums.iter().map(|al| {
+                                                    let cover = api::cover_proxy_url(al.cover.as_deref());
+                                                    let id = al.id.clone();
+                                                    let name = al.name.clone();
+                                                    let sub = match al.year {
+                                                        Some(y) => format!("{} • {}", al.album_type, y),
+                                                        None => al.album_type.clone(),
+                                                    };
+                                                    view! {
+                                                        <button class="card" on:click=move |_| open_album(id.clone(), name.clone())>
+                                                            <img class="card-cover" src=cover loading="lazy" alt=al.name.clone() />
+                                                            <div class="card-name">{al.name.clone()}</div>
+                                                            <div class="card-artist">{sub}</div>
+                                                        </button>
+                                                    }
+                                                }).collect_view()}
+                                            </div>
+                                        </Show>
+
+                                        <Show when=move || has_similar>
+                                            <h3 class="shelf-title" style="margin: 18px 0 8px;">"Artis Serupa"</h3>
+                                            <div class="shelf-grid">
+                                                {similar.iter().map(|sim| {
+                                                    let cover = api::cover_proxy_url(sim.avatar.as_deref());
+                                                    let id = sim.id.clone();
+                                                    let name = sim.name.clone();
+                                                    view! {
+                                                        <button class="card" on:click=move |_| open_artist(id.clone(), name.clone())>
+                                                            <img class="card-cover artist-avatar" src=cover loading="lazy" alt=sim.name.clone() />
+                                                            <div class="card-name">{sim.name.clone()}</div>
+                                                        </button>
+                                                    }
+                                                }).collect_view()}
+                                            </div>
+                                        </Show>
+                                    </div>
+                                }
+                            })}
+                        </div>
+                    }.into_any()
+                }
             }}
 
             <Show when=move || queue_open.get()>
-                <div class="queue-drawer">
-                    <div class="shelf-header">
-                        <h3 class="shelf-title">"Antrean"</h3>
-                        <button class="btn" on:click=move |_| set_queue_open.set(false)>"Tutup"</button>
+                <div class="queue-backdrop" on:click=move |_| set_queue_open.set(false)></div>
+                <aside class="queue-drawer" aria-label="Antrean">
+                    <div class="queue-header">
+                        <div>
+                            <h3 class="queue-title">"Antrean"</h3>
+                            <div class="queue-count">
+                                {move || format!("{} lagu", queue_state.get().queue.len())}
+                            </div>
+                        </div>
+                        <button
+                            class="queue-close"
+                            title="Tutup"
+                            aria-label="Tutup antrean"
+                            on:click=move |_| set_queue_open.set(false)
+                        >
+                            "×"
+                        </button>
                     </div>
-                    <div class="track-list">
+                    <div class="queue-list">
                         {move || {
                             let qs = queue_state.get();
-                            qs.queue.into_iter().enumerate().map(|(idx, track)| {
-                                let active = qs.queue_index == Some(idx);
+                            if qs.queue.is_empty() {
                                 view! {
-                                    <button
-                                        class=if active { "track-row playing" } else { "track-row" }
-                                        on:click=move |_| play_index(idx)
-                                    >
-                                        <div class="track-meta">
-                                            <div class="card-name">{track.name}</div>
-                                            <div class="card-artist">{track.artist}</div>
-                                        </div>
-                                    </button>
-                                }
-                            }).collect_view()
+                                    <div class="queue-empty">"Antrean masih kosong"</div>
+                                }.into_any()
+                            } else {
+                                qs.queue.into_iter().enumerate().map(|(idx, track)| {
+                                    let active = qs.queue_index == Some(idx);
+                                    let cover = api::cover_proxy_url(track.cover.as_deref());
+                                    view! {
+                                        <button
+                                            class=if active { "queue-item playing" } else { "queue-item" }
+                                            on:click=move |_| play_index(idx)
+                                        >
+                                            <img class="queue-thumb" src=cover loading="lazy" alt=track.name.clone() />
+                                            <div class="track-meta">
+                                                <div class="queue-item-title">{track.name}</div>
+                                                <div class="queue-item-artist">{track.artist}</div>
+                                            </div>
+                                        </button>
+                                    }
+                                }).collect_view().into_any()
+                            }
                         }}
                     </div>
-                </div>
+                    <div class="queue-footer">
+                        <div class="queue-autoplay-info">
+                            <div class="queue-autoplay-label">"Autoplay"</div>
+                            <div class="queue-autoplay-sub">
+                                {move || {
+                                    if queue_state.get().repeat != RepeatMode::Off {
+                                        "Nonaktif saat mode Repeat aktif"
+                                    } else {
+                                        "Putar lagu berikutnya otomatis"
+                                    }
+                                }}
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            role="switch"
+                            aria-checked=move || {
+                                let qs = queue_state.get();
+                                if qs.autoplay && qs.repeat == RepeatMode::Off { "true" } else { "false" }
+                            }
+                            disabled=move || queue_state.get().repeat != RepeatMode::Off
+                            class=move || {
+                                let qs = queue_state.get();
+                                if qs.repeat != RepeatMode::Off {
+                                    "toggle-switch is-disabled"
+                                } else if qs.autoplay {
+                                    "toggle-switch is-on"
+                                } else {
+                                    "toggle-switch"
+                                }
+                            }
+                            on:click=move |_| {
+                                if queue_state.get_untracked().repeat != RepeatMode::Off {
+                                    return;
+                                }
+                                let mut next = false;
+                                set_queue_state.update(|q| {
+                                    q.autoplay = !q.autoplay;
+                                    next = q.autoplay;
+                                });
+                                show_toast(if next { "Autoplay aktif" } else { "Autoplay mati" });
+                            }
+                        >
+                            <span class="toggle-knob"></span>
+                        </button>
+                    </div>
+                </aside>
             </Show>
 
-            <footer class="player-dock">
+            <div class="bottom-dock-stack">
+                <Show when=move || video_src().is_some()>
+                    <div class="video-stage">
+                        <div class="video-overlay-top-left">
+                            <span class="video-quality-pill">{active_quality_badge}</span>
+                            <div class="video-quality-menu">
+                                {VideoQualityPref::ALL.into_iter().map(|q| {
+                                    view! {
+                                        <button
+                                            class=move || if video_quality.get() == q { "quality-chip active" } else { "quality-chip" }
+                                            on:click=move |_| apply_quality(q)
+                                        >
+                                            {q.label()}
+                                        </button>
+                                    }
+                                }).collect_view()}
+                            </div>
+                        </div>
+                        <div class="video-overlay-top-right">
+                            <button
+                                class="video-icon-btn"
+                                title="Picture-in-Picture"
+                                on:click=move |_| {
+                                    if let Some(v) = video_ref.get() {
+                                        if !browser::request_video_pip(&v) {
+                                            show_toast("PiP tidak didukung browser ini");
+                                        }
+                                    }
+                                }
+                            >
+                                {icons::icon_pip()}
+                            </button>
+                            <button
+                                class="video-icon-btn"
+                                title="Fullscreen (F)"
+                                on:click=move |_| {
+                                    if let Some(v) = video_ref.get() {
+                                        let _ = browser::request_video_fullscreen(&v);
+                                    }
+                                }
+                            >
+                                {icons::icon_fullscreen()}
+                            </button>
+                        </div>
+                        <Show when=move || buffering.get()>
+                            <div class="video-buffering-overlay" role="status" aria-label="Memuat video">
+                                <span class="video-spinner" aria-hidden="true"></span>
+                            </div>
+                        </Show>
+                        <video
+                            node_ref=video_ref
+                            src=move || video_src().unwrap_or_default()
+                            autoplay=true
+                            playsinline=true
+                            muted=move || matches!(media_plan.get(), Some(MediaSourcePlan::SplitDash { .. }))
+                            on:playing=move |_| {
+                                set_buffering.set(false);
+                                set_is_playing.set(true);
+                                if video_stalled.get_untracked()
+                                    && matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. }))
+                                {
+                                    set_video_stalled.set(false);
+                                    if let Some(a) = audio_ref.get() {
+                                        if let Some(v) = video_ref.get() {
+                                            a.set_current_time(v.current_time());
+                                        }
+                                        let _ = a.play();
+                                    }
+                                }
+                            }
+                            on:canplay=move |_| {
+                                if video_stalled.get_untracked()
+                                    && matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. }))
+                                {
+                                    set_video_stalled.set(false);
+                                    set_buffering.set(false);
+                                    if let Some(a) = audio_ref.get() {
+                                        if let Some(v) = video_ref.get() {
+                                            a.set_current_time(v.current_time());
+                                        }
+                                        let _ = a.play();
+                                    }
+                                }
+                            }
+                            on:waiting=move |_| {
+                                set_buffering.set(true);
+                                if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::SplitDash { .. })) {
+                                    set_video_stalled.set(true);
+                                    if let Some(a) = audio_ref.get() {
+                                        if !a.paused() {
+                                            let _ = a.pause();
+                                        }
+                                    }
+                                }
+                            }
+                            on:timeupdate=move |_| {
+                                if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::MuxedVideo { .. })) {
+                                    if let Some(el) = video_ref.get() {
+                                        set_current_time.set(el.current_time());
+                                        let d = el.duration();
+                                        if d.is_finite() { set_duration.set(d); }
+                                    }
+                                }
+                            }
+                            on:ended=move |_| {
+                                if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::MuxedVideo { .. })) {
+                                    on_next(false);
+                                }
+                            }
+                        />
+                    </div>
+                </Show>
+
+                <footer class="player-dock">
                 <div class="dock-row">
                     <div class="dock-now">
                         {move || {
                             if let Some(t) = queue_state.get().current_track().cloned() {
-                                let cover = api::cover_proxy_url(t.cover.as_deref());
-                                view! {
-                                    <>
-                                        <img class="track-thumb" src=cover alt=t.name.clone() />
-                                        <div class="track-meta">
-                                            <div class="card-name">{t.name}</div>
-                                            <div class="card-artist">{t.artist}</div>
+                                if buffering.get() {
+                                    view! {
+                                        <div class="dock-now-loaded" aria-busy="true">
+                                            <div class="dock-skeleton-thumb"></div>
+                                            <div class="dock-skeleton-meta">
+                                                <div class="skeleton-line dock-skeleton-title"></div>
+                                                <div class="skeleton-line dock-skeleton-artist"></div>
+                                            </div>
                                         </div>
-                                    </>
-                                }.into_any()
+                                    }.into_any()
+                                } else {
+                                    let cover = api::cover_proxy_url(t.cover.as_deref());
+                                    view! {
+                                        <div class="dock-now-loaded">
+                                            <img class="track-thumb" src=cover alt=t.name.clone() />
+                                            <div class="track-meta">
+                                                <div class="card-name">{t.name}</div>
+                                                <div class="card-artist">{t.artist}</div>
+                                            </div>
+                                        </div>
+                                    }.into_any()
+                                }
                             } else {
                                 view! {
                                     <div class="track-meta">
@@ -969,7 +1483,7 @@ fn App() -> impl IntoView {
                             {icons::icon_prev()}
                         </button>
                         <button
-                            class="btn btn-play btn-accent"
+                            class=move || if buffering.get() { "btn btn-play btn-accent is-loading" } else { "btn btn-play btn-accent" }
                             title="Play / Pause (Space)"
                             on:click=move |_| set_playback(!is_playing.get_untracked())
                         >
@@ -1049,6 +1563,7 @@ fn App() -> impl IntoView {
                     </div>
                 </div>
             </footer>
+            </div>
         </div>
     }
 }

@@ -2,12 +2,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rustypipe::client::{ClientType, RustyPipe};
-use rustypipe::model::{TrackItem, TrackType};
+use rustypipe::model::{AlbumItem, AlbumType, ArtistId, ArtistItem, TrackItem, TrackType};
 use rustypipe::param::{Country, Language};
 use serde_json::Value;
 
 pub use nada_core::{
-    AudioOption, HomeItem, HomeSection, StreamsResponse, Track, VideoOption,
+    AlbumDetail, AlbumSummary, ArtistDetail, ArtistSummary, AudioOption, HomeItem, HomeSection,
+    StreamsResponse, Track, VideoOption,
 };
 
 pub mod bg_engine;
@@ -41,6 +42,54 @@ fn map_track(t: &TrackItem, video: bool) -> Track {
         duration: t.duration,
         cover: pick_cover(&t.cover),
         video,
+    }
+}
+
+fn format_album_type(t: AlbumType) -> String {
+    match t {
+        AlbumType::Album => "Album",
+        AlbumType::Ep => "EP",
+        AlbumType::Single => "Single",
+        AlbumType::Audiobook => "Audiobook",
+        _ => "Album",
+    }
+    .to_string()
+}
+
+fn join_artists(artists: &[ArtistId], fallback_id: Option<&str>, by_va: bool) -> (String, Option<String>) {
+    let names: Vec<&str> = artists.iter().map(|a| a.name.as_str()).collect();
+    let label = if !names.is_empty() {
+        names.join(", ")
+    } else if by_va {
+        "Various Artists".to_string()
+    } else {
+        String::new()
+    };
+    let primary_id = fallback_id
+        .map(str::to_string)
+        .or_else(|| artists.iter().find_map(|a| a.id.clone()));
+    (label, primary_id)
+}
+
+fn map_album_item(a: &AlbumItem) -> AlbumSummary {
+    let (artist, artist_id) = join_artists(&a.artists, a.artist_id.as_deref(), a.by_va);
+    AlbumSummary {
+        id: a.id.clone(),
+        name: a.name.clone(),
+        artist,
+        artist_id,
+        cover: pick_cover(&a.cover),
+        year: a.year,
+        album_type: format_album_type(a.album_type),
+    }
+}
+
+fn map_artist_item(a: &ArtistItem) -> ArtistSummary {
+    ArtistSummary {
+        id: a.id.clone(),
+        name: a.name.clone(),
+        avatar: pick_cover(&a.avatar),
+        subscriber_count: a.subscriber_count,
     }
 }
 
@@ -108,6 +157,7 @@ pub fn parse_community_home(value: &Value) -> Result<Vec<HomeItem>, String> {
                 id: id.to_string(),
                 name,
                 artist: runs_text(card.get("subtitle")),
+                artist_id: None,
                 cover,
                 kind: "playlist".to_string(),
                 duration: None,
@@ -202,7 +252,7 @@ impl Backend {
                     .await
                     .map_err(|e| e.to_string())?;
                 let value: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-                parse_community_home(&value)?
+                parse_community_home(&value).unwrap_or_default()
             }
             "releases" => q
                 .music_new_albums()
@@ -219,6 +269,7 @@ impl Backend {
                         .map(|artist| artist.name.as_str())
                         .collect::<Vec<_>>()
                         .join(", "),
+                    artist_id: album.artists.iter().find_map(|artist| artist.id.clone()),
                     cover: pick_cover(&album.cover),
                     kind: "album".to_string(),
                     duration: None,
@@ -251,11 +302,13 @@ impl Backend {
                     .filter(|track| track.track_type != TrackType::Episode)
                     .take(8)
                     .map(|track| {
+                        let artist_id = track.artists.iter().find_map(|a| a.id.clone());
                         let track = map_track(track, false);
                         HomeItem {
                             id: track.id,
                             name: track.name,
                             artist: track.artist,
+                            artist_id,
                             cover: track.cover,
                             kind: "track".to_string(),
                             duration: track.duration,
@@ -314,8 +367,95 @@ impl Backend {
             .collect())
     }
 
+    pub async fn search_albums(&self, query: &str) -> Result<Vec<AlbumSummary>, String> {
+        let res = self
+            .rp
+            .query()
+            .music_search_albums(query)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(res.items.items.iter().map(map_album_item).collect())
+    }
+
+    pub async fn search_artists(&self, query: &str) -> Result<Vec<ArtistSummary>, String> {
+        let res = self
+            .rp
+            .query()
+            .music_search_artists(query)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(res.items.items.iter().map(map_artist_item).collect())
+    }
+
+    pub async fn album_detail(&self, id: &str) -> Result<AlbumDetail, String> {
+        let album = self
+            .rp
+            .query()
+            .unauthenticated()
+            .lang(Language::En)
+            .country(Country::Id)
+            .music_album(id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let (artist, artist_id) =
+            join_artists(&album.artists, album.artist_id.as_deref(), album.by_va);
+        let tracks = album
+            .tracks
+            .iter()
+            .filter(|t| t.track_type != TrackType::Episode)
+            .map(|t| map_track(t, t.track_type == TrackType::Video))
+            .collect();
+        Ok(AlbumDetail {
+            id: album.id,
+            name: album.name,
+            artist,
+            artist_id,
+            cover: pick_cover(&album.cover),
+            year: album.year,
+            album_type: format_album_type(album.album_type),
+            tracks,
+        })
+    }
+
+    pub async fn artist_detail(&self, id: &str) -> Result<ArtistDetail, String> {
+        let artist = self
+            .rp
+            .query()
+            .unauthenticated()
+            .lang(Language::En)
+            .country(Country::Id)
+            .music_artist(id, false)
+            .await
+            .map_err(|e| e.to_string())?;
+        let tracks = artist
+            .tracks
+            .iter()
+            .filter(|t| t.track_type != TrackType::Episode)
+            .map(|t| map_track(t, t.track_type == TrackType::Video))
+            .collect();
+        let albums = artist.albums.iter().map(map_album_item).collect();
+        let similar_artists = artist.similar_artists.iter().map(map_artist_item).collect();
+        Ok(ArtistDetail {
+            id: artist.id,
+            name: artist.name,
+            header_image: pick_cover(&artist.header_image),
+            description: artist.description,
+            subscriber_count: artist.subscriber_count,
+            tracks,
+            albums,
+            similar_artists,
+        })
+    }
+
     pub async fn streams(&self, video_id: &str) -> Result<StreamsResponse, String> {
-        if let Ok(resolved) = streams::resolve_streams(&self.bg, &self.proxy, video_id).await {
+        let resolved = match streams::resolve_streams(&self.bg, &self.proxy, video_id).await {
+            Ok(r) => Some(r),
+            Err(e) => {
+                eprintln!("[nada-server] resolve_streams failed for {video_id}: {e}");
+                None
+            }
+        };
+        if let Some(resolved) = resolved {
             let audio: Vec<AudioOption> = resolved
                 .audio
                 .into_iter()

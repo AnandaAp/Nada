@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Input Field — Nada 2.0 — iLaras v2.0</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+</head>
+<body class="bg-bg-studio text-text-main font-body p-gutter-xl max-w-5xl mx-auto">
+
+  <header class="mb-section">
+    <h1 class="font-headline text-headline-lg text-text-main mb-gutter-sm">Input Field</h1>
+    <p class="text-body-md text-text-muted">
+      Kolom pencarian pil kaca buram dan input teks standar untuk aplikasi desktop Nada 2.0.
+    </p>
+  </header>
+
+  <section class="mb-section">
+    <h2 class="font-headline text-headline-md text-text-main mb-gutter-xs">text</h2>
+    <p class="text-body-sm text-text-muted mb-gutter-lg">
+      Input teks standar dengan label dan petunjuk bantu.
+    </p>
+    <div class="flex flex-wrap items-center gap-gutter-lg">
+      <!-- COMPONENT: input-field-text -->
+      <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs w-80">
+        <span data-design-text-token="label-md" class="font-label text-label-md text-text-main">Nama Playlist</span>
+        <input type="text" placeholder="Contoh: Malam Santai" aria-describedby="input-field-text-1-hint" class="w-full rounded-DEFAULT bg-surface-panel border border-border-subtle px-gutter-md py-gutter-sm text-body-md text-text-main placeholder:text-text-dimmed focus:outline-none focus:border-accent-gold focus:ring-1 focus:ring-accent-gold">
+        <span id="input-field-text-1-hint" data-design-text-token="body-sm" class="font-body text-body-sm text-text-dimmed">Gunakan nama singkat agar mudah ditemukan di sidebar.</span>
+      </label>
+    </div>
+  </section>
+
+  <section class="mb-section">
+    <h2 class="font-headline text-headline-md text-text-main mb-gutter-xs">with-icon</h2>
+    <p class="text-body-sm text-text-muted mb-gutter-lg">
+      Pil pencarian utama di bar atas Glisse Liquid Glass.
+    </p>
+    <div class="flex flex-wrap items-center gap-gutter-lg">
+      <!-- COMPONENT: input-field-icon -->
+      <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="with-icon" class="relative flex items-center w-96 rounded-full bg-surface-panel border border-border-glass px-gutter-lg py-gutter-sm focus-within:border-accent-gold">
+        <span class="sr-only" data-design-text-token="label-md">Cari</span>
+        <span aria-hidden="true" class="text-text-muted mr-gutter-sm flex items-center">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
+        </span>
+        <input type="search" placeholder="Cari lagu, artis, album, atau video…" class="w-full bg-transparent border-0 p-0 text-body-md text-text-main placeholder:text-text-dimmed focus:ring-0 focus:outline-none">
+      </label>
+    </div>
+  </section>
+
+</body>
+</html>

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pop-up Konfirmasi Hapus &amp; Sinkronisasi Luring</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <style>
+    .glisse-glass {
+      background: linear-gradient(180deg, rgba(32, 34, 48, 0.78) 0%, rgba(16, 17, 26, 0.74) 100%);
+      backdrop-filter: blur(26px) saturate(180%);
+      -webkit-backdrop-filter: blur(26px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.20);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 20px 48px rgba(0, 0, 0, 0.65);
+    }
+  </style>
+</head>
+<body class="bg-bg-studio text-text-main font-body antialiased p-gutter-lg">
+  <div class="grid grid-cols-2 gap-gutter-xl items-stretch max-w-[920px]">
+    <!-- Modal 1: Konfirmasi Hapus Berkas Luring -->
+    <div role="dialog" aria-labelledby="delete-offline-title" class="glisse-glass rounded-2xl p-gutter-xl flex flex-col justify-between gap-gutter-lg">
+      <div class="flex flex-col gap-gutter-md">
+        <div class="flex items-start justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-md">
+            <div class="w-11 h-11 rounded-full bg-glass-terracotta/20 border border-glass-terracotta/50 text-accent-gold flex items-center justify-center shrink-0">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                <path d="M10 11v6" /><path d="M14 11v6" />
+              </svg>
+            </div>
+            <div class="flex flex-col">
+              <span class="font-label text-label-sm text-accent-gold uppercase tracking-widest">PENYIMPANAN LOKAL</span>
+              <h2 id="delete-offline-title" class="font-headline text-headline-md text-text-main">Hapus Berkas Luring?</h2>
+            </div>
+          </div>
+          <button type="button" aria-label="Tutup" class="w-7 h-7 rounded-full bg-surface-card border border-border-subtle text-text-muted hover:text-text-main flex items-center justify-center transition-colors shrink-0">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="6" y1="6" x2="18" y2="18" />
+              <line x1="18" y1="6" x2="6" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="flex items-center gap-gutter-md p-gutter-sm rounded-xl bg-surface-panel border border-border-subtle">
+          <img src="../images/album_hindia_lagipula.jpg" alt="Evaluasi" class="w-12 h-12 rounded-md object-cover border border-border-subtle shrink-0">
+          <div class="flex flex-col min-w-0">
+            <span class="font-label text-label-lg text-text-main truncate">Evaluasi â€” Hindia</span>
+            <span class="font-mono text-mono-sm text-text-muted">Opus 160 kbps â€¢ 5,4 MB</span>
+          </div>
+        </div>
+
+        <p class="font-body text-body-sm text-text-muted leading-relaxed">
+          Berkas audio akan dihapus dari penyimpanan perangkat. Lagu tetap dapat diputar saat tersambung ke internet.
+        </p>
+      </div>
+
+      <div class="flex items-center justify-end gap-gutter-sm pt-gutter-sm border-t border-border-subtle">
+        <button type="button" class="px-gutter-lg py-gutter-xs rounded-full bg-surface-card hover:bg-card-hover border border-border-subtle text-text-main font-label text-label-md transition-colors">
+          Batal
+        </button>
+        <button type="button" class="px-gutter-lg py-gutter-xs rounded-full bg-accent-brass text-on-accent-brass hover:bg-accent-gold font-label text-label-md transition-colors">
+          Hapus Berkas
+        </button>
+      </div>
+    </div>
+
+    <!-- Modal 2: Sinkronisasi Luring Selesai -->
+    <div role="dialog" aria-labelledby="sync-done-title" class="glisse-glass rounded-2xl p-gutter-xl flex flex-col justify-between gap-gutter-lg">
+      <div class="flex flex-col gap-gutter-md">
+        <div class="flex items-start justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-md">
+            <div class="w-11 h-11 rounded-full bg-status-jade/15 border border-status-jade/40 text-status-jade flex items-center justify-center shrink-0">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            </div>
+            <div class="flex flex-col">
+              <span class="font-label text-label-sm text-status-jade uppercase tracking-widest">SINKRONISASI SELESAI</span>
+              <h2 id="sync-done-title" class="font-headline text-headline-md text-text-main">Unduhan Siap Luring</h2>
+            </div>
+          </div>
+          <button type="button" aria-label="Tutup" class="w-7 h-7 rounded-full bg-surface-card border border-border-subtle text-text-muted hover:text-text-main flex items-center justify-center transition-colors shrink-0">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="6" y1="6" x2="18" y2="18" />
+              <line x1="18" y1="6" x2="6" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="p-gutter-md rounded-xl bg-surface-panel border border-border-subtle flex flex-col gap-gutter-xs">
+          <div class="flex items-center justify-between">
+            <span class="font-label text-label-md text-text-main">Total Lagu Tersimpan</span>
+            <span class="font-mono text-mono-sm text-status-jade tabular-nums">18 / 18 lagu</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="font-label text-label-md text-text-main">Ukuran Terpakai</span>
+            <span class="font-mono text-mono-sm text-accent-gold tabular-nums">112 MB</span>
+          </div>
+        </div>
+
+        <p class="font-body text-body-sm text-text-muted leading-relaxed">
+          Seluruh berkas audio luring (Opus/M4A) siap diputar tanpa koneksi internet.
+        </p>
+      </div>
+
+      <div class="flex items-center justify-end gap-gutter-sm pt-gutter-sm border-t border-border-subtle">
+        <button type="button" class="px-gutter-lg py-gutter-xs rounded-full bg-surface-card hover:bg-card-hover border border-border-subtle text-text-main font-label text-label-md transition-colors">
+          Tutup
+        </button>
+        <button type="button" class="px-gutter-lg py-gutter-xs rounded-full bg-accent-brass text-on-accent-brass hover:bg-accent-gold font-label text-label-md transition-colors">
+          Buka Unduhan
+        </button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

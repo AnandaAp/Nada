@@ -15,7 +15,7 @@ use egui::{
 use crate::icons::{self, PackIcon};
 use crate::media::{MediaEngine, MediaSnapshot, PlayRequest, StreamInput};
 use crate::profile::{
-    default_backup_path, format_listen_duration, open_containing_folder, profile_initials,
+    containing_folder_url, default_backup_path, format_listen_duration, profile_initials,
     read_backup, write_backup, AudioQualityPref, LocalBackup, ONBOARDING_TASTES,
 };
 use crate::remote::DesktopBackend;
@@ -5082,7 +5082,9 @@ impl NadaApp {
                                     )
                                     .clicked()
                                     {
-                                        open_containing_folder(&path);
+                                        if let Some(url) = containing_folder_url(&path) {
+                                            ctx.open_url(egui::OpenUrl::new_tab(url));
+                                        }
                                     }
                                     ui.add_space(6.0);
                                     if glisse_button(

@@ -155,26 +155,14 @@ pub fn read_backup(path: &Path) -> Result<LocalBackup, String> {
     Ok(parsed)
 }
 
-/// Opens the system file manager highlighting `path` (best-effort).
-pub fn open_containing_folder(path: &Path) {
-    #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("explorer")
-            .arg(format!("/select,{}", path.display()))
-            .spawn();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open")
-            .arg("-R")
-            .arg(path)
-            .spawn();
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        if let Some(parent) = path.parent() {
-            let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
-        }
+/// Returns a `file://` URL for the parent directory of `path` so the UI can open it via `egui`.
+pub fn containing_folder_url(path: &Path) -> Option<String> {
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty())?;
+    let s = dir.to_string_lossy().replace('\\', "/");
+    if s.starts_with('/') {
+        Some(format!("file://{s}"))
+    } else {
+        Some(format!("file:///{s}"))
     }
 }
 

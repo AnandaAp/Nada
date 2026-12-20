@@ -14,6 +14,7 @@ pub use nada_server::{
 
 pub mod icons;
 pub mod media;
+pub mod profile;
 pub mod remote;
 pub mod ui;
 

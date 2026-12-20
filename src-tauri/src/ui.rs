@@ -14,6 +14,10 @@ use egui::{
 
 use crate::icons::{self, PackIcon};
 use crate::media::{MediaEngine, MediaSnapshot, PlayRequest, StreamInput};
+use crate::profile::{
+    default_backup_path, format_listen_duration, open_containing_folder, profile_initials,
+    read_backup, write_backup, AudioQualityPref, LocalBackup, ONBOARDING_TASTES,
+};
 use crate::remote::DesktopBackend;
 use crate::{HomeItem, StreamsResponse, Track};
 use nada_core::{format_subscriber_count, AlbumDetail, AlbumSummary, ArtistDetail, ArtistSummary};
@@ -717,6 +721,14 @@ impl VideoQualityPref {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_profile_name() -> String {
+    "Pendengar".to_string()
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct UserPrefs {
@@ -730,6 +742,15 @@ struct UserPrefs {
     autoplay: bool,
     video_quality: VideoQualityPref,
     recent_searches: Vec<String>,
+    #[serde(default = "default_true")]
+    onboarded: bool,
+    #[serde(default = "default_profile_name")]
+    profile_name: String,
+    taste_genres: Vec<String>,
+    audio_quality: AudioQualityPref,
+    total_listen_secs: u64,
+    total_plays: u64,
+    artist_plays: HashMap<String, u32>,
 }
 
 impl Default for UserPrefs {
@@ -745,13 +766,23 @@ impl Default for UserPrefs {
             autoplay: true,
             video_quality: VideoQualityPref::Auto,
             recent_searches: Vec::new(),
+            onboarded: true,
+            profile_name: default_profile_name(),
+            taste_genres: Vec::new(),
+            audio_quality: AudioQualityPref::High,
+            total_listen_secs: 0,
+            total_plays: 0,
+            artist_plays: HashMap::new(),
         }
     }
 }
 
 fn load_prefs(path: &Path) -> UserPrefs {
     let Ok(raw) = std::fs::read_to_string(path) else {
-        return UserPrefs::default();
+        return UserPrefs {
+            onboarded: false,
+            ..UserPrefs::default()
+        };
     };
     let mut prefs: UserPrefs = serde_json::from_str(&raw).unwrap_or_default();
     if !prefs.volume.is_finite() {
@@ -771,6 +802,11 @@ fn load_prefs(path: &Path) -> UserPrefs {
         .filter(|s| !s.is_empty() && seen_q.insert(s.to_lowercase()))
         .take(8)
         .collect();
+    if prefs.profile_name.trim().is_empty() {
+        prefs.profile_name = default_profile_name();
+    } else {
+        prefs.profile_name = prefs.profile_name.trim().chars().take(48).collect();
+    }
     prefs
 }
 
@@ -794,6 +830,7 @@ enum SearchTab {
 
 #[derive(Clone, PartialEq, Eq)]
 enum ActiveView {
+    Onboarding,
     Home,
     Search,
     Library,
@@ -802,6 +839,26 @@ enum ActiveView {
     Collection { title: String },
     Album { title: String },
     Artist { title: String },
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum ProfileModal {
+    None,
+    EditName,
+    Export,
+    Import,
+    StatusSuccess {
+        eyebrow: String,
+        title: String,
+        body: String,
+        path: PathBuf,
+        bytes: u64,
+    },
+    StatusError {
+        title: String,
+        body: String,
+        detail: String,
+    },
 }
 
 #[derive(Clone)]
@@ -1099,6 +1156,22 @@ pub struct NadaApp {
     close_action: Option<CloseAction>,
     close_dialog_open: bool,
     close_dont_ask: bool,
+    // Local profile, onboarding & backup modals (Batch 2)
+    onboarded: bool,
+    profile_name: String,
+    taste_genres: Vec<String>,
+    audio_quality: AudioQualityPref,
+    total_listen_secs: u64,
+    total_plays: u64,
+    artist_plays: HashMap<String, u32>,
+    last_listen_tick: Option<Instant>,
+    profile_modal: ProfileModal,
+    edit_name_buf: String,
+    export_inc_playlists: bool,
+    export_inc_history: bool,
+    export_inc_settings: bool,
+    import_path_buf: String,
+    import_merge: bool,
     fs_last_pointer_move: Instant,
     fs_last_pointer_pos: Option<Pos2>,
     fs_quality_menu_open: bool,
@@ -1336,7 +1409,11 @@ impl NadaApp {
             tray_close_item,
             allow_quit,
             has_tray,
-            view: ActiveView::Home,
+            view: if prefs.onboarded {
+                ActiveView::Home
+            } else {
+                ActiveView::Onboarding
+            },
             nav_history: Vec::new(),
             shared_hero: None,
             hero_target: None,
@@ -1394,6 +1471,21 @@ impl NadaApp {
             close_action: prefs.close_action,
             close_dialog_open: false,
             close_dont_ask: false,
+            onboarded: prefs.onboarded,
+            profile_name: prefs.profile_name.clone(),
+            taste_genres: prefs.taste_genres,
+            audio_quality: prefs.audio_quality,
+            total_listen_secs: prefs.total_listen_secs,
+            total_plays: prefs.total_plays,
+            artist_plays: prefs.artist_plays,
+            last_listen_tick: None,
+            profile_modal: ProfileModal::None,
+            edit_name_buf: prefs.profile_name,
+            export_inc_playlists: true,
+            export_inc_history: true,
+            export_inc_settings: true,
+            import_path_buf: default_backup_path().to_string_lossy().to_string(),
+            import_merge: true,
             fs_last_pointer_move: Instant::now(),
             fs_last_pointer_pos: None,
             fs_quality_menu_open: false,
@@ -1404,7 +1496,9 @@ impl NadaApp {
             app.request_cover(&Some(cover), &cc.egui_ctx);
         }
         app.maybe_fetch_autoplay(&cc.egui_ctx);
-        app.load_home(cc.egui_ctx.clone());
+        if app.onboarded {
+            app.load_home(cc.egui_ctx.clone());
+        }
         app
     }
 
@@ -1436,6 +1530,13 @@ impl NadaApp {
             autoplay: self.autoplay,
             video_quality: self.video_quality,
             recent_searches: self.recent_searches.clone(),
+            onboarded: self.onboarded,
+            profile_name: self.profile_name.clone(),
+            taste_genres: self.taste_genres.clone(),
+            audio_quality: self.audio_quality,
+            total_listen_secs: self.total_listen_secs,
+            total_plays: self.total_plays,
+            artist_plays: self.artist_plays.clone(),
         };
         if let Some(parent) = self.prefs_path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -1906,6 +2007,15 @@ impl NadaApp {
         let Some(track) = self.current_track().cloned() else {
             return;
         };
+
+        if autoplay {
+            self.total_plays = self.total_plays.saturating_add(1);
+            let artist_key = track.artist.trim();
+            if !artist_key.is_empty() {
+                *self.artist_plays.entry(artist_key.to_string()).or_insert(0) += 1;
+            }
+            self.prefs_dirty_at = Some(Instant::now());
+        }
 
         self.playback_id = self.playback_id.wrapping_add(1);
         let pid = self.playback_id;
@@ -2550,6 +2660,23 @@ impl NadaApp {
                         {
                             self.load_home(ctx.clone());
                         }
+                        let prof_var = if self.view == ActiveView::Profile {
+                            GlisseVariant::ActiveTint(ACCENT_BRASS)
+                        } else {
+                            GlisseVariant::Ghost
+                        };
+                        if glisse_icon_button(
+                            ui,
+                            "compact_profile_btn",
+                            IconKind::Profile,
+                            Vec2::new(28.0, 28.0),
+                            prof_var,
+                        )
+                        .on_hover_text("Profil")
+                        .clicked()
+                        {
+                            self.view = ActiveView::Profile;
+                        }
                         if glisse_icon_button(
                             ui,
                             "expand_desktop_btn",
@@ -2652,6 +2779,7 @@ impl NadaApp {
 
                     if in_detail {
                         let back_label = match self.nav_history.last().map(|n| &n.view) {
+                            Some(ActiveView::Onboarding) => "Kembali",
                             Some(ActiveView::Home) | None => "Kembali ke Beranda",
                             Some(ActiveView::Search) => "Kembali ke Pencarian",
                             Some(ActiveView::Library) => "Kembali ke Pustaka",
@@ -4088,14 +4216,13 @@ impl NadaApp {
 
     fn render_active_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         match self.view.clone() {
+            ActiveView::Onboarding => self.render_onboarding_view(ui, ctx),
             ActiveView::Home => self.render_home_view(ui, ctx),
             ActiveView::Search => self.render_search_view(ui, ctx),
             ActiveView::Library => {
                 self.render_section_placeholder(ui, "PUSTAKA", "Pustaka Lokal", "Koleksi lagu disukai, playlist lokal, dan unduhan akan hadir di sini.");
             }
-            ActiveView::Profile => {
-                self.render_section_placeholder(ui, "PROFIL", "Profil Lokal", "Ringkasan statistik dengar, edit nama, dan ekspor/impor data lokal.");
-            }
+            ActiveView::Profile => self.render_profile_view(ui, ctx),
             ActiveView::Settings => {
                 self.render_section_placeholder(ui, "PENGATURAN", "Pengaturan Audio & Aplikasi", "Equalizer 5-band, kualitas audio, dan pengelolaan unduhan luring.");
             }
@@ -4103,6 +4230,927 @@ impl NadaApp {
             ActiveView::Album { title } => self.render_album_view(ui, ctx, &title),
             ActiveView::Artist { title } => self.render_artist_view(ui, ctx, &title),
         }
+    }
+
+    fn render_onboarding_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let wide = ui.available_width() >= 680.0;
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(RichText::new("nada").size(22.0).strong().color(TEXT_MAIN));
+                ui.label(RichText::new(".").size(22.0).strong().color(ACCENT_GOLD));
+                Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(16, 185, 129, 36))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::symmetric(8, 2))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("Tanpa Login").size(10.5).strong().color(STATUS_JADE));
+                    });
+            });
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Musik & Video YouTube, Bebas Login.")
+                    .strong()
+                    .size(20.0)
+                    .color(TEXT_MAIN),
+            );
+            ui.label(
+                RichText::new("Audio jernih & data tersimpan lokal di perangkat.")
+                    .size(12.0)
+                    .color(TEXT_MUTED),
+            );
+        });
+
+        ui.add_space(12.0);
+
+        let mut finish_onboarding = false;
+        let mut open_import = false;
+
+        let render_form = |ui: &mut Ui,
+                           profile_name: &mut String,
+                           taste_genres: &mut Vec<String>,
+                           audio_quality: &mut AudioQualityPref,
+                           finish_onboarding: &mut bool,
+                           open_import: &mut bool| {
+            Frame::new()
+                .fill(SURFACE_PANEL)
+                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+                .corner_radius(CornerRadius::same(14))
+                .inner_margin(Margin::same(16))
+                .show(ui, |ui| {
+                    ui.label(RichText::new("Nama Tampilan (Opsional)").size(12.0).strong().color(TEXT_MAIN));
+                    ui.add_space(4.0);
+                    Frame::new()
+                        .fill(SURFACE_CARD)
+                        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20)))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin::symmetric(10, 6))
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(profile_name)
+                                    .hint_text("Nama kamu")
+                                    .frame(Frame::NONE)
+                                    .desired_width(ui.available_width())
+                                    .text_color(TEXT_MAIN),
+                            );
+                        });
+
+                    ui.add_space(12.0);
+                    ui.label(RichText::new("Selera Musik Awal").size(12.0).strong().color(TEXT_MAIN));
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                        for (i, genre) in ONBOARDING_TASTES.iter().enumerate() {
+                            let active = taste_genres.iter().any(|g| g == genre);
+                            let var = if active {
+                                GlisseVariant::ActiveTint(ACCENT_BRASS)
+                            } else {
+                                GlisseVariant::Glass
+                            };
+                            let w = (genre.len() as f32 * 6.8 + 22.0).max(80.0);
+                            if glisse_button(ui, ("ob_taste", i), genre, Vec2::new(w, 26.0), var)
+                                .clicked()
+                            {
+                                if active {
+                                    taste_genres.retain(|g| g != genre);
+                                } else {
+                                    taste_genres.push((*genre).to_string());
+                                }
+                            }
+                        }
+                    });
+
+                    ui.add_space(12.0);
+                    ui.label(RichText::new("Kualitas Audio Bawaan").size(12.0).strong().color(TEXT_MAIN));
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                        for (i, q) in AudioQualityPref::ALL.iter().enumerate() {
+                            let active = *audio_quality == *q;
+                            let var = if active {
+                                GlisseVariant::ActiveTint(ACCENT_BRASS)
+                            } else {
+                                GlisseVariant::Glass
+                            };
+                            let label = format!("{} · {}", q.label(), q.detail());
+                            let w = (label.len() as f32 * 6.4 + 22.0).max(110.0);
+                            if glisse_button(ui, ("ob_qual", i), &label, Vec2::new(w, 28.0), var)
+                                .clicked()
+                            {
+                                *audio_quality = *q;
+                            }
+                        }
+                    });
+
+                    ui.add_space(16.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                        if glisse_icon_text_button(
+                            ui,
+                            "ob_start_btn",
+                            IconKind::Play,
+                            "Mulai Mendengarkan",
+                            Vec2::new(178.0, 34.0),
+                            GlisseVariant::Filled(ACCENT_BRASS),
+                        )
+                        .clicked()
+                        {
+                            *finish_onboarding = true;
+                        }
+                        if glisse_button(
+                            ui,
+                            "ob_import_btn",
+                            "Impor Data (.json)",
+                            Vec2::new(148.0, 34.0),
+                            GlisseVariant::Glass,
+                        )
+                        .clicked()
+                        {
+                            *open_import = true;
+                        }
+                    });
+                });
+        };
+
+        if wide {
+            let total_w = ui.available_width();
+            let left_w = (total_w * 0.60).clamp(360.0, 560.0);
+            let right_w = (total_w - left_w - 14.0).max(200.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                ui.allocate_ui(Vec2::new(left_w, 0.0), |ui| {
+                    render_form(
+                        ui,
+                        &mut self.profile_name,
+                        &mut self.taste_genres,
+                        &mut self.audio_quality,
+                        &mut finish_onboarding,
+                        &mut open_import,
+                    );
+                });
+                ui.allocate_ui(Vec2::new(right_w, 0.0), |ui| {
+                    Frame::new()
+                        .fill(SURFACE_PANEL)
+                        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
+                        .corner_radius(CornerRadius::same(14))
+                        .inner_margin(Margin::same(16))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("KENAPA NADA 2.0?")
+                                    .monospace()
+                                    .size(10.0)
+                                    .color(ACCENT_GOLD),
+                            );
+                            ui.add_space(8.0);
+                            for (title, body) in [
+                                ("Tanpa Login Akun Google", "Langsung putar musik dan kelola data lokal tanpa pelacakan akun."),
+                                ("Audio Jernih & Video", "Streaming Opus/AAC hingga 160 kbps dan transisi mulus ke video."),
+                                ("Mode Mini-Player 430×640", "Jendela ringkas mengambang untuk menemani kerja atau belajar."),
+                                ("Cadangkan Lokal (.json)", "Ekspor dan impor ulang data lokal kapan saja."),
+                            ] {
+                                ui.label(RichText::new(title).strong().size(12.5).color(TEXT_MAIN));
+                                ui.label(RichText::new(body).size(11.5).color(TEXT_MUTED));
+                                ui.add_space(8.0);
+                            }
+                        });
+                });
+            });
+        } else {
+            render_form(
+                ui,
+                &mut self.profile_name,
+                &mut self.taste_genres,
+                &mut self.audio_quality,
+                &mut finish_onboarding,
+                &mut open_import,
+            );
+        }
+
+        if finish_onboarding {
+            if self.profile_name.trim().is_empty() {
+                self.profile_name = default_profile_name();
+            } else {
+                self.profile_name = self.profile_name.trim().chars().take(48).collect();
+            }
+            self.onboarded = true;
+            self.save_prefs();
+            self.load_home(ctx.clone());
+        }
+        if open_import {
+            self.import_path_buf = default_backup_path().to_string_lossy().to_string();
+            self.profile_modal = ProfileModal::Import;
+        }
+    }
+
+    fn render_profile_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let wide = ui.available_width() >= 660.0;
+        let initials = profile_initials(&self.profile_name);
+        let unique_artists = self.artist_plays.len();
+        let listen_str = format_listen_duration(self.total_listen_secs);
+        let top_genre = self
+            .taste_genres
+            .first()
+            .cloned()
+            .unwrap_or_else(|| self.audio_quality.label().to_string());
+
+        // Hero profile card
+        let mut open_edit = false;
+        let mut open_export = false;
+        let mut open_import = false;
+        Frame::new()
+            .fill(SURFACE_PANEL)
+            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+            .corner_radius(CornerRadius::same(14))
+            .inner_margin(Margin::same(16))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(14.0, 10.0);
+                    let av_sz = if wide { 68.0 } else { 52.0 };
+                    let (av_rect, _) = ui.allocate_exact_size(Vec2::splat(av_sz), Sense::hover());
+                    let p = ui.painter();
+                    p.circle_filled(
+                        av_rect.center(),
+                        av_sz * 0.5,
+                        Color32::from_rgba_unmultiplied(217, 119, 6, 46),
+                    );
+                    p.circle_stroke(av_rect.center(), av_sz * 0.5, Stroke::new(1.8, ACCENT_GOLD));
+                    p.text(
+                        av_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        &initials,
+                        FontId::proportional(if wide { 22.0 } else { 18.0 }),
+                        ACCENT_GOLD,
+                    );
+
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        Frame::new()
+                            .fill(Color32::from_rgba_unmultiplied(16, 185, 129, 36))
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(Margin::symmetric(8, 2))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Lokal").size(10.5).strong().color(STATUS_JADE));
+                            });
+                        ui.label(
+                            RichText::new(&self.profile_name)
+                                .strong()
+                                .size(if wide { 21.0 } else { 17.5 })
+                                .color(TEXT_MAIN),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "{} lagu diputar · {} artis",
+                                self.total_plays, unique_artists
+                            ))
+                            .size(11.5)
+                            .color(TEXT_MUTED),
+                        );
+                    });
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if glisse_button(
+                            ui,
+                            "prof_export_btn",
+                            "Ekspor Data",
+                            Vec2::new(98.0, 30.0),
+                            GlisseVariant::Filled(ACCENT_BRASS),
+                        )
+                        .clicked()
+                        {
+                            open_export = true;
+                        }
+                        if glisse_button(
+                            ui,
+                            "prof_import_btn",
+                            "Impor",
+                            Vec2::new(66.0, 30.0),
+                            GlisseVariant::Glass,
+                        )
+                        .clicked()
+                        {
+                            open_import = true;
+                        }
+                        if glisse_button(
+                            ui,
+                            "prof_edit_name_btn",
+                            "Edit Nama",
+                            Vec2::new(86.0, 30.0),
+                            GlisseVariant::Glass,
+                        )
+                        .clicked()
+                        {
+                            open_edit = true;
+                        }
+                    });
+                });
+            });
+
+        if open_edit {
+            self.edit_name_buf = self.profile_name.clone();
+            self.profile_modal = ProfileModal::EditName;
+        }
+        if open_export {
+            self.profile_modal = ProfileModal::Export;
+        }
+        if open_import {
+            self.import_path_buf = default_backup_path().to_string_lossy().to_string();
+            self.profile_modal = ProfileModal::Import;
+        }
+
+        ui.add_space(12.0);
+        ui.label(RichText::new("Statistik").strong().size(14.5).color(TEXT_MAIN));
+        ui.add_space(6.0);
+
+        // Stats cards
+        let avail_w = ui.available_width();
+        let cols = if wide { 3 } else { 2 };
+        let card_w = ((avail_w - (cols as f32 - 1.0) * 10.0) / cols as f32).max(140.0);
+        let cards = [
+            ("WAKTU DENGAR", listen_str, "Total di perangkat".to_string(), TEXT_MAIN),
+            (
+                "LAGU DIPUTAR",
+                self.total_plays.to_string(),
+                format!("{unique_artists} artis"),
+                TEXT_MAIN,
+            ),
+            (
+                "KUALITAS & SELERA",
+                top_genre,
+                format!("{} · {}", self.audio_quality.label(), self.audio_quality.detail()),
+                ACCENT_GOLD,
+            ),
+        ];
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+            for (label, val, sub, val_col) in cards {
+                Frame::new()
+                    .fill(SURFACE_CARD)
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width(card_w - 24.0);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.label(RichText::new(label).monospace().size(9.5).color(TEXT_DIMMED));
+                            ui.add(
+                                egui::Label::new(RichText::new(val).strong().size(17.0).color(val_col))
+                                    .truncate(),
+                            );
+                            ui.add(
+                                egui::Label::new(RichText::new(sub).size(11.0).color(TEXT_MUTED))
+                                    .truncate(),
+                            );
+                        });
+                    });
+            }
+        });
+
+        ui.add_space(14.0);
+        ui.label(RichText::new("Artis Teratas").strong().size(14.5).color(TEXT_MAIN));
+        ui.add_space(6.0);
+
+        let mut top_artists: Vec<(String, u32)> = self
+            .artist_plays
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        top_artists.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        top_artists.truncate(5);
+
+        let mut search_artist: Option<String> = None;
+        Frame::new()
+            .fill(SURFACE_PANEL)
+            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::same(12))
+            .show(ui, |ui| {
+                if top_artists.is_empty() {
+                    ui.label(
+                        RichText::new("Belum ada statistik putar. Putar lagu untuk mulai mencatat artis teratas.")
+                            .size(12.0)
+                            .color(TEXT_DIMMED),
+                    );
+                } else {
+                    for (idx, (artist, count)) in top_artists.iter().enumerate() {
+                        let resp = ui
+                            .horizontal(|ui| {
+                                let num_col = if idx == 0 { ACCENT_GOLD } else { TEXT_DIMMED };
+                                ui.label(
+                                    RichText::new(format!("{}", idx + 1))
+                                        .monospace()
+                                        .size(12.0)
+                                        .color(num_col),
+                                );
+                                ui.add_space(6.0);
+                                let name_resp = ui.add(
+                                    egui::Label::new(
+                                        RichText::new(artist).strong().size(13.0).color(TEXT_MAIN),
+                                    )
+                                    .truncate()
+                                    .sense(Sense::click()),
+                                );
+                                if name_resp.hovered() {
+                                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                }
+                                if name_resp.clicked() {
+                                    search_artist = Some(artist.clone());
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(
+                                        RichText::new(format!("{count}×"))
+                                            .monospace()
+                                            .size(11.5)
+                                            .color(TEXT_DIMMED),
+                                    );
+                                });
+                            })
+                            .response;
+                        let _ = resp;
+                        if idx + 1 < top_artists.len() {
+                            ui.separator();
+                        }
+                    }
+                }
+            });
+
+        if let Some(artist) = search_artist {
+            self.search_query = artist;
+            self.search_tab = SearchTab::Artists;
+            self.trigger_search(ctx.clone());
+        }
+    }
+
+    fn render_profile_modal(&mut self, ctx: &egui::Context) -> bool {
+        if self.profile_modal == ProfileModal::None {
+            return false;
+        }
+        let screen = ctx.content_rect();
+        egui::Area::new(Id::unique("nada_profile_modal_scrim"))
+            .order(Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (_, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter().rect_filled(
+                    screen,
+                    CornerRadius::ZERO,
+                    Color32::from_rgba_unmultiplied(6, 7, 11, 175),
+                );
+                if resp.clicked() {
+                    self.profile_modal = ProfileModal::None;
+                }
+            });
+
+        let modal_w = (screen.width() - 32.0).clamp(280.0, 420.0);
+        let modal_state = self.profile_modal.clone();
+        egui::Area::new(Id::unique("nada_profile_modal_card"))
+            .order(Order::Tooltip)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .constrain_to(screen)
+            .show(ctx, |ui| {
+                ui.set_width(modal_w);
+                let bg_idx = ui.painter().add(Shape::Noop);
+                let inner = Frame::new()
+                    .fill(Color32::TRANSPARENT)
+                    .corner_radius(CornerRadius::same(16))
+                    .inner_margin(Margin::same(18))
+                    .show(ui, |ui| match modal_state {
+                        ProfileModal::None => {}
+                        ProfileModal::EditName => {
+                            let preview_init = profile_initials(&self.edit_name_buf);
+                            ui.horizontal(|ui| {
+                                let (r, _) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::hover());
+                                ui.painter().circle_filled(
+                                    r.center(),
+                                    19.0,
+                                    Color32::from_rgba_unmultiplied(217, 119, 6, 46),
+                                );
+                                ui.painter().circle_stroke(r.center(), 19.0, Stroke::new(1.5, ACCENT_GOLD));
+                                ui.painter().text(
+                                    r.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    &preview_init,
+                                    FontId::proportional(14.0),
+                                    ACCENT_GOLD,
+                                );
+                                ui.add_space(6.0);
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new("PROFIL").monospace().size(9.5).color(STATUS_JADE));
+                                    ui.label(RichText::new("Edit Nama").strong().size(16.0).color(TEXT_MAIN));
+                                });
+                            });
+                            ui.add_space(12.0);
+                            ui.label(RichText::new("Nama").size(12.0).strong().color(TEXT_MAIN));
+                            ui.add_space(4.0);
+                            Frame::new()
+                                .fill(SURFACE_PANEL)
+                                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22)))
+                                .corner_radius(CornerRadius::same(10))
+                                .inner_margin(Margin::symmetric(10, 6))
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.edit_name_buf)
+                                            .hint_text("Nama kamu")
+                                            .frame(Frame::NONE)
+                                            .desired_width(ui.available_width())
+                                            .text_color(TEXT_MAIN),
+                                    );
+                                });
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("Inisial avatar mengikuti nama ini.")
+                                    .size(11.0)
+                                    .color(TEXT_MUTED),
+                            );
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new("Tersimpan di perangkat ini.")
+                                    .size(11.0)
+                                    .color(STATUS_JADE),
+                            );
+                            ui.add_space(14.0);
+                            ui.horizontal(|ui| {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if glisse_button(
+                                        ui,
+                                        "modal_save_name_btn",
+                                        "Simpan",
+                                        Vec2::new(82.0, 30.0),
+                                        GlisseVariant::Filled(ACCENT_BRASS),
+                                    )
+                                    .clicked()
+                                    {
+                                        let trimmed = self.edit_name_buf.trim();
+                                        self.profile_name = if trimmed.is_empty() {
+                                            default_profile_name()
+                                        } else {
+                                            trimmed.chars().take(48).collect()
+                                        };
+                                        self.save_prefs();
+                                        self.profile_modal = ProfileModal::None;
+                                        self.show_toast("Nama diperbarui");
+                                    }
+                                    ui.add_space(6.0);
+                                    if glisse_button(
+                                        ui,
+                                        "modal_cancel_name_btn",
+                                        "Batal",
+                                        Vec2::new(72.0, 30.0),
+                                        GlisseVariant::Glass,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.profile_modal = ProfileModal::None;
+                                    }
+                                });
+                            });
+                        }
+                        ProfileModal::Export => {
+                            ui.label(RichText::new("EKSPOR").monospace().size(9.5).color(ACCENT_GOLD));
+                            ui.label(RichText::new("Ekspor Data").strong().size(16.0).color(TEXT_MAIN));
+                            ui.add_space(10.0);
+                            ui.checkbox(&mut self.export_inc_playlists, "Playlist & Antrean");
+                            ui.checkbox(
+                                &mut self.export_inc_history,
+                                format!("Riwayat Putar ({} lagu)", self.total_plays),
+                            );
+                            ui.checkbox(&mut self.export_inc_settings, "Pengaturan aplikasi");
+                            ui.add_space(10.0);
+                            let dest = default_backup_path();
+                            Frame::new()
+                                .fill(SURFACE_CARD)
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::symmetric(10, 6))
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(
+                                                dest.file_name()
+                                                    .and_then(|n| n.to_str())
+                                                    .unwrap_or("nada-backup-lokal.json"),
+                                            )
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(TEXT_MUTED),
+                                        )
+                                        .truncate(),
+                                    );
+                                });
+                            ui.add_space(14.0);
+                            ui.horizontal(|ui| {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if glisse_button(
+                                        ui,
+                                        "modal_do_export_btn",
+                                        "Ekspor",
+                                        Vec2::new(82.0, 30.0),
+                                        GlisseVariant::Filled(ACCENT_BRASS),
+                                    )
+                                    .clicked()
+                                    {
+                                        let payload = LocalBackup {
+                                            version: 2,
+                                            profile_name: self.profile_name.clone(),
+                                            taste_genres: self.taste_genres.clone(),
+                                            audio_quality: self
+                                                .export_inc_settings
+                                                .then_some(self.audio_quality),
+                                            total_listen_secs: self
+                                                .export_inc_history
+                                                .then_some(self.total_listen_secs),
+                                            total_plays: self
+                                                .export_inc_history
+                                                .then_some(self.total_plays),
+                                            artist_plays: self
+                                                .export_inc_history
+                                                .then(|| self.artist_plays.clone()),
+                                            recent_searches: self
+                                                .export_inc_history
+                                                .then(|| self.recent_searches.clone()),
+                                            queue: self
+                                                .export_inc_playlists
+                                                .then(|| self.queue.clone()),
+                                            volume: self
+                                                .export_inc_settings
+                                                .then_some(self.volume),
+                                            autoplay: self
+                                                .export_inc_settings
+                                                .then_some(self.autoplay),
+                                        };
+                                        match write_backup(&dest, &payload) {
+                                            Ok(bytes) => {
+                                                self.profile_modal = ProfileModal::StatusSuccess {
+                                                    eyebrow: "SELESAI".to_string(),
+                                                    title: "Data tersimpan".to_string(),
+                                                    body: "Disimpan ke folder Unduhan.".to_string(),
+                                                    path: dest,
+                                                    bytes,
+                                                };
+                                            }
+                                            Err(detail) => {
+                                                self.profile_modal = ProfileModal::StatusError {
+                                                    title: "Ekspor gagal".to_string(),
+                                                    body: "Tidak dapat menyimpan file cadangan.".to_string(),
+                                                    detail,
+                                                };
+                                            }
+                                        }
+                                    }
+                                    ui.add_space(6.0);
+                                    if glisse_button(
+                                        ui,
+                                        "modal_cancel_export_btn",
+                                        "Batal",
+                                        Vec2::new(72.0, 30.0),
+                                        GlisseVariant::Glass,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.profile_modal = ProfileModal::None;
+                                    }
+                                });
+                            });
+                        }
+                        ProfileModal::Import => {
+                            ui.label(RichText::new("IMPOR").monospace().size(9.5).color(ACCENT_GOLD));
+                            ui.label(RichText::new("Impor Data").strong().size(16.0).color(TEXT_MAIN));
+                            ui.add_space(10.0);
+                            ui.label(RichText::new("Lokasi file (.json)").size(11.5).color(TEXT_MUTED));
+                            ui.add_space(4.0);
+                            Frame::new()
+                                .fill(SURFACE_PANEL)
+                                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(245, 158, 11, 70)))
+                                .corner_radius(CornerRadius::same(10))
+                                .inner_margin(Margin::symmetric(10, 6))
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.import_path_buf)
+                                            .frame(Frame::NONE)
+                                            .desired_width(ui.available_width())
+                                            .text_color(TEXT_MAIN),
+                                    );
+                                });
+                            ui.add_space(8.0);
+                            ui.checkbox(&mut self.import_merge, "Gabungkan dengan data yang ada");
+                            ui.add_space(14.0);
+                            ui.horizontal(|ui| {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if glisse_button(
+                                        ui,
+                                        "modal_do_import_btn",
+                                        "Impor",
+                                        Vec2::new(82.0, 30.0),
+                                        GlisseVariant::Filled(ACCENT_BRASS),
+                                    )
+                                    .clicked()
+                                    {
+                                        let path = PathBuf::from(self.import_path_buf.trim());
+                                        match read_backup(&path) {
+                                            Ok(data) => {
+                                                if !data.profile_name.trim().is_empty() {
+                                                    self.profile_name =
+                                                        data.profile_name.trim().chars().take(48).collect();
+                                                }
+                                                if !data.taste_genres.is_empty() {
+                                                    self.taste_genres = data.taste_genres;
+                                                }
+                                                if let Some(q) = data.audio_quality {
+                                                    self.audio_quality = q;
+                                                }
+                                                if let Some(secs) = data.total_listen_secs {
+                                                    self.total_listen_secs = if self.import_merge {
+                                                        self.total_listen_secs.max(secs)
+                                                    } else {
+                                                        secs
+                                                    };
+                                                }
+                                                if let Some(plays) = data.total_plays {
+                                                    self.total_plays = if self.import_merge {
+                                                        self.total_plays.max(plays)
+                                                    } else {
+                                                        plays
+                                                    };
+                                                }
+                                                if let Some(map) = data.artist_plays {
+                                                    if self.import_merge {
+                                                        for (k, v) in map {
+                                                            let entry = self.artist_plays.entry(k).or_insert(0);
+                                                            *entry = (*entry).max(v);
+                                                        }
+                                                    } else {
+                                                        self.artist_plays = map;
+                                                    }
+                                                }
+                                                if let Some(rec) = data.recent_searches {
+                                                    for q in rec.into_iter().rev() {
+                                                        record_recent_search(&mut self.recent_searches, &q);
+                                                    }
+                                                }
+                                                if let Some(vol) = data.volume {
+                                                    if vol.is_finite() {
+                                                        self.volume = vol.clamp(0.0, 1.0);
+                                                        self.media.set_volume(self.volume);
+                                                    }
+                                                }
+                                                if let Some(ap) = data.autoplay {
+                                                    self.autoplay = ap;
+                                                }
+                                                self.onboarded = true;
+                                                self.save_prefs();
+                                                self.profile_modal = ProfileModal::None;
+                                                if self.view == ActiveView::Onboarding {
+                                                    self.load_home(ctx.clone());
+                                                }
+                                                self.show_toast("Data berhasil diimpor");
+                                            }
+                                            Err(detail) => {
+                                                self.profile_modal = ProfileModal::StatusError {
+                                                    title: "File tidak valid".to_string(),
+                                                    body: "Isi file .json tidak terbaca atau rusak. Pilih file ekspor dari Nada.".to_string(),
+                                                    detail,
+                                                };
+                                            }
+                                        }
+                                    }
+                                    ui.add_space(6.0);
+                                    if glisse_button(
+                                        ui,
+                                        "modal_cancel_import_btn",
+                                        "Batal",
+                                        Vec2::new(72.0, 30.0),
+                                        GlisseVariant::Glass,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.profile_modal = ProfileModal::None;
+                                    }
+                                });
+                            });
+                        }
+                        ProfileModal::StatusSuccess {
+                            eyebrow,
+                            title,
+                            body,
+                            path,
+                            bytes,
+                        } => {
+                            ui.label(RichText::new(eyebrow).monospace().size(9.5).color(STATUS_JADE));
+                            ui.label(RichText::new(title).strong().size(16.0).color(TEXT_MAIN));
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(body).size(12.0).color(TEXT_MUTED));
+                            ui.add_space(10.0);
+                            Frame::new()
+                                .fill(SURFACE_PANEL)
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::symmetric(10, 6))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(
+                                                    path.file_name()
+                                                        .and_then(|n| n.to_str())
+                                                        .unwrap_or("nada-backup-lokal.json"),
+                                                )
+                                                .monospace()
+                                                .size(11.0)
+                                                .color(TEXT_MAIN),
+                                            )
+                                            .truncate(),
+                                        );
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            let kb = ((bytes + 1023) / 1024).max(1);
+                                            ui.label(
+                                                RichText::new(format!("{kb} KB"))
+                                                    .monospace()
+                                                    .size(11.0)
+                                                    .color(STATUS_JADE),
+                                            );
+                                        });
+                                    });
+                                });
+                            ui.add_space(14.0);
+                            ui.horizontal(|ui| {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if glisse_button(
+                                        ui,
+                                        "modal_open_folder_btn",
+                                        "Buka Folder",
+                                        Vec2::new(102.0, 30.0),
+                                        GlisseVariant::Filled(ACCENT_BRASS),
+                                    )
+                                    .clicked()
+                                    {
+                                        open_containing_folder(&path);
+                                    }
+                                    ui.add_space(6.0);
+                                    if glisse_button(
+                                        ui,
+                                        "modal_close_ok_btn",
+                                        "Tutup",
+                                        Vec2::new(72.0, 30.0),
+                                        GlisseVariant::Glass,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.profile_modal = ProfileModal::None;
+                                    }
+                                });
+                            });
+                        }
+                        ProfileModal::StatusError {
+                            title,
+                            body,
+                            detail,
+                        } => {
+                            ui.label(RichText::new("GAGAL").monospace().size(9.5).color(GLASS_TERRACOTTA));
+                            ui.label(RichText::new(title).strong().size(16.0).color(TEXT_MAIN));
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(body).size(12.0).color(TEXT_MUTED));
+                            ui.add_space(8.0);
+                            Frame::new()
+                                .fill(Color32::from_rgba_unmultiplied(214, 90, 56, 30))
+                                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(214, 90, 56, 90)))
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::symmetric(10, 6))
+                                .show(ui, |ui| {
+                                    ui.label(RichText::new(detail).size(11.5).color(GLASS_TERRACOTTA));
+                                });
+                            ui.add_space(14.0);
+                            ui.horizontal(|ui| {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if glisse_button(
+                                        ui,
+                                        "modal_retry_import_btn",
+                                        "Pilih File Lain",
+                                        Vec2::new(112.0, 30.0),
+                                        GlisseVariant::Filled(GLASS_TERRACOTTA),
+                                    )
+                                    .clicked()
+                                    {
+                                        self.profile_modal = ProfileModal::Import;
+                                    }
+                                    ui.add_space(6.0);
+                                    if glisse_button(
+                                        ui,
+                                        "modal_close_err_btn",
+                                        "Batal",
+                                        Vec2::new(72.0, 30.0),
+                                        GlisseVariant::Glass,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.profile_modal = ProfileModal::None;
+                                    }
+                                });
+                            });
+                        }
+                    });
+                ui.painter()
+                    .set(bg_idx, paint_floating_glass(inner.response.rect, 16, 244));
+            });
+        true
     }
 
     fn render_section_placeholder(&self, ui: &mut Ui, eyebrow: &str, title: &str, desc: &str) {
@@ -4537,6 +5585,7 @@ impl NadaApp {
                     );
                     if in_detail {
                         let back_label = match self.nav_history.last().map(|n| &n.view) {
+                            Some(ActiveView::Onboarding) => "Kembali",
                             Some(ActiveView::Home) | None => "Kembali ke Beranda",
                             Some(ActiveView::Search) => "Kembali ke Pencarian",
                             Some(ActiveView::Library) => "Kembali ke Pustaka",
@@ -7063,7 +8112,27 @@ impl eframe::App for NadaApp {
 
         let queue_anim = self.render_queue_drawer(&ctx);
         let close_anim = self.render_close_dialog(&ctx);
+        let _modal_open = self.render_profile_modal(&ctx);
         let toast_anim = self.render_toast(&ctx);
+
+        // Accumulate real listening seconds while audio is actively playing
+        if snap.playing && !snap.loading {
+            let now = Instant::now();
+            if let Some(prev) = self.last_listen_tick {
+                let dt = now.saturating_duration_since(prev).as_secs();
+                if dt >= 1 {
+                    self.total_listen_secs = self.total_listen_secs.saturating_add(dt);
+                    self.last_listen_tick = Some(now);
+                    if self.total_listen_secs % 30 == 0 {
+                        self.prefs_dirty_at = Some(now);
+                    }
+                }
+            } else {
+                self.last_listen_tick = Some(now);
+            }
+        } else {
+            self.last_listen_tick = None;
+        }
         let view_anim = Instant::now().saturating_duration_since(self.view_anim_at) < Duration::from_millis(200);
         let back_anim = self.render_back_hero(&ctx);
         let hero_anim = self
@@ -7467,6 +8536,7 @@ mod tests {
             autoplay: true,
             video_quality: VideoQualityPref::P720,
             recent_searches: vec!["Hindia".to_string()],
+            ..UserPrefs::default()
         };
         std::fs::write(&path, serde_json::to_string(&prefs).unwrap()).unwrap();
         let loaded = load_prefs(&path);

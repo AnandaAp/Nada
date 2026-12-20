@@ -13,6 +13,7 @@ use egui::{
 };
 
 use crate::icons::{self, PackIcon};
+use crate::lyrics::{active_lyric_index, fetch_lyrics, LyricsData};
 use crate::media::{MediaEngine, MediaSnapshot, PlayRequest, StreamInput};
 use crate::profile::{
     containing_folder_url, default_backup_path, format_listen_duration, profile_initials,
@@ -834,6 +835,7 @@ enum ActiveView {
     Home,
     Search,
     Library,
+    Lyrics,
     Profile,
     Settings,
     Collection { title: String },
@@ -982,6 +984,10 @@ enum AsyncEvent {
     AutoAdvanceError(String),
     AutoplayFetched {
         res: Result<Vec<Track>, String>,
+    },
+    LyricsLoaded {
+        track_id: String,
+        res: Result<LyricsData, String>,
     },
 }
 
@@ -1172,6 +1178,13 @@ pub struct NadaApp {
     export_inc_settings: bool,
     import_path_buf: String,
     import_merge: bool,
+    // Synced lyrics state (Batch 3, LRCLIB)
+    lyrics_track_id: Option<String>,
+    lyrics_loading: bool,
+    lyrics_data: Option<LyricsData>,
+    lyrics_error: Option<String>,
+    lyrics_auto_scroll: bool,
+    lyrics_font_step: u8,
     fs_last_pointer_move: Instant,
     fs_last_pointer_pos: Option<Pos2>,
     fs_quality_menu_open: bool,
@@ -1486,6 +1499,12 @@ impl NadaApp {
             export_inc_settings: true,
             import_path_buf: default_backup_path().to_string_lossy().to_string(),
             import_merge: true,
+            lyrics_track_id: None,
+            lyrics_loading: false,
+            lyrics_data: None,
+            lyrics_error: None,
+            lyrics_auto_scroll: true,
+            lyrics_font_step: 1,
             fs_last_pointer_move: Instant::now(),
             fs_last_pointer_pos: None,
             fs_quality_menu_open: false,
@@ -2534,6 +2553,21 @@ impl NadaApp {
                         }
                     }
                 }
+                AsyncEvent::LyricsLoaded { track_id, res } => {
+                    if self.lyrics_track_id.as_deref() == Some(track_id.as_str()) {
+                        self.lyrics_loading = false;
+                        match res {
+                            Ok(data) => {
+                                self.lyrics_data = Some(data);
+                                self.lyrics_error = None;
+                            }
+                            Err(e) => {
+                                self.lyrics_data = None;
+                                self.lyrics_error = Some(e);
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -2783,6 +2817,7 @@ impl NadaApp {
                             Some(ActiveView::Home) | None => "Kembali ke Beranda",
                             Some(ActiveView::Search) => "Kembali ke Pencarian",
                             Some(ActiveView::Library) => "Kembali ke Pustaka",
+                            Some(ActiveView::Lyrics) => "Kembali ke Lirik",
                             Some(ActiveView::Profile) => "Kembali ke Profil",
                             Some(ActiveView::Settings) => "Kembali ke Pengaturan",
                             Some(ActiveView::Album { .. }) => "Kembali ke Album",
@@ -4142,6 +4177,27 @@ impl NadaApp {
                                 self.maybe_fetch_autoplay(&ctx);
                             }
                         }
+                        let lyr_var = if self.view == ActiveView::Lyrics {
+                            GlisseVariant::ActiveTint(ACCENT_BRASS)
+                        } else {
+                            GlisseVariant::Ghost
+                        };
+                        if glisse_icon_button(
+                            ui,
+                            "compact_lyrics_btn",
+                            IconKind::Lyrics,
+                            Vec2::new(28.0, 28.0),
+                            lyr_var,
+                        )
+                        .on_hover_text("Lirik")
+                        .clicked()
+                        {
+                            if self.view == ActiveView::Lyrics {
+                                self.view = ActiveView::Home;
+                            } else {
+                                self.open_lyrics_view(&ctx);
+                            }
+                        }
 
                         let mut vol_f64 = self.volume as f64;
                         if studio_slider(
@@ -4222,6 +4278,7 @@ impl NadaApp {
             ActiveView::Library => {
                 self.render_section_placeholder(ui, "PUSTAKA", "Pustaka Lokal", "Koleksi lagu disukai, playlist lokal, dan unduhan akan hadir di sini.");
             }
+            ActiveView::Lyrics => self.render_lyrics_view(ui, ctx),
             ActiveView::Profile => self.render_profile_view(ui, ctx),
             ActiveView::Settings => {
                 self.render_section_placeholder(ui, "PENGATURAN", "Pengaturan Audio & Aplikasi", "Equalizer 5-band, kualitas audio, dan pengelolaan unduhan luring.");
@@ -5155,6 +5212,263 @@ impl NadaApp {
         true
     }
 
+    fn open_lyrics_view(&mut self, ctx: &egui::Context) {
+        self.view = ActiveView::Lyrics;
+        self.header_collapsed = false;
+        self.view_anim_at = Instant::now();
+        self.ensure_lyrics_for_current(ctx, false);
+    }
+
+    fn ensure_lyrics_for_current(&mut self, ctx: &egui::Context, force: bool) {
+        let Some(track) = self.current_track().cloned() else {
+            self.lyrics_track_id = None;
+            self.lyrics_data = None;
+            self.lyrics_error = None;
+            self.lyrics_loading = false;
+            return;
+        };
+        if !force && self.lyrics_track_id.as_deref() == Some(track.id.as_str()) {
+            return;
+        }
+        self.lyrics_track_id = Some(track.id.clone());
+        self.lyrics_loading = true;
+        self.lyrics_data = None;
+        self.lyrics_error = None;
+        let client = self.cover_http.clone();
+        let tx = self.ev_tx.clone();
+        let ctx_cl = ctx.clone();
+        self.rt.spawn(async move {
+            let res = fetch_lyrics(&client, &track.name, &track.artist, track.duration).await;
+            let _ = tx.send(AsyncEvent::LyricsLoaded {
+                track_id: track.id,
+                res,
+            });
+            ctx_cl.request_repaint();
+        });
+    }
+
+    fn render_lyrics_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        self.ensure_lyrics_for_current(ctx, false);
+        let snap = self.media.snapshot();
+        let pos = self.seeking_val.unwrap_or(snap.position_secs);
+        let dur = self.effective_duration(&snap);
+
+        let cur_track = self.current_track().cloned();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("LIRIK TERSINKRON")
+                        .monospace()
+                        .size(10.0)
+                        .color(ACCENT_GOLD),
+                );
+                let title = cur_track
+                    .as_ref()
+                    .map(|t| format!("{} — {}", t.name, t.artist))
+                    .unwrap_or_else(|| "Belum ada lagu diputar".to_string());
+                ui.add(
+                    egui::Label::new(RichText::new(title).strong().size(17.5).color(TEXT_MAIN))
+                        .truncate(),
+                );
+                if let Some(data) = &self.lyrics_data {
+                    let meta = format!(
+                        "{} · {} · {} / {}",
+                        data.source,
+                        if data.synced { "Tersinkron" } else { "Teks polos" },
+                        format_time(pos),
+                        format_time(dur)
+                    );
+                    ui.label(RichText::new(meta).monospace().size(10.5).color(TEXT_DIMMED));
+                }
+            });
+        });
+
+        ui.add_space(8.0);
+        // Compact control bar: auto-scroll, font size, copy, Equalizer shortcut
+        let mut copy_plain: Option<String> = None;
+        let mut open_settings = false;
+        let mut retry_lyrics = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            let sync_var = if self.lyrics_auto_scroll {
+                GlisseVariant::ActiveTint(STATUS_JADE)
+            } else {
+                GlisseVariant::Glass
+            };
+            if glisse_button(
+                ui,
+                "lyr_autosync_btn",
+                if self.lyrics_auto_scroll {
+                    "Sinkron Otomatis"
+                } else {
+                    "Manual"
+                },
+                Vec2::new(118.0, 26.0),
+                sync_var,
+            )
+            .clicked()
+            {
+                self.lyrics_auto_scroll = !self.lyrics_auto_scroll;
+            }
+            let size_label = match self.lyrics_font_step {
+                0 => "Teks: Kecil",
+                2 => "Teks: Besar",
+                _ => "Teks: Sedang",
+            };
+            if glisse_button(
+                ui,
+                "lyr_size_btn",
+                size_label,
+                Vec2::new(98.0, 26.0),
+                GlisseVariant::Glass,
+            )
+            .clicked()
+            {
+                self.lyrics_font_step = (self.lyrics_font_step + 1) % 3;
+            }
+            if let Some(data) = &self.lyrics_data {
+                if glisse_button(
+                    ui,
+                    "lyr_copy_btn",
+                    "Salin Lirik",
+                    Vec2::new(84.0, 26.0),
+                    GlisseVariant::Glass,
+                )
+                .clicked()
+                {
+                    copy_plain = Some(data.plain.clone());
+                }
+            }
+            if glisse_icon_text_button(
+                ui,
+                "lyr_eq_btn",
+                IconKind::Settings,
+                "Equalizer",
+                Vec2::new(94.0, 26.0),
+                GlisseVariant::Glass,
+            )
+            .on_hover_text("Buka Pengaturan → Equalizer")
+            .clicked()
+            {
+                open_settings = true;
+            }
+        });
+
+        if let Some(text) = copy_plain {
+            ctx.copy_text(text);
+            self.show_toast("Lirik disalin");
+        }
+        if open_settings {
+            self.view = ActiveView::Settings;
+            return;
+        }
+
+        ui.add_space(10.0);
+
+        let body_sz = match self.lyrics_font_step {
+            0 => 13.5,
+            2 => 19.0,
+            _ => 16.0,
+        };
+        let active_sz = body_sz + 3.0;
+
+        Frame::new()
+            .fill(SURFACE_PANEL)
+            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
+            .corner_radius(CornerRadius::same(14))
+            .inner_margin(Margin::same(16))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                if cur_track.is_none() {
+                    ui.label(
+                        RichText::new("Putar lagu terlebih dahulu untuk melihat lirik.")
+                            .size(12.5)
+                            .color(TEXT_DIMMED),
+                    );
+                } else if self.lyrics_loading {
+                    ui.label(
+                        RichText::new("Mengambil lirik dari LRCLIB…")
+                            .size(12.5)
+                            .color(TEXT_MUTED),
+                    );
+                } else if let Some(err) = &self.lyrics_error {
+                    ui.label(RichText::new(err).size(12.5).color(TEXT_MUTED));
+                    ui.add_space(8.0);
+                    if glisse_button(
+                        ui,
+                        "lyr_retry_btn",
+                        "Coba Lagi",
+                        Vec2::new(88.0, 28.0),
+                        GlisseVariant::Glass,
+                    )
+                    .clicked()
+                    {
+                        retry_lyrics = true;
+                    }
+                } else if let Some(data) = &self.lyrics_data {
+                    let active_idx = if data.synced {
+                        active_lyric_index(&data.lines, pos)
+                    } else {
+                        None
+                    };
+                    if data.synced && snap.playing {
+                        ctx.request_repaint_after(Duration::from_millis(200));
+                    }
+                    let mut seek_to: Option<f64> = None;
+                    for (idx, line) in data.lines.iter().enumerate() {
+                        let text = if line.text.is_empty() { "♪" } else { line.text.as_str() };
+                        let is_active = active_idx == Some(idx);
+                        let is_past = active_idx.is_some_and(|a| idx < a);
+                        let (color, size) = if is_active {
+                            (ACCENT_GOLD, active_sz)
+                        } else if is_past {
+                            (TEXT_MUTED, body_sz)
+                        } else {
+                            (TEXT_DIMMED, body_sz)
+                        };
+                        let resp = ui
+                            .horizontal(|ui| {
+                                if let Some(ts) = line.time_secs {
+                                    ui.label(
+                                        RichText::new(format_time(ts))
+                                            .monospace()
+                                            .size(10.0)
+                                            .color(if is_active { ACCENT_GOLD } else { TEXT_DIMMED }),
+                                    );
+                                    ui.add_space(6.0);
+                                }
+                                let mut rt = RichText::new(text).size(size).color(color);
+                                if is_active {
+                                    rt = rt.strong();
+                                }
+                                ui.add(egui::Label::new(rt).wrap().sense(Sense::click()))
+                            })
+                            .inner;
+                        if line.time_secs.is_some() && resp.hovered() {
+                            ctx.set_cursor_icon(CursorIcon::PointingHand);
+                        }
+                        if is_active && self.lyrics_auto_scroll && snap.playing {
+                            resp.scroll_to_me(Some(Align::Center));
+                        }
+                        if resp.clicked() {
+                            if let Some(ts) = line.time_secs {
+                                seek_to = Some(ts);
+                            }
+                        }
+                        ui.add_space(if is_active { 8.0 } else { 5.0 });
+                    }
+                    if let Some(ts) = seek_to {
+                        self.media.seek(ts);
+                    }
+                }
+            });
+
+        if retry_lyrics {
+            self.ensure_lyrics_for_current(ctx, true);
+        }
+    }
+
     fn render_section_placeholder(&self, ui: &mut Ui, eyebrow: &str, title: &str, desc: &str) {
         ui.vertical(|ui| {
             ui.label(RichText::new(eyebrow).monospace().size(10.0).color(ACCENT_GOLD));
@@ -5591,6 +5905,7 @@ impl NadaApp {
                             Some(ActiveView::Home) | None => "Kembali ke Beranda",
                             Some(ActiveView::Search) => "Kembali ke Pencarian",
                             Some(ActiveView::Library) => "Kembali ke Pustaka",
+                            Some(ActiveView::Lyrics) => "Kembali ke Lirik",
                             Some(ActiveView::Profile) => "Kembali ke Profil",
                             Some(ActiveView::Settings) => "Kembali ke Pengaturan",
                             Some(ActiveView::Album { .. }) => "Kembali ke Album",
@@ -5886,6 +6201,21 @@ impl NadaApp {
                         .clicked()
                     {
                         self.queue_open = !self.queue_open;
+                    }
+                    let lyr_var = if self.view == ActiveView::Lyrics {
+                        GlisseVariant::ActiveTint(ACCENT_BRASS)
+                    } else {
+                        GlisseVariant::Ghost
+                    };
+                    if glisse_icon_button(ui, "exp_lyrics_btn", IconKind::Lyrics, Vec2::new(28.0, 28.0), lyr_var)
+                        .on_hover_text("Lirik")
+                        .clicked()
+                    {
+                        if self.view == ActiveView::Lyrics {
+                            self.view = ActiveView::Home;
+                        } else {
+                            self.open_lyrics_view(ctx);
+                        }
                     }
                     let mut vol = self.volume as f64;
                     if studio_slider(ui, "exp_vol_slider", &mut vol, 0.0..=1.0, 62.0, ACCENT_BRASS).changed() {

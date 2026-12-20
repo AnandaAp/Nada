@@ -6863,18 +6863,80 @@ impl NadaApp {
         }
     }
 
-    fn render_expanded_sidebar(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+    fn sidebar_nav_item(
+        ui: &mut Ui,
+        id_salt: impl std::hash::Hash,
+        icon: IconKind,
+        label: &str,
+        width: f32,
+        active: bool,
+    ) -> egui::Response {
+        let h = 34.0;
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, h), Sense::click());
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        let hover_t = ui
+            .ctx()
+            .animate_bool_with_time(ui.make_persistent_id(id_salt), resp.hovered(), 0.12);
+        let painter = ui.painter();
+        if active {
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(10),
+                Color32::from_rgba_unmultiplied(38, 39, 50, 230),
+            );
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(10),
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
+                StrokeKind::Inside,
+            );
+        } else if hover_t > 0.01 {
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(10),
+                Color32::from_rgba_unmultiplied(255, 255, 255, (14.0 * hover_t) as u8),
+            );
+        }
+        let icon_col = if active {
+            ACCENT_GOLD
+        } else if resp.hovered() {
+            TEXT_MAIN
+        } else {
+            TEXT_MUTED
+        };
+        let text_col = if active || resp.hovered() {
+            TEXT_MAIN
+        } else {
+            TEXT_MUTED
+        };
+        let icon_center = Pos2::new(rect.left() + 18.0, rect.center().y);
+        paint_icon(ui, painter, icon_center, 16.0, icon, icon_col);
+        painter.text(
+            Pos2::new(rect.left() + 36.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(13.0),
+            text_col,
+        );
+        resp
+    }
+
+    fn render_expanded_sidebar(&mut self, ui: &mut Ui, ctx: &egui::Context, min_h: f32) {
         let bg_idx = ui.painter().add(Shape::Noop);
         let inner = Frame::new()
             .fill(Color32::TRANSPARENT)
             .corner_radius(CornerRadius::same(16))
-            .inner_margin(Margin::symmetric(12, 12))
+            .inner_margin(Margin::symmetric(12, 14))
             .show(ui, |ui| {
+                ui.set_min_height((min_h - 28.0).max(120.0));
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        ui.label(RichText::new("nada").size(20.0).strong().color(TEXT_MAIN));
-                        ui.label(RichText::new(".").size(20.0).strong().color(ACCENT_GOLD));
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("nada").size(22.0).strong().color(TEXT_MAIN));
+                        ui.label(RichText::new(".").size(22.0).strong().color(ACCENT_GOLD));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if glisse_icon_button(
                                 ui,
@@ -6894,193 +6956,114 @@ impl NadaApp {
                         });
                     });
 
-                    ui.add_space(12.0);
+                    ui.add_space(16.0);
                     let w = ui.available_width();
-                    let home_var = if self.view == ActiveView::Home {
-                        GlisseVariant::ActiveTint(ACCENT_BRASS)
-                    } else {
-                        GlisseVariant::Ghost
-                    };
-                    if glisse_icon_text_button(
-                        ui,
-                        "sb_home_btn",
-                        IconKind::Home,
-                        "Beranda",
-                        Vec2::new(w, 32.0),
-                        home_var,
-                    )
-                    .clicked()
-                    {
+                    if Self::sidebar_nav_item(ui, "sb_home_btn", IconKind::Home, "Beranda", w, self.view == ActiveView::Home).clicked() {
                         self.load_home(ctx.clone());
                     }
-                    ui.add_space(4.0);
-                    let search_var = if self.view == ActiveView::Search {
-                        GlisseVariant::ActiveTint(ACCENT_BRASS)
-                    } else {
-                        GlisseVariant::Ghost
-                    };
-                    if glisse_icon_text_button(
-                        ui,
-                        "sb_search_btn",
-                        IconKind::Search,
-                        "Cari",
-                        Vec2::new(w, 32.0),
-                        search_var,
-                    )
-                    .clicked()
-                    {
+                    ui.add_space(2.0);
+                    if Self::sidebar_nav_item(ui, "sb_search_btn", IconKind::Search, "Cari", w, self.view == ActiveView::Search).clicked() {
                         self.view = ActiveView::Search;
                     }
-                    ui.add_space(4.0);
-                    let lib_var = if self.view == ActiveView::Library {
-                        GlisseVariant::ActiveTint(ACCENT_BRASS)
-                    } else {
-                        GlisseVariant::Ghost
-                    };
-                    if glisse_icon_text_button(
-                        ui,
-                        "sb_library_btn",
-                        IconKind::Library,
-                        "Pustaka",
-                        Vec2::new(w, 32.0),
-                        lib_var,
-                    )
-                    .clicked()
-                    {
+                    ui.add_space(2.0);
+                    if Self::sidebar_nav_item(ui, "sb_library_btn", IconKind::Library, "Pustaka", w, self.view == ActiveView::Library).clicked() {
                         self.view = ActiveView::Library;
                     }
-                    ui.add_space(4.0);
-                    let q_var = if self.queue_open {
-                        GlisseVariant::ActiveTint(ACCENT_BRASS)
-                    } else {
-                        GlisseVariant::Ghost
-                    };
-                    if glisse_icon_text_button(
-                        ui,
-                        "sb_queue_btn",
-                        IconKind::Queue,
-                        "Antrean",
-                        Vec2::new(w, 32.0),
-                        q_var,
-                    )
-                    .clicked()
-                    {
+                    ui.add_space(2.0);
+                    if Self::sidebar_nav_item(ui, "sb_queue_btn", IconKind::Queue, "Antrean", w, self.queue_open).clicked() {
                         self.queue_open = !self.queue_open;
                     }
-                    ui.add_space(4.0);
-                    let prof_var = if self.view == ActiveView::Profile {
-                        GlisseVariant::ActiveTint(ACCENT_BRASS)
-                    } else {
-                        GlisseVariant::Ghost
-                    };
-                    if glisse_icon_text_button(
-                        ui,
-                        "sb_profile_btn",
-                        IconKind::Profile,
-                        "Profil",
-                        Vec2::new(w, 32.0),
-                        prof_var,
-                    )
-                    .clicked()
-                    {
+                    ui.add_space(2.0);
+                    if Self::sidebar_nav_item(ui, "sb_profile_btn", IconKind::Profile, "Profil", w, self.view == ActiveView::Profile).clicked() {
                         self.view = ActiveView::Profile;
                     }
-                    ui.add_space(4.0);
-                    let set_var = if self.view == ActiveView::Settings {
-                        GlisseVariant::ActiveTint(ACCENT_BRASS)
-                    } else {
-                        GlisseVariant::Ghost
-                    };
-                    if glisse_icon_text_button(
-                        ui,
-                        "sb_settings_btn",
-                        IconKind::Settings,
-                        "Pengaturan",
-                        Vec2::new(w, 32.0),
-                        set_var,
-                    )
-                    .clicked()
-                    {
+                    ui.add_space(2.0);
+                    if Self::sidebar_nav_item(ui, "sb_settings_btn", IconKind::Settings, "Pengaturan", w, self.view == ActiveView::Settings).clicked() {
                         self.view = ActiveView::Settings;
                     }
 
                     ui.add_space(14.0);
-                    ui.label(
-                        RichText::new("PLAYLIST")
-                            .size(10.5)
-                            .strong()
-                            .color(TEXT_DIMMED),
-                    );
+                    ui.separator();
+                    ui.add_space(10.0);
+
+                    // User-created local playlists header + Create (+) button
+                    ui.horizontal(|ui| {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("PLAYLIST")
+                                .size(10.5)
+                                .strong()
+                                .color(TEXT_DIMMED),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if glisse_icon_button(
+                                ui,
+                                "sb_add_pl_btn",
+                                IconKind::AddPlaylist,
+                                Vec2::new(24.0, 24.0),
+                                GlisseVariant::Ghost,
+                            )
+                            .on_hover_text("Buat Playlist Baru")
+                            .clicked()
+                            {
+                                self.new_pl_name.clear();
+                                self.new_pl_desc.clear();
+                                self.playlist_modal = PlaylistModal::Create;
+                            }
+                        });
+                    });
                     ui.add_space(6.0);
 
-                    let playlists: Vec<HomeItem> = self
-                        .shelves
-                        .iter()
-                        .find(|s| s.key == "community")
-                        .map(|s| s.items.iter().take(8).cloned().collect())
-                        .unwrap_or_default();
                     let mut open_local_pl: Option<String> = None;
-                    let mut open_pl: Option<HomeItem> = None;
                     let local_pls = self.library.playlists.clone();
-                    let scroll_h = (ui.available_height() - 40.0).max(60.0);
+                    let scroll_h = (ui.available_height() - 44.0).max(48.0);
                     egui::ScrollArea::vertical()
                         .id_salt("sb_playlists_scroll")
                         .max_height(scroll_h)
                         .show(ui, |ui| {
-                            for lpl in &local_pls {
-                                let resp = ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&lpl.name).size(12.0).color(STATUS_JADE),
-                                    )
-                                    .truncate()
-                                    .sense(Sense::click()),
-                                );
-                                if resp.hovered() {
-                                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                                }
-                                if resp.clicked() {
-                                    open_local_pl = Some(lpl.id.clone());
-                                }
+                            if local_pls.is_empty() {
                                 ui.add_space(4.0);
-                            }
-                            if playlists.is_empty() && local_pls.is_empty() {
-                                ui.label(
-                                    RichText::new("Memuat playlist…")
-                                        .size(11.5)
-                                        .color(TEXT_DIMMED),
-                                );
-                            }
-                            for item in &playlists {
-                                let resp = ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&item.name).size(12.0).color(TEXT_MUTED),
+                                Frame::new()
+                                    .inner_margin(Margin::symmetric(6, 4))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new("Belum ada playlist.")
+                                                .size(11.5)
+                                                .color(TEXT_DIMMED),
+                                        );
+                                    });
+                            } else {
+                                for lpl in &local_pls {
+                                    let active = matches!(&self.view, ActiveView::LocalPlaylist { id } if id == &lpl.id);
+                                    if Self::sidebar_nav_item(
+                                        ui,
+                                        ("sb_local_pl", &lpl.id),
+                                        IconKind::Queue,
+                                        &lpl.name,
+                                        ui.available_width(),
+                                        active,
                                     )
-                                    .truncate()
-                                    .sense(Sense::click()),
-                                );
-                                if resp.hovered() {
-                                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                    .clicked()
+                                    {
+                                        open_local_pl = Some(lpl.id.clone());
+                                    }
+                                    ui.add_space(2.0);
                                 }
-                                if resp.clicked() {
-                                    open_pl = Some(item.clone());
-                                }
-                                ui.add_space(4.0);
                             }
                         });
                     if let Some(id) = open_local_pl {
                         self.view = ActiveView::LocalPlaylist { id };
                     }
-                    if let Some(pl) = open_pl {
-                        self.open_collection(&pl, None, ctx.clone());
-                    }
 
-                    ui.add_space(6.0);
+                    // Push Mini-Player toggle cleanly to bottom of sidebar
+                    let spacer = (ui.available_height() - 34.0).max(6.0);
+                    ui.add_space(spacer);
                     if glisse_icon_text_button(
                         ui,
                         "sb_mini_footer_btn",
                         IconKind::Collapse,
                         "Mini-Player",
-                        Vec2::new(w, 30.0),
+                        Vec2::new(w, 32.0),
                         GlisseVariant::Glass,
                     )
                     .on_hover_text("Kembali ke Mini-Player (430×640)")
@@ -7092,7 +7075,7 @@ impl NadaApp {
                 });
             });
         ui.painter()
-            .set(bg_idx, paint_floating_glass(inner.response.rect, 16, 232));
+            .set(bg_idx, paint_floating_glass(inner.response.rect, 16, 206));
     }
 
     fn render_expanded_topbar(&mut self, ui: &mut Ui, ctx: &egui::Context) {
@@ -7102,82 +7085,74 @@ impl NadaApp {
             .corner_radius(CornerRadius::same(16))
             .inner_margin(Margin::symmetric(12, 8))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let in_detail = matches!(
-                        self.view,
-                        ActiveView::Collection { .. }
-                            | ActiveView::Album { .. }
-                            | ActiveView::Artist { .. }
-                    );
-                    if in_detail {
-                        let back_label = match self.nav_history.last().map(|n| &n.view) {
-                            Some(ActiveView::Onboarding) => "Kembali",
-                            Some(ActiveView::Home) | None => "Kembali ke Beranda",
-                            Some(ActiveView::Search) => "Kembali ke Pencarian",
-                            Some(ActiveView::Library) => "Kembali ke Pustaka",
-                            Some(ActiveView::LikedTracks) => "Kembali ke Lagu Disukai",
-                            Some(ActiveView::LocalPlaylist { .. }) => "Kembali ke Playlist",
-                            Some(ActiveView::Lyrics) => "Kembali ke Lirik",
-                            Some(ActiveView::Profile) => "Kembali ke Profil",
-                            Some(ActiveView::Settings) => "Kembali ke Pengaturan",
-                            Some(ActiveView::Offline) => "Kembali ke Unduhan",
-                            Some(ActiveView::Album { .. }) => "Kembali ke Album",
-                            Some(ActiveView::Artist { .. }) => "Kembali ke Artis",
-                            Some(ActiveView::Collection { .. }) => "Kembali ke Koleksi",
-                        };
-                        let back_w = back_label.chars().count() as f32 * 6.4 + 48.0;
-                        if glisse_icon_text_button(
+                let total_w = ui.available_width();
+                let in_detail = matches!(
+                    self.view,
+                    ActiveView::Collection { .. }
+                        | ActiveView::Album { .. }
+                        | ActiveView::Artist { .. }
+                        | ActiveView::LocalPlaylist { .. }
+                        | ActiveView::LikedTracks
+                );
+                let row_h = 32.0;
+                let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_w, row_h), Sense::hover());
+
+                // Left zone: Back button (active in detail, dimmed at root to match Stitch)
+                let left_w = 34.0;
+                let left_rect = Rect::from_min_size(row_rect.min, Vec2::new(left_w, row_h));
+                let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect));
+                left_ui.horizontal_centered(|ui| {
+                    let can_back = in_detail || !self.nav_history.is_empty();
+                    let back_resp = ui.add_enabled_ui(can_back, |ui| {
+                        glisse_icon_button(
                             ui,
                             "exp_back_btn",
                             IconKind::Back,
-                            back_label,
-                            Vec2::new(back_w, 30.0),
+                            Vec2::new(28.0, 28.0),
                             GlisseVariant::Glass,
                         )
-                        .clicked()
-                        {
+                    }).inner;
+                    if back_resp.on_hover_text("Kembali").clicked() && can_back {
+                        if in_detail {
                             self.go_back(ctx);
+                        } else if let Some(prev) = self.nav_history.pop() {
+                            self.view = prev.view;
+                        }
+                    }
+                });
+
+                // Right zone: 4-tab capsule + Refresh button tightly paired
+                let right_w = 258.0;
+                let right_rect = Rect::from_min_max(
+                    Pos2::new(row_rect.max.x - right_w, row_rect.top()),
+                    row_rect.max,
+                );
+                let mut right_ui = ui.new_child(egui::UiBuilder::new().max_rect(right_rect));
+                right_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if glisse_icon_button(
+                        ui,
+                        "exp_refresh_btn",
+                        IconKind::Refresh,
+                        Vec2::new(28.0, 28.0),
+                        GlisseVariant::Glass,
+                    )
+                    .on_hover_text("Muat ulang")
+                    .clicked()
+                    {
+                        if in_detail {
+                            self.reload_detail(ctx);
+                        } else if self.view == ActiveView::Search
+                            && !self.search_query.trim().is_empty()
+                        {
+                            self.trigger_search(ctx.clone());
+                        } else {
+                            self.load_home(ctx.clone());
                         }
                     }
 
-                    // Search pill
-                    let search_w = (ui.available_width() - 296.0).clamp(160.0, 360.0);
                     Frame::new()
-                        .fill(SURFACE_PANEL)
-                        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20)))
-                        .corner_radius(CornerRadius::same(16))
-                        .inner_margin(Margin::symmetric(10, 4))
-                        .show(ui, |ui| {
-                            ui.set_width(search_w);
-                            ui.horizontal(|ui| {
-                                let edit_w = (ui.available_width() - 28.0).max(80.0);
-                                let edit = egui::TextEdit::singleline(&mut self.search_query)
-                                    .hint_text("Cari lagu, artis, album, atau video…")
-                                    .frame(Frame::NONE)
-                                    .desired_width(edit_w)
-                                    .text_color(TEXT_MAIN);
-                                let resp = ui.add(edit);
-                                if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                                    self.trigger_search(ctx.clone());
-                                }
-                                if glisse_icon_button(
-                                    ui,
-                                    "exp_search_btn",
-                                    IconKind::Search,
-                                    Vec2::new(24.0, 24.0),
-                                    GlisseVariant::Ghost,
-                                )
-                                .clicked()
-                                {
-                                    self.trigger_search(ctx.clone());
-                                }
-                            });
-                        });
-
-                    // 4-tab capsule
-                    Frame::new()
-                        .fill(SURFACE_PANEL)
+                        .fill(Color32::from_rgba_unmultiplied(24, 24, 32, 210))
                         .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
                         .corner_radius(CornerRadius::same(16))
                         .inner_margin(Margin::same(3))
@@ -7233,33 +7208,55 @@ impl NadaApp {
                                 );
                             });
                         });
+                });
 
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if glisse_icon_button(
-                            ui,
-                            "exp_refresh_btn",
-                            IconKind::Refresh,
-                            Vec2::new(28.0, 28.0),
-                            GlisseVariant::Ghost,
-                        )
-                        .on_hover_text("Muat ulang")
-                        .clicked()
-                        {
-                            if in_detail {
-                                self.reload_detail(ctx);
-                            } else if self.view == ActiveView::Search
-                                && !self.search_query.trim().is_empty()
-                            {
-                                self.trigger_search(ctx.clone());
-                            } else {
-                                self.load_home(ctx.clone());
-                            }
-                        }
-                    });
+                // Center zone: flexible Search Pill filling gap cleanly (max 440px)
+                let mid_avail = (total_w - left_w - right_w - 24.0).max(160.0);
+                let search_w = mid_avail.min(440.0);
+                let mid_x = (left_rect.right() + 12.0 + (mid_avail - search_w) * 0.5).max(left_rect.right() + 8.0);
+                let mid_rect = Rect::from_min_size(Pos2::new(mid_x, row_rect.top()), Vec2::new(search_w, row_h));
+                let mut mid_ui = ui.new_child(egui::UiBuilder::new().max_rect(mid_rect));
+                mid_ui.horizontal_centered(|ui| {
+                    Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(24, 24, 32, 200))
+                        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22)))
+                        .corner_radius(CornerRadius::same(16))
+                        .inner_margin(Margin::symmetric(10, 4))
+                        .show(ui, |ui| {
+                            ui.set_width((search_w - 20.0).max(120.0));
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                let (ic_r, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                                paint_icon(ui, ui.painter(), ic_r.center(), 14.0, IconKind::Search, TEXT_MUTED);
+                                let clear_w = if self.search_query.is_empty() { 0.0 } else { 24.0 };
+                                let edit_w = (ui.available_width() - clear_w - 4.0).max(60.0);
+                                let edit = egui::TextEdit::singleline(&mut self.search_query)
+                                    .hint_text("Cari lagu, artis, album, atau video…")
+                                    .frame(Frame::NONE)
+                                    .desired_width(edit_w)
+                                    .text_color(TEXT_MAIN);
+                                let resp = ui.add(edit);
+                                if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                                    self.trigger_search(ctx.clone());
+                                }
+                                if !self.search_query.is_empty()
+                                    && glisse_icon_button(
+                                        ui,
+                                        "exp_search_clear_btn",
+                                        IconKind::Clear,
+                                        Vec2::new(22.0, 22.0),
+                                        GlisseVariant::Ghost,
+                                    )
+                                    .clicked()
+                                {
+                                    self.search_query.clear();
+                                }
+                            });
+                        });
                 });
             });
         ui.painter()
-            .set(bg_idx, paint_floating_glass(inner.response.rect, 16, 232));
+            .set(bg_idx, paint_floating_glass(inner.response.rect, 16, 178));
     }
 
     fn render_expanded_player_bar(
@@ -7481,7 +7478,7 @@ impl NadaApp {
                 });
             });
         ui.painter()
-            .set(bg_idx, paint_floating_glass(inner.response.rect, 16, 238));
+            .set(bg_idx, paint_floating_glass(inner.response.rect, 16, 174));
     }
 
     fn render_main_body(&mut self, ui: &mut Ui) {
@@ -9409,10 +9406,13 @@ impl eframe::App for NadaApp {
         let mut dock_layer = None;
 
         if expanded {
+            let sb_w = 228.0;
+            let gap = 10.0;
+            let top_pad = 32.0;
             egui::CentralPanel::default()
                 .frame(
                     Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(17, 17, 16, 240))
+                        .fill(Color32::from_rgba_unmultiplied(17, 17, 16, 232))
                         .corner_radius(CornerRadius::same(12))
                         .stroke(Stroke::new(
                             1.0,
@@ -9421,49 +9421,41 @@ impl eframe::App for NadaApp {
                         .inner_margin(Margin {
                             left: 10,
                             right: 10,
-                            top: 32,
+                            top: top_pad as i8,
                             bottom: 10,
                         }),
                 )
                 .show(ui, |ui| {
                     let avail = ui.available_size();
-                    let bar_h = 78.0;
-                    let body_h = (avail.y - bar_h - 10.0).max(160.0);
+                    let main_w = (avail.x - sb_w - gap).max(260.0);
 
+                    // Full-height scrolling content sits UNDER the floating glass topbar & player bar
                     ui.allocate_ui_with_layout(
-                        Vec2::new(avail.x, body_h),
+                        avail,
                         Layout::left_to_right(Align::Min),
                         |ui| {
-                            ui.spacing_mut().item_spacing.x = 10.0;
-                            let sb_w = 212.0;
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(sb_w, body_h),
-                                Layout::top_down(Align::Min),
-                                |ui| {
-                                    ui.set_width(sb_w);
-                                    ui.set_min_height(body_h);
-                                    self.render_expanded_sidebar(ui, &ctx);
-                                },
-                            );
+                            ui.spacing_mut().item_spacing.x = gap;
+                            // Leave exact space for the sidebar (drawn above)
+                            ui.allocate_exact_size(Vec2::new(sb_w, avail.y), Sense::hover());
 
-                            let main_w = (avail.x - sb_w - 10.0).max(260.0);
                             ui.allocate_ui_with_layout(
-                                Vec2::new(main_w, body_h),
+                                Vec2::new(main_w, avail.y),
                                 Layout::top_down(Align::Min),
                                 |ui| {
-                                    ui.spacing_mut().item_spacing.y = 10.0;
-                                    self.render_expanded_topbar(ui, &ctx);
-                                    if video_ease > 0.005 {
-                                        let stage_w = (main_w - 16.0).min(680.0);
-                                        ui.vertical_centered(|ui| {
-                                            ui.set_width(stage_w);
-                                            self.render_video_stage(ui, video_ease, snap.loading);
-                                        });
-                                    }
                                     egui::ScrollArea::vertical()
                                         .id_salt("exp_main_scroll")
                                         .auto_shrink([false, false])
                                         .show(ui, |ui| {
+                                            // Clearance for floating topbar
+                                            ui.add_space(60.0);
+                                            if video_ease > 0.005 {
+                                                let stage_w = (main_w - 16.0).min(680.0);
+                                                ui.vertical_centered(|ui| {
+                                                    ui.set_width(stage_w);
+                                                    self.render_video_stage(ui, video_ease, snap.loading);
+                                                });
+                                                ui.add_space(12.0);
+                                            }
                                             if let Some(st) = &self.status_text {
                                                 ui.label(
                                                     RichText::new(st)
@@ -9475,16 +9467,48 @@ impl eframe::App for NadaApp {
                                             Frame::new()
                                                 .inner_margin(Margin::symmetric(6, 4))
                                                 .show(ui, |ui| self.render_active_view(ui, &ctx));
-                                            ui.add_space(20.0);
+                                            // Clearance so bottom items scroll past translucent player bar
+                                            ui.add_space(104.0);
                                         });
                                 },
                             );
                         },
                     );
+                });
 
-                    ui.add_space(10.0);
+            // Floating translucent glass Sidebar (full height minus player bar)
+            let sb_h = (screen.height() - top_pad - 10.0 - 88.0).max(200.0);
+            egui::Area::new(Id::unique("exp_floating_sidebar"))
+                .order(Order::Middle)
+                .fixed_pos(Pos2::new(screen.left() + 10.0, screen.top() + top_pad))
+                .show(&ctx, |ui| {
+                    ui.set_width(sb_w);
+                    self.render_expanded_sidebar(ui, &ctx, sb_h);
+                });
+
+            // Floating translucent glass Topbar spanning main area
+            let bar_x = screen.left() + 10.0 + sb_w + gap;
+            let topbar_w = (screen.width() - 20.0 - sb_w - gap).max(260.0);
+            let tb_area = egui::Area::new(Id::unique("exp_floating_topbar"))
+                .order(Order::Middle)
+                .fixed_pos(Pos2::new(bar_x, screen.top() + top_pad))
+                .show(&ctx, |ui| {
+                    ui.set_width(topbar_w);
+                    self.render_expanded_topbar(ui, &ctx);
+                });
+            header_layer = Some(tb_area.response.layer_id);
+
+            // Floating translucent glass Bottom Now Playing bar spanning full width
+            let dock_w = (screen.width() - 20.0).max(260.0);
+            let dock_area = egui::Area::new(Id::unique("exp_floating_player_bar"))
+                .order(Order::Middle)
+                .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -10.0))
+                .constrain_to(screen)
+                .show(&ctx, |ui| {
+                    ui.set_width(dock_w);
                     self.render_expanded_player_bar(ui, &snap, &ctx);
                 });
+            dock_layer = Some(dock_area.response.layer_id);
         } else {
             egui::CentralPanel::default()
                 .frame(

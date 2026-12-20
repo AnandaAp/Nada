@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nada 2.0 â€” Buat Playlist Baru</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <style>
+    .glisse-glass {
+      background: linear-gradient(180deg, rgba(32, 34, 48, 0.72) 0%, rgba(16, 17, 26, 0.68) 100%);
+      backdrop-filter: blur(26px) saturate(180%);
+      -webkit-backdrop-filter: blur(26px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.06), 0 24px 60px rgba(0, 0, 0, 0.75);
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-bg-studio text-text-main font-body antialiased selection:bg-accent-brass selection:text-on-accent-brass">
+  <div class="min-h-screen w-full flex flex-col bg-bg-studio relative">
+    <!-- Dimmed Background App Shell (Pustaka) -->
+    <div class="flex flex-1 min-h-0 opacity-35 pointer-events-none select-none">
+      <aside class="w-60 shrink-0 bg-surface-panel border-r border-border-subtle flex flex-col justify-between p-gutter-lg min-h-screen pb-28">
+        <div class="flex flex-col gap-gutter-xl">
+          <div class="flex items-center justify-between">
+            <span class="font-display text-headline-lg tracking-tight flex items-baseline">
+              <span class="text-text-main">nada</span><span class="text-accent-gold">.</span>
+            </span>
+          </div>
+          <nav class="flex flex-col gap-gutter-xs">
+            <div class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted">
+              <span class="font-label text-label-lg">Beranda</span>
+            </div>
+            <div class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted">
+              <span class="font-label text-label-lg">Cari</span>
+            </div>
+            <div class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT bg-surface-card text-text-main border border-border-subtle">
+              <span class="font-label text-label-lg">Pustaka</span>
+            </div>
+            <div class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted">
+              <span class="font-label text-label-lg">Antrean</span>
+            </div>
+          </nav>
+        </div>
+      </aside>
+
+      <div class="flex-1 min-w-0 flex flex-col p-page-margin gap-gutter-xl">
+        <div class="flex flex-col gap-gutter-xs">
+          <span class="font-label text-label-md text-accent-gold tracking-widest uppercase">KOLEKSI SAYA</span>
+          <h2 class="font-display text-display-lg text-text-main">Pustaka</h2>
+        </div>
+        <div class="grid grid-cols-4 gap-gutter-lg">
+          <div class="rounded-xl bg-surface-card border border-border-subtle p-gutter-md h-48"></div>
+          <div class="rounded-xl bg-surface-card border border-border-subtle p-gutter-md h-48"></div>
+          <div class="rounded-xl bg-surface-card border border-border-subtle p-gutter-md h-48"></div>
+          <div class="rounded-xl bg-surface-card border border-border-subtle p-gutter-md h-48"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal Backdrop & Centered Glisse Liquid Glass Dialog -->
+    <div class="fixed inset-0 z-40 bg-bg-studio/65 backdrop-blur-sm flex items-center justify-center p-gutter-xl">
+      <div role="dialog" aria-modal="true" aria-labelledby="modal-title" class="glisse-glass w-full max-w-xl rounded-xl p-gutter-xl flex flex-col gap-gutter-lg">
+        <!-- Modal Header -->
+        <div class="flex items-center justify-between pb-gutter-sm border-b border-border-subtle">
+          <div class="flex flex-col gap-0.5">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-accent-gold uppercase tracking-widest">PUSTAKA NADA</span>
+            <h1 id="modal-title" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-text-main">Buat Playlist Baru</h1>
+          </div>
+          <button type="button" aria-label="Tutup modal" class="w-8 h-8 rounded-full bg-surface-card hover:bg-card-hover border border-border-subtle text-text-muted hover:text-text-main flex items-center justify-center transition-colors">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="6" y1="6" x2="18" y2="18" />
+              <line x1="18" y1="6" x2="6" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Cover Art Picker + Metadata Form -->
+        <div class="flex items-start gap-gutter-lg">
+          <!-- Cover Art Preview -->
+          <div class="flex flex-col items-center gap-gutter-sm shrink-0">
+            <div class="relative w-32 h-32 rounded-xl overflow-hidden border border-border-glass bg-surface-panel group">
+              <img src="../../images/playlist_senja_cover.jpg" alt="Sampul Playlist" class="w-full h-full object-cover">
+              <button type="button" class="absolute inset-0 bg-bg-studio/60 flex flex-col items-center justify-center gap-1 text-text-main hover:bg-bg-studio/75 transition-colors">
+                <svg class="w-5 h-5 text-accent-gold" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="17 8 12 3 7 8" />
+                  <line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm">Ganti Sampul</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Name & Description Inputs -->
+          <div class="flex-1 flex flex-col gap-gutter-md min-w-0">
+            <label class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-text-main">Nama Playlist</span>
+              <input
+                type="text"
+                value="Malam di Kemang"
+                placeholder="Contoh: Senja di Jakarta"
+                class="w-full rounded-lg bg-surface-panel border border-accent-gold px-gutter-md py-gutter-sm text-body-md text-text-main placeholder:text-text-dimmed focus:ring-0 focus:outline-none"
+              >
+            </label>
+
+            <label class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">Deskripsi <span class="text-text-dimmed">(opsional)</span></span>
+              <textarea
+                rows="2"
+                placeholder="Ceritakan suasana atau tema playlist iniâ€¦"
+                class="w-full rounded-lg bg-surface-panel border border-border-subtle focus:border-accent-gold px-gutter-md py-gutter-sm text-body-sm text-text-main placeholder:text-text-dimmed focus:ring-0 focus:outline-none resize-none"
+              >Lagu-lagu hangat dan ritme santai untuk perjalanan malam.</textarea>
+            </label>
+          </div>
+        </div>
+
+        <!-- Visibility Toggle -->
+        <div class="flex items-center justify-between gap-gutter-md px-gutter-md py-gutter-sm rounded-xl bg-surface-panel border border-border-subtle">
+          <div class="flex flex-col gap-0.5">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-text-main">Playlist Publik</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted">Izinkan pendengar lain menemukan playlist ini di profil Anda</span>
+          </div>
+          <button
+            data-component-id="toggle-switch"
+            data-component-type="toggle"
+            data-component-variant="default"
+            type="button"
+            role="switch"
+            aria-checked="true"
+            aria-label="Aktifkan Playlist Publik"
+            class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-accent-brass transition-colors"
+          >
+            <span class="inline-block h-4 w-4 translate-x-6 rounded-full bg-on-accent-brass shadow-sm transition-transform"></span>
+          </button>
+        </div>
+
+        <!-- Quick Add Tracks -->
+        <div class="flex flex-col gap-gutter-sm">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">Tambahkan Lagu Cepat</span>
+          <div class="rounded-xl bg-surface-panel border border-border-subtle divide-y divide-border-subtle overflow-hidden">
+            <div class="flex items-center justify-between gap-gutter-md px-gutter-md py-gutter-xs">
+              <div class="flex items-center gap-gutter-sm min-w-0">
+                <img src="../../images/album_hindia_lagipula.jpg" alt="Evaluasi" class="w-9 h-9 rounded-md object-cover shrink-0">
+                <div class="flex flex-col min-w-0">
+                  <span class="font-label text-label-md text-text-main truncate">Evaluasi</span>
+                  <span class="font-body text-body-sm text-text-muted truncate">Hindia</span>
+                </div>
+              </div>
+              <button type="button" aria-label="Sudah ditambahkan" class="w-7 h-7 rounded-full bg-accent-brass text-on-accent-brass flex items-center justify-center shrink-0">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              </button>
+            </div>
+
+            <div class="flex items-center justify-between gap-gutter-md px-gutter-md py-gutter-xs">
+              <div class="flex items-center gap-gutter-sm min-w-0">
+                <img src="../../images/album_nadin_selamat.jpg" alt="Bertaut" class="w-9 h-9 rounded-md object-cover shrink-0">
+                <div class="flex flex-col min-w-0">
+                  <span class="font-label text-label-md text-text-main truncate">Bertaut</span>
+                  <span class="font-body text-body-sm text-text-muted truncate">Nadin Amizah</span>
+                </div>
+              </div>
+              <button type="button" aria-label="Tambahkan Bertaut" class="w-7 h-7 rounded-full bg-surface-card hover:bg-card-hover border border-border-subtle text-text-muted hover:text-text-main flex items-center justify-center shrink-0">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+              </button>
+            </div>
+
+            <div class="flex items-center justify-between gap-gutter-md px-gutter-md py-gutter-xs">
+              <div class="flex items-center gap-gutter-sm min-w-0">
+                <img src="../../images/album_tulus_manusia.jpg" alt="Hati-Hati di Jalan" class="w-9 h-9 rounded-md object-cover shrink-0">
+                <div class="flex flex-col min-w-0">
+                  <span class="font-label text-label-md text-text-main truncate">Hati-Hati di Jalan</span>
+                  <span class="font-body text-body-sm text-text-muted truncate">Tulus</span>
+                </div>
+              </div>
+              <button type="button" aria-label="Tambahkan Hati-Hati di Jalan" class="w-7 h-7 rounded-full bg-surface-card hover:bg-card-hover border border-border-subtle text-text-muted hover:text-text-main flex items-center justify-center shrink-0">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Modal Footer Actions -->
+        <div class="flex items-center justify-end gap-gutter-md pt-gutter-sm border-t border-border-subtle">
+          <button type="button" class="px-gutter-lg py-gutter-sm rounded-full bg-surface-card hover:bg-card-hover border border-border-subtle text-text-main font-label text-label-lg transition-colors">
+            Batal
+          </button>
+          <button type="button" class="inline-flex items-center gap-gutter-sm px-gutter-xl py-gutter-sm rounded-full bg-accent-brass text-on-accent-brass hover:bg-accent-gold font-label text-label-lg transition-colors">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            <span>Buat Playlist</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

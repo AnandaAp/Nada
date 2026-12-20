@@ -13,6 +13,7 @@ use egui::{
 };
 
 use crate::icons::{self, PackIcon};
+use crate::library::{load_library, save_library, LocalLibrary};
 use crate::lyrics::{active_lyric_index, fetch_lyrics, LyricsData};
 use crate::media::{MediaEngine, MediaSnapshot, PlayRequest, StreamInput};
 use crate::profile::{
@@ -835,6 +836,8 @@ enum ActiveView {
     Home,
     Search,
     Library,
+    LikedTracks,
+    LocalPlaylist { id: String },
     Lyrics,
     Profile,
     Settings,
@@ -861,6 +864,14 @@ enum ProfileModal {
         body: String,
         detail: String,
     },
+}
+
+#[derive(Clone)]
+enum PlaylistModal {
+    None,
+    Create,
+    AddTrack { track: Track },
+    Status { ok: bool, title: String, body: String },
 }
 
 #[derive(Clone)]
@@ -1185,6 +1196,12 @@ pub struct NadaApp {
     lyrics_error: Option<String>,
     lyrics_auto_scroll: bool,
     lyrics_font_step: u8,
+    // Local library & playlists (Batch 4)
+    library: LocalLibrary,
+    library_path: PathBuf,
+    playlist_modal: PlaylistModal,
+    new_pl_name: String,
+    new_pl_desc: String,
     fs_last_pointer_move: Instant,
     fs_last_pointer_pos: Option<Pos2>,
     fs_quality_menu_open: bool,
@@ -1211,6 +1228,8 @@ impl NadaApp {
         });
         let prefs_path = crate::resolve_storage_dir().join("prefs.json");
         let prefs = load_prefs(&prefs_path);
+        let library_path = crate::resolve_storage_dir().join("library.json");
+        let library = load_library(&library_path);
         tray_close_item.set_checked(prefs.close_action == Some(CloseAction::MinimizeToTray));
         let (ev_tx, ev_rx) = mpsc::channel();
         let shared_pb = Arc::new(Mutex::new(AutoAdvanceState {
@@ -1505,6 +1524,11 @@ impl NadaApp {
             lyrics_error: None,
             lyrics_auto_scroll: true,
             lyrics_font_step: 1,
+            library,
+            library_path,
+            playlist_modal: PlaylistModal::None,
+            new_pl_name: String::new(),
+            new_pl_desc: String::new(),
             fs_last_pointer_move: Instant::now(),
             fs_last_pointer_pos: None,
             fs_quality_menu_open: false,
@@ -2817,6 +2841,8 @@ impl NadaApp {
                             Some(ActiveView::Home) | None => "Kembali ke Beranda",
                             Some(ActiveView::Search) => "Kembali ke Pencarian",
                             Some(ActiveView::Library) => "Kembali ke Pustaka",
+                            Some(ActiveView::LikedTracks) => "Kembali ke Lagu Disukai",
+                            Some(ActiveView::LocalPlaylist { .. }) => "Kembali ke Playlist",
                             Some(ActiveView::Lyrics) => "Kembali ke Lirik",
                             Some(ActiveView::Profile) => "Kembali ke Profil",
                             Some(ActiveView::Settings) => "Kembali ke Pengaturan",
@@ -4275,9 +4301,9 @@ impl NadaApp {
             ActiveView::Onboarding => self.render_onboarding_view(ui, ctx),
             ActiveView::Home => self.render_home_view(ui, ctx),
             ActiveView::Search => self.render_search_view(ui, ctx),
-            ActiveView::Library => {
-                self.render_section_placeholder(ui, "PUSTAKA", "Pustaka Lokal", "Koleksi lagu disukai, playlist lokal, dan unduhan akan hadir di sini.");
-            }
+            ActiveView::Library => self.render_library_view(ui, ctx),
+            ActiveView::LikedTracks => self.render_liked_view(ui, ctx),
+            ActiveView::LocalPlaylist { id } => self.render_local_playlist_view(ui, ctx, &id),
             ActiveView::Lyrics => self.render_lyrics_view(ui, ctx),
             ActiveView::Profile => self.render_profile_view(ui, ctx),
             ActiveView::Settings => {
@@ -5247,6 +5273,647 @@ impl NadaApp {
         });
     }
 
+    fn render_library_view(&mut self, ui: &mut Ui, _ctx: &egui::Context) {
+        let mut open_create = false;
+        let mut open_liked = false;
+        let mut open_settings = false;
+        let mut open_pl_id: Option<String> = None;
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new("PUSTAKA").monospace().size(10.0).color(ACCENT_GOLD));
+                ui.label(RichText::new("Pustaka Lokal").strong().size(19.0).color(TEXT_MAIN));
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if glisse_icon_text_button(
+                    ui,
+                    "lib_new_pl_btn",
+                    IconKind::AddPlaylist,
+                    "Buat Playlist",
+                    Vec2::new(124.0, 30.0),
+                    GlisseVariant::Filled(ACCENT_BRASS),
+                )
+                .clicked()
+                {
+                    open_create = true;
+                }
+            });
+        });
+
+        ui.add_space(12.0);
+        let avail_w = ui.available_width();
+        let cols = if avail_w >= 620.0 { 2 } else { 1 };
+        let card_w = ((avail_w - (cols as f32 - 1.0) * 10.0) / cols as f32).max(200.0);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+            // Liked Tracks shortcut card
+            let liked_count = self.library.liked_tracks.len();
+            let liked_resp = Frame::new()
+                .fill(SURFACE_PANEL)
+                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(214, 90, 56, 70)))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(14))
+                .show(ui, |ui| {
+                    ui.set_width(card_w - 28.0);
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+                        ui.painter().rect_filled(
+                            r,
+                            CornerRadius::same(8),
+                            Color32::from_rgba_unmultiplied(214, 90, 56, 48),
+                        );
+                        paint_icon(ui, ui.painter(), r.center(), 18.0, IconKind::Favorite, GLASS_TERRACOTTA);
+                        ui.add_space(8.0);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Lagu Disukai").strong().size(14.0).color(TEXT_MAIN));
+                            ui.label(
+                                RichText::new(format!("{liked_count} lagu"))
+                                    .size(11.5)
+                                    .color(TEXT_MUTED),
+                            );
+                        });
+                    });
+                })
+                .response
+                .interact(Sense::click());
+            if liked_resp.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if liked_resp.clicked() {
+                open_liked = true;
+            }
+
+            // Offline Manager shortcut card
+            let off_resp = Frame::new()
+                .fill(SURFACE_PANEL)
+                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(16, 185, 129, 60)))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(14))
+                .show(ui, |ui| {
+                    ui.set_width(card_w - 28.0);
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+                        ui.painter().rect_filled(
+                            r,
+                            CornerRadius::same(8),
+                            Color32::from_rgba_unmultiplied(16, 185, 129, 42),
+                        );
+                        paint_icon(ui, ui.painter(), r.center(), 18.0, IconKind::Download, STATUS_JADE);
+                        ui.add_space(8.0);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Unduhan Luring").strong().size(14.0).color(TEXT_MAIN));
+                            ui.label(
+                                RichText::new("Opus / M4A lokal")
+                                    .size(11.5)
+                                    .color(TEXT_MUTED),
+                            );
+                        });
+                    });
+                })
+                .response
+                .interact(Sense::click());
+            if off_resp.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if off_resp.clicked() {
+                open_settings = true;
+            }
+        });
+
+        ui.add_space(16.0);
+        ui.label(RichText::new("Playlist Lokal").strong().size(14.5).color(TEXT_MAIN));
+        ui.add_space(6.0);
+
+        if self.library.playlists.is_empty() {
+            Frame::new()
+                .fill(SURFACE_PANEL)
+                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(16))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new("Belum ada playlist lokal. Klik \"Buat Playlist\" untuk mulai menyusun koleksi.")
+                            .size(12.0)
+                            .color(TEXT_DIMMED),
+                    );
+                });
+        } else {
+            let pls = self.library.playlists.clone();
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+                for pl in pls {
+                    let resp = Frame::new()
+                        .fill(SURFACE_CARD)
+                        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(Margin::same(12))
+                        .show(ui, |ui| {
+                            ui.set_width(card_w - 24.0);
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 3.0;
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&pl.name).strong().size(13.5).color(TEXT_MAIN),
+                                    )
+                                    .truncate(),
+                                );
+                                if !pl.description.is_empty() {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&pl.description).size(11.0).color(TEXT_DIMMED),
+                                        )
+                                        .truncate(),
+                                    );
+                                }
+                                ui.label(
+                                    RichText::new(format!("{} lagu", pl.tracks.len()))
+                                        .size(11.0)
+                                        .color(STATUS_JADE),
+                                );
+                            });
+                        })
+                        .response
+                        .interact(Sense::click());
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() {
+                        open_pl_id = Some(pl.id);
+                    }
+                }
+            });
+        }
+
+        if open_create {
+            self.new_pl_name.clear();
+            self.new_pl_desc.clear();
+            self.playlist_modal = PlaylistModal::Create;
+        }
+        if open_liked {
+            self.view = ActiveView::LikedTracks;
+        }
+        if open_settings {
+            self.view = ActiveView::Settings;
+        }
+        if let Some(id) = open_pl_id {
+            self.view = ActiveView::LocalPlaylist { id };
+        }
+    }
+
+    fn render_liked_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let tracks = self.library.liked_tracks.clone();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(10.0, 6.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new("PUSTAKA").monospace().size(10.0).color(GLASS_TERRACOTTA));
+                ui.label(RichText::new("Lagu Disukai").strong().size(19.0).color(TEXT_MAIN));
+                ui.label(
+                    RichText::new(format!("{} lagu tersimpan lokal", tracks.len()))
+                        .size(11.5)
+                        .color(TEXT_MUTED),
+                );
+            });
+            if !tracks.is_empty() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if glisse_icon_text_button(
+                        ui,
+                        "liked_play_all_btn",
+                        IconKind::Play,
+                        "Putar Semua",
+                        Vec2::new(118.0, 30.0),
+                        GlisseVariant::Filled(ACCENT_BRASS),
+                    )
+                    .clicked()
+                    {
+                        self.set_queue(tracks.clone(), 0);
+                        self.start_current_track(0.0, true, ctx.clone());
+                    }
+                });
+            }
+        });
+        ui.add_space(10.0);
+
+        if tracks.is_empty() {
+            ui.label(
+                RichText::new("Belum ada lagu disukai. Klik ikon hati pada pemutar untuk menyimpan lagu favorit.")
+                    .size(12.5)
+                    .color(TEXT_DIMMED),
+            );
+            return;
+        }
+
+        let mut play_idx: Option<usize> = None;
+        let mut unlike_track: Option<Track> = None;
+        Frame::new()
+            .fill(SURFACE_PANEL)
+            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::same(10))
+            .show(ui, |ui| {
+                for (idx, t) in tracks.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let resp = ui.add(
+                            egui::Label::new(RichText::new(&t.name).strong().size(13.0).color(TEXT_MAIN))
+                                .truncate()
+                                .sense(Sense::click()),
+                        );
+                        if resp.hovered() {
+                            ctx.set_cursor_icon(CursorIcon::PointingHand);
+                        }
+                        if resp.clicked() {
+                            play_idx = Some(idx);
+                        }
+                        ui.label(RichText::new(format!("— {}", t.artist)).size(11.5).color(TEXT_MUTED));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if glisse_icon_button(
+                                ui,
+                                ("liked_rm", idx),
+                                IconKind::Clear,
+                                Vec2::new(24.0, 24.0),
+                                GlisseVariant::Ghost,
+                            )
+                            .on_hover_text("Hapus dari Disukai")
+                            .clicked()
+                            {
+                                unlike_track = Some(t.clone());
+                            }
+                            if let Some(d) = t.duration {
+                                ui.label(RichText::new(format_time(d as f64)).monospace().size(10.5).color(TEXT_DIMMED));
+                            }
+                        });
+                    });
+                    if idx + 1 < tracks.len() {
+                        ui.separator();
+                    }
+                }
+            });
+        if let Some(i) = play_idx {
+            self.set_queue(tracks, i);
+            self.start_current_track(0.0, true, ctx.clone());
+        } else if let Some(t) = unlike_track {
+            self.library.toggle_like(t);
+            let _ = save_library(&self.library_path, &self.library);
+        }
+    }
+
+    fn render_local_playlist_view(&mut self, ui: &mut Ui, ctx: &egui::Context, pl_id: &str) {
+        let Some(pl) = self.library.playlist(pl_id).cloned() else {
+            self.view = ActiveView::Library;
+            return;
+        };
+        let mut play_idx: Option<usize> = None;
+        let mut remove_idx: Option<usize> = None;
+        let mut delete_pl = false;
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(10.0, 6.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new("PLAYLIST LOKAL").monospace().size(10.0).color(STATUS_JADE));
+                ui.label(RichText::new(&pl.name).strong().size(19.0).color(TEXT_MAIN));
+                let meta = if pl.description.is_empty() {
+                    format!("{} lagu", pl.tracks.len())
+                } else {
+                    format!("{} · {} lagu", pl.description, pl.tracks.len())
+                };
+                ui.label(RichText::new(meta).size(11.5).color(TEXT_MUTED));
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if glisse_button(
+                    ui,
+                    "pl_delete_btn",
+                    "Hapus",
+                    Vec2::new(68.0, 30.0),
+                    GlisseVariant::Glass,
+                )
+                .clicked()
+                {
+                    delete_pl = true;
+                }
+                if !pl.tracks.is_empty()
+                    && glisse_icon_text_button(
+                        ui,
+                        "pl_play_all_btn",
+                        IconKind::Play,
+                        "Putar",
+                        Vec2::new(82.0, 30.0),
+                        GlisseVariant::Filled(ACCENT_BRASS),
+                    )
+                    .clicked()
+                {
+                    play_idx = Some(0);
+                }
+            });
+        });
+        ui.add_space(10.0);
+
+        if pl.tracks.is_empty() {
+            ui.label(
+                RichText::new("Playlist ini masih kosong. Tambahkan lagu dari bilah pemutar menggunakan ikon (+).")
+                    .size(12.0)
+                    .color(TEXT_DIMMED),
+            );
+        } else {
+            Frame::new()
+                .fill(SURFACE_PANEL)
+                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(10))
+                .show(ui, |ui| {
+                    for (idx, t) in pl.tracks.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            let resp = ui.add(
+                                egui::Label::new(
+                                    RichText::new(&t.name).strong().size(13.0).color(TEXT_MAIN),
+                                )
+                                .truncate()
+                                .sense(Sense::click()),
+                            );
+                            if resp.hovered() {
+                                ctx.set_cursor_icon(CursorIcon::PointingHand);
+                            }
+                            if resp.clicked() {
+                                play_idx = Some(idx);
+                            }
+                            ui.label(
+                                RichText::new(format!("— {}", t.artist))
+                                    .size(11.5)
+                                    .color(TEXT_MUTED),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if glisse_icon_button(
+                                    ui,
+                                    ("pl_rm_track", idx),
+                                    IconKind::Clear,
+                                    Vec2::new(24.0, 24.0),
+                                    GlisseVariant::Ghost,
+                                )
+                                .on_hover_text("Hapus dari playlist")
+                                .clicked()
+                                {
+                                    remove_idx = Some(idx);
+                                }
+                            });
+                        });
+                        if idx + 1 < pl.tracks.len() {
+                            ui.separator();
+                        }
+                    }
+                });
+        }
+
+        if delete_pl {
+            self.library.delete_playlist(pl_id);
+            let _ = save_library(&self.library_path, &self.library);
+            self.view = ActiveView::Library;
+            self.show_toast("Playlist dihapus");
+        } else if let Some(i) = remove_idx {
+            self.library.remove_track_from_playlist(pl_id, i);
+            let _ = save_library(&self.library_path, &self.library);
+        } else if let Some(i) = play_idx {
+            self.set_queue(pl.tracks, i);
+            self.start_current_track(0.0, true, ctx.clone());
+        }
+    }
+
+    fn render_playlist_modal(&mut self, ctx: &egui::Context) -> bool {
+        if matches!(self.playlist_modal, PlaylistModal::None) {
+            return false;
+        }
+        let screen = ctx.content_rect();
+        egui::Area::new(Id::unique("nada_pl_modal_scrim"))
+            .order(Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (_, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter().rect_filled(
+                    screen,
+                    CornerRadius::ZERO,
+                    Color32::from_rgba_unmultiplied(6, 7, 11, 175),
+                );
+                if resp.clicked() {
+                    self.playlist_modal = PlaylistModal::None;
+                }
+            });
+
+        let modal_w = (screen.width() - 32.0).clamp(280.0, 400.0);
+        let state = self.playlist_modal.clone();
+        egui::Area::new(Id::unique("nada_pl_modal_card"))
+            .order(Order::Tooltip)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .constrain_to(screen)
+            .show(ctx, |ui| {
+                ui.set_width(modal_w);
+                let bg_idx = ui.painter().add(Shape::Noop);
+                let inner = Frame::new()
+                    .fill(Color32::TRANSPARENT)
+                    .corner_radius(CornerRadius::same(16))
+                    .inner_margin(Margin::same(18))
+                    .show(ui, |ui| match state {
+                        PlaylistModal::None => {}
+                        PlaylistModal::Create => {
+                            ui.label(RichText::new("PLAYLIST LOKAL").monospace().size(9.5).color(ACCENT_GOLD));
+                            ui.label(RichText::new("Buat Playlist Baru").strong().size(16.0).color(TEXT_MAIN));
+                            ui.add_space(10.0);
+                            ui.label(RichText::new("Nama Playlist").size(11.5).strong().color(TEXT_MAIN));
+                            ui.add_space(4.0);
+                            Frame::new()
+                                .fill(SURFACE_PANEL)
+                                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22)))
+                                .corner_radius(CornerRadius::same(10))
+                                .inner_margin(Margin::symmetric(10, 6))
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.new_pl_name)
+                                            .hint_text("Misal: Senja di Jakarta")
+                                            .frame(Frame::NONE)
+                                            .desired_width(ui.available_width())
+                                            .text_color(TEXT_MAIN),
+                                    );
+                                });
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("Deskripsi (Opsional)").size(11.5).strong().color(TEXT_MAIN));
+                            ui.add_space(4.0);
+                            Frame::new()
+                                .fill(SURFACE_PANEL)
+                                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+                                .corner_radius(CornerRadius::same(10))
+                                .inner_margin(Margin::symmetric(10, 6))
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.new_pl_desc)
+                                            .hint_text("Catatan singkat")
+                                            .frame(Frame::NONE)
+                                            .desired_width(ui.available_width())
+                                            .text_color(TEXT_MAIN),
+                                    );
+                                });
+                            ui.add_space(14.0);
+                            ui.horizontal(|ui| {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if glisse_button(
+                                        ui,
+                                        "pl_create_save_btn",
+                                        "Buat",
+                                        Vec2::new(78.0, 30.0),
+                                        GlisseVariant::Filled(ACCENT_BRASS),
+                                    )
+                                    .clicked()
+                                    {
+                                        match self
+                                            .library
+                                            .create_playlist(&self.new_pl_name, &self.new_pl_desc)
+                                        {
+                                            Ok(_) => {
+                                                let _ = save_library(&self.library_path, &self.library);
+                                                self.playlist_modal = PlaylistModal::Status {
+                                                    ok: true,
+                                                    title: "Playlist dibuat".to_string(),
+                                                    body: format!("Playlist \"{}\" siap diisi lagu.", self.new_pl_name.trim()),
+                                                };
+                                            }
+                                            Err(err) => {
+                                                self.playlist_modal = PlaylistModal::Status {
+                                                    ok: false,
+                                                    title: "Gagal membuat playlist".to_string(),
+                                                    body: err,
+                                                };
+                                            }
+                                        }
+                                    }
+                                    ui.add_space(6.0);
+                                    if glisse_button(
+                                        ui,
+                                        "pl_create_cancel_btn",
+                                        "Batal",
+                                        Vec2::new(72.0, 30.0),
+                                        GlisseVariant::Glass,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.playlist_modal = PlaylistModal::None;
+                                    }
+                                });
+                            });
+                        }
+                        PlaylistModal::AddTrack { track } => {
+                            ui.label(RichText::new("TAMBAH KE PLAYLIST").monospace().size(9.5).color(ACCENT_GOLD));
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&track.name).strong().size(15.0).color(TEXT_MAIN),
+                                )
+                                .truncate(),
+                            );
+                            ui.add_space(10.0);
+                            if self.library.playlists.is_empty() {
+                                ui.label(
+                                    RichText::new("Belum ada playlist lokal. Buat playlist dulu.")
+                                        .size(12.0)
+                                        .color(TEXT_MUTED),
+                                );
+                            } else {
+                                let mut target: Option<String> = None;
+                                for pl in &self.library.playlists {
+                                    let label = format!("{} ({} lagu)", pl.name, pl.tracks.len());
+                                    if glisse_button(
+                                        ui,
+                                        ("add_to_pl", &pl.id),
+                                        &label,
+                                        Vec2::new(ui.available_width(), 32.0),
+                                        GlisseVariant::Glass,
+                                    )
+                                    .clicked()
+                                    {
+                                        target = Some(pl.id.clone());
+                                    }
+                                    ui.add_space(4.0);
+                                }
+                                if let Some(pl_id) = target {
+                                    match self.library.add_track_to_playlist(&pl_id, track) {
+                                        Ok(true) => {
+                                            let _ = save_library(&self.library_path, &self.library);
+                                            self.playlist_modal = PlaylistModal::None;
+                                            self.show_toast("Ditambahkan ke playlist");
+                                        }
+                                        Ok(false) => {
+                                            self.playlist_modal = PlaylistModal::None;
+                                            self.show_toast("Lagu sudah ada di playlist");
+                                        }
+                                        Err(e) => {
+                                            self.playlist_modal = PlaylistModal::Status {
+                                                ok: false,
+                                                title: "Gagal menambahkan".to_string(),
+                                                body: e,
+                                            };
+                                        }
+                                    }
+                                }
+                            }
+                            ui.add_space(10.0);
+                            ui.horizontal(|ui| {
+                                if glisse_button(
+                                    ui,
+                                    "add_pl_new_btn",
+                                    "+ Playlist Baru",
+                                    Vec2::new(118.0, 28.0),
+                                    GlisseVariant::Filled(ACCENT_BRASS),
+                                )
+                                .clicked()
+                                {
+                                    self.new_pl_name.clear();
+                                    self.new_pl_desc.clear();
+                                    self.playlist_modal = PlaylistModal::Create;
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if glisse_button(
+                                        ui,
+                                        "add_pl_close_btn",
+                                        "Tutup",
+                                        Vec2::new(68.0, 28.0),
+                                        GlisseVariant::Glass,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.playlist_modal = PlaylistModal::None;
+                                    }
+                                });
+                            });
+                        }
+                        PlaylistModal::Status { ok, title, body } => {
+                            let (eyebrow, col) = if ok {
+                                ("BERHASIL", STATUS_JADE)
+                            } else {
+                                ("GAGAL", GLASS_TERRACOTTA)
+                            };
+                            ui.label(RichText::new(eyebrow).monospace().size(9.5).color(col));
+                            ui.label(RichText::new(title).strong().size(16.0).color(TEXT_MAIN));
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(body).size(12.0).color(TEXT_MUTED));
+                            ui.add_space(14.0);
+                            ui.horizontal(|ui| {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if glisse_button(
+                                        ui,
+                                        "pl_status_ok_btn",
+                                        "Tutup",
+                                        Vec2::new(78.0, 30.0),
+                                        GlisseVariant::Filled(if ok { ACCENT_BRASS } else { GLASS_TERRACOTTA }),
+                                    )
+                                    .clicked()
+                                    {
+                                        self.playlist_modal = PlaylistModal::None;
+                                    }
+                                });
+                            });
+                        }
+                    });
+                ui.painter()
+                    .set(bg_idx, paint_floating_glass(inner.response.rect, 16, 244));
+            });
+        true
+    }
+
     fn render_lyrics_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         self.ensure_lyrics_for_current(ctx, false);
         let snap = self.media.snapshot();
@@ -5829,13 +6496,31 @@ impl NadaApp {
                         .find(|s| s.key == "community")
                         .map(|s| s.items.iter().take(8).cloned().collect())
                         .unwrap_or_default();
+                    let mut open_local_pl: Option<String> = None;
                     let mut open_pl: Option<HomeItem> = None;
+                    let local_pls = self.library.playlists.clone();
                     let scroll_h = (ui.available_height() - 40.0).max(60.0);
                     egui::ScrollArea::vertical()
                         .id_salt("sb_playlists_scroll")
                         .max_height(scroll_h)
                         .show(ui, |ui| {
-                            if playlists.is_empty() {
+                            for lpl in &local_pls {
+                                let resp = ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&lpl.name).size(12.0).color(STATUS_JADE),
+                                    )
+                                    .truncate()
+                                    .sense(Sense::click()),
+                                );
+                                if resp.hovered() {
+                                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                }
+                                if resp.clicked() {
+                                    open_local_pl = Some(lpl.id.clone());
+                                }
+                                ui.add_space(4.0);
+                            }
+                            if playlists.is_empty() && local_pls.is_empty() {
                                 ui.label(
                                     RichText::new("Memuat playlist…")
                                         .size(11.5)
@@ -5859,6 +6544,9 @@ impl NadaApp {
                                 ui.add_space(4.0);
                             }
                         });
+                    if let Some(id) = open_local_pl {
+                        self.view = ActiveView::LocalPlaylist { id };
+                    }
                     if let Some(pl) = open_pl {
                         self.open_collection(&pl, None, ctx.clone());
                     }
@@ -5905,6 +6593,8 @@ impl NadaApp {
                             Some(ActiveView::Home) | None => "Kembali ke Beranda",
                             Some(ActiveView::Search) => "Kembali ke Pencarian",
                             Some(ActiveView::Library) => "Kembali ke Pustaka",
+                            Some(ActiveView::LikedTracks) => "Kembali ke Lagu Disukai",
+                            Some(ActiveView::LocalPlaylist { .. }) => "Kembali ke Playlist",
                             Some(ActiveView::Lyrics) => "Kembali ke Lirik",
                             Some(ActiveView::Profile) => "Kembali ke Profil",
                             Some(ActiveView::Settings) => "Kembali ke Pengaturan",
@@ -6215,6 +6905,28 @@ impl NadaApp {
                             self.view = ActiveView::Home;
                         } else {
                             self.open_lyrics_view(ctx);
+                        }
+                    }
+                    if let Some(cur_t) = self.current_track().cloned() {
+                        let liked = self.library.is_liked(&cur_t.id);
+                        let fav_var = if liked {
+                            GlisseVariant::ActiveTint(GLASS_TERRACOTTA)
+                        } else {
+                            GlisseVariant::Ghost
+                        };
+                        if glisse_icon_button(ui, "exp_fav_btn", IconKind::Favorite, Vec2::new(26.0, 26.0), fav_var)
+                            .on_hover_text(if liked { "Hapus dari Disukai" } else { "Sukai lagu" })
+                            .clicked()
+                        {
+                            let now_liked = self.library.toggle_like(cur_t.clone());
+                            let _ = save_library(&self.library_path, &self.library);
+                            self.show_toast(if now_liked { "Ditambahkan ke Disukai" } else { "Dihapus dari Disukai" });
+                        }
+                        if glisse_icon_button(ui, "exp_add_pl_btn", IconKind::AddPlaylist, Vec2::new(26.0, 26.0), GlisseVariant::Ghost)
+                            .on_hover_text("Tambah ke Playlist")
+                            .clicked()
+                        {
+                            self.playlist_modal = PlaylistModal::AddTrack { track: cur_t };
                         }
                     }
                     let mut vol = self.volume as f64;
@@ -8445,6 +9157,7 @@ impl eframe::App for NadaApp {
         let queue_anim = self.render_queue_drawer(&ctx);
         let close_anim = self.render_close_dialog(&ctx);
         let _modal_open = self.render_profile_modal(&ctx);
+        let _pl_modal_open = self.render_playlist_modal(&ctx);
         let toast_anim = self.render_toast(&ctx);
 
         // Accumulate real listening seconds while audio is actively playing

@@ -13,6 +13,7 @@ pub use nada_server::{
 };
 
 pub mod icons;
+pub mod library;
 pub mod lyrics;
 pub mod media;
 pub mod profile;

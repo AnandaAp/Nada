@@ -729,6 +729,7 @@ struct UserPrefs {
     close_action: Option<CloseAction>,
     autoplay: bool,
     video_quality: VideoQualityPref,
+    recent_searches: Vec<String>,
 }
 
 impl Default for UserPrefs {
@@ -743,6 +744,7 @@ impl Default for UserPrefs {
             close_action: None,
             autoplay: true,
             video_quality: VideoQualityPref::Auto,
+            recent_searches: Vec::new(),
         }
     }
 }
@@ -761,7 +763,25 @@ fn load_prefs(path: &Path) -> UserPrefs {
         .queue_index
         .filter(|&i| i < prefs.queue.len())
         .or_else(|| (!prefs.queue.is_empty()).then_some(0));
+    let mut seen_q: HashSet<String> = HashSet::new();
+    prefs.recent_searches = prefs
+        .recent_searches
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && seen_q.insert(s.to_lowercase()))
+        .take(8)
+        .collect();
     prefs
+}
+
+fn record_recent_search(list: &mut Vec<String>, query: &str) {
+    let q = query.trim();
+    if q.is_empty() {
+        return;
+    }
+    list.retain(|item| !item.eq_ignore_ascii_case(q));
+    list.insert(0, q.to_string());
+    list.truncate(8);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -776,6 +796,9 @@ enum SearchTab {
 enum ActiveView {
     Home,
     Search,
+    Library,
+    Profile,
+    Settings,
     Collection { title: String },
     Album { title: String },
     Artist { title: String },
@@ -1023,6 +1046,7 @@ pub struct NadaApp {
     view_id: u64,
     search_query: String,
     search_tab: SearchTab,
+    recent_searches: Vec<String>,
     status_text: Option<String>,
     results: Vec<Track>,
     album_results: Vec<AlbumSummary>,
@@ -1321,6 +1345,7 @@ impl NadaApp {
             view_id: 1,
             search_query: String::new(),
             search_tab: SearchTab::Tracks,
+            recent_searches: prefs.recent_searches,
             status_text: None,
             results: Vec::new(),
             album_results: Vec::new(),
@@ -1410,6 +1435,7 @@ impl NadaApp {
             close_action: self.close_action,
             autoplay: self.autoplay,
             video_quality: self.video_quality,
+            recent_searches: self.recent_searches.clone(),
         };
         if let Some(parent) = self.prefs_path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -1633,6 +1659,8 @@ impl NadaApp {
         if q.is_empty() {
             return;
         }
+        record_recent_search(&mut self.recent_searches, &q);
+        self.prefs_dirty_at = Some(Instant::now());
         self.view = ActiveView::Search;
         self.nav_history.clear();
         self.shared_hero = None;
@@ -2626,6 +2654,9 @@ impl NadaApp {
                         let back_label = match self.nav_history.last().map(|n| &n.view) {
                             Some(ActiveView::Home) | None => "Kembali ke Beranda",
                             Some(ActiveView::Search) => "Kembali ke Pencarian",
+                            Some(ActiveView::Library) => "Kembali ke Pustaka",
+                            Some(ActiveView::Profile) => "Kembali ke Profil",
+                            Some(ActiveView::Settings) => "Kembali ke Pengaturan",
                             Some(ActiveView::Album { .. }) => "Kembali ke Album",
                             Some(ActiveView::Artist { .. }) => "Kembali ke Artis",
                             Some(ActiveView::Collection { .. }) => "Kembali ke Koleksi",
@@ -4058,16 +4089,223 @@ impl NadaApp {
     fn render_active_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         match self.view.clone() {
             ActiveView::Home => self.render_home_view(ui, ctx),
-            ActiveView::Search => match self.search_tab {
-                SearchTab::Tracks | SearchTab::Videos => {
-                    self.render_tracks_list(ui, ctx, None)
-                }
-                SearchTab::Albums => self.render_album_list(ui, ctx),
-                SearchTab::Artists => self.render_artist_list(ui, ctx),
-            },
+            ActiveView::Search => self.render_search_view(ui, ctx),
+            ActiveView::Library => {
+                self.render_section_placeholder(ui, "PUSTAKA", "Pustaka Lokal", "Koleksi lagu disukai, playlist lokal, dan unduhan akan hadir di sini.");
+            }
+            ActiveView::Profile => {
+                self.render_section_placeholder(ui, "PROFIL", "Profil Lokal", "Ringkasan statistik dengar, edit nama, dan ekspor/impor data lokal.");
+            }
+            ActiveView::Settings => {
+                self.render_section_placeholder(ui, "PENGATURAN", "Pengaturan Audio & Aplikasi", "Equalizer 5-band, kualitas audio, dan pengelolaan unduhan luring.");
+            }
             ActiveView::Collection { title } => self.render_tracks_list(ui, ctx, Some(&title)),
             ActiveView::Album { title } => self.render_album_view(ui, ctx, &title),
             ActiveView::Artist { title } => self.render_artist_view(ui, ctx, &title),
+        }
+    }
+
+    fn render_section_placeholder(&self, ui: &mut Ui, eyebrow: &str, title: &str, desc: &str) {
+        ui.vertical(|ui| {
+            ui.label(RichText::new(eyebrow).monospace().size(10.0).color(ACCENT_GOLD));
+            ui.label(RichText::new(title).strong().size(19.0).color(TEXT_MAIN));
+            ui.add_space(10.0);
+            Frame::new()
+                .fill(SURFACE_PANEL)
+                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(16))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(desc).size(12.5).color(TEXT_MUTED));
+                });
+        });
+    }
+
+    fn render_search_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let q_trim = self.search_query.trim().to_string();
+        let has_query = !q_trim.is_empty();
+        ui.vertical(|ui| {
+            ui.label(
+                RichText::new(if has_query {
+                    "HASIL PENCARIAN"
+                } else {
+                    "EKSPLORASI KATALOG"
+                })
+                .monospace()
+                .size(10.0)
+                .color(ACCENT_GOLD),
+            );
+            let heading = if has_query {
+                format!("Hasil untuk \"{}\"", q_trim)
+            } else {
+                "Cari lagu, video, album, atau artis".to_string()
+            };
+            ui.label(RichText::new(heading).strong().size(18.0).color(TEXT_MAIN));
+        });
+
+        ui.add_space(10.0);
+
+        let mut pick_query: Option<String> = None;
+        let mut clear_recent = false;
+        if !self.recent_searches.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                ui.label(RichText::new("Terakhir:").size(11.5).color(TEXT_DIMMED));
+                let recent_snapshot = self.recent_searches.clone();
+                for (idx, term) in recent_snapshot.iter().enumerate() {
+                    let chip_w = (term.chars().count() as f32 * 6.8 + 22.0).clamp(56.0, 180.0);
+                    if glisse_button(
+                        ui,
+                        ("recent_search_chip", idx),
+                        term,
+                        Vec2::new(chip_w, 24.0),
+                        GlisseVariant::Glass,
+                    )
+                    .clicked()
+                    {
+                        pick_query = Some(term.clone());
+                    }
+                }
+                if ui
+                    .add(
+                        egui::Label::new(RichText::new("Hapus").size(11.0).color(TEXT_DIMMED))
+                            .sense(Sense::click()),
+                    )
+                    .clicked()
+                {
+                    clear_recent = true;
+                }
+            });
+            ui.add_space(10.0);
+        }
+
+        if clear_recent {
+            self.recent_searches.clear();
+            self.prefs_dirty_at = Some(Instant::now());
+        }
+        if let Some(q) = pick_query {
+            self.search_query = q;
+            self.trigger_search(ctx.clone());
+            return;
+        }
+
+        // Empty search prompt with quick suggestion chips
+        let is_empty_results = match self.search_tab {
+            SearchTab::Tracks | SearchTab::Videos => self.results.is_empty(),
+            SearchTab::Albums => self.album_results.is_empty(),
+            SearchTab::Artists => self.artist_results.is_empty(),
+        };
+        if !has_query && is_empty_results && self.status_text.is_none() {
+            Frame::new()
+                .fill(SURFACE_PANEL)
+                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(14))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new("Ketik judul lagu, artis, atau album di kolom pencarian, atau coba:")
+                            .size(12.0)
+                            .color(TEXT_MUTED),
+                    );
+                    ui.add_space(8.0);
+                    let mut chosen: Option<&'static str> = None;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                        for (i, sug) in ["Hindia", "Nadin Amizah", "Tulus", "Bernadya"].iter().enumerate() {
+                            let cw = (sug.len() as f32 * 6.8 + 24.0).max(64.0);
+                            if glisse_button(
+                                ui,
+                                ("search_sug_chip", i),
+                                sug,
+                                Vec2::new(cw, 26.0),
+                                GlisseVariant::Glass,
+                            )
+                            .clicked()
+                            {
+                                chosen = Some(sug);
+                            }
+                        }
+                    });
+                    if let Some(sug) = chosen {
+                        self.search_query = sug.to_string();
+                        self.trigger_search(ctx.clone());
+                    }
+                });
+            return;
+        }
+
+        // Top result highlight card for Tracks / Videos
+        if matches!(self.search_tab, SearchTab::Tracks | SearchTab::Videos) {
+            if let Some(top) = self.results.first().cloned() {
+                self.request_cover(&top.cover, ctx);
+                let mut play_top = false;
+                Frame::new()
+                    .fill(SURFACE_PANEL)
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(245, 158, 11, 55)))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new("HASIL TERATAS")
+                                .monospace()
+                                .size(9.5)
+                                .color(ACCENT_GOLD),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            let (art_r, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
+                            if let Some(tex) = top.cover.as_ref().and_then(|u| self.covers.get(u)) {
+                                paint_rounded_image(ui.painter(), art_r, tex.id(), 8);
+                            } else {
+                                ui.painter().rect_filled(art_r, CornerRadius::same(8), SURFACE_CARD);
+                            }
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&top.name).strong().size(14.5).color(TEXT_MAIN),
+                                    )
+                                    .truncate(),
+                                );
+                                let sub = if let Some(d) = top.duration {
+                                    format!("{} · {}", top.artist, format_time(d as f64))
+                                } else {
+                                    top.artist.clone()
+                                };
+                                ui.add(
+                                    egui::Label::new(RichText::new(sub).size(11.5).color(TEXT_MUTED))
+                                        .truncate(),
+                                );
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if glisse_icon_text_button(
+                                    ui,
+                                    "search_top_play_btn",
+                                    IconKind::Play,
+                                    "Putar",
+                                    Vec2::new(82.0, 30.0),
+                                    GlisseVariant::Filled(ACCENT_BRASS),
+                                )
+                                .clicked()
+                                {
+                                    play_top = true;
+                                }
+                            });
+                        });
+                    });
+                if play_top {
+                    let list = self.results.clone();
+                    self.play_single_from_list(list, 0, self.search_tab == SearchTab::Videos, ctx);
+                }
+                ui.add_space(10.0);
+            }
+        }
+
+        match self.search_tab {
+            SearchTab::Tracks | SearchTab::Videos => self.render_tracks_list(ui, ctx, None),
+            SearchTab::Albums => self.render_album_list(ui, ctx),
+            SearchTab::Artists => self.render_artist_list(ui, ctx),
         }
     }
 
@@ -4140,6 +4378,24 @@ impl NadaApp {
                         self.view = ActiveView::Search;
                     }
                     ui.add_space(4.0);
+                    let lib_var = if self.view == ActiveView::Library {
+                        GlisseVariant::ActiveTint(ACCENT_BRASS)
+                    } else {
+                        GlisseVariant::Ghost
+                    };
+                    if glisse_icon_text_button(
+                        ui,
+                        "sb_library_btn",
+                        IconKind::Library,
+                        "Pustaka",
+                        Vec2::new(w, 32.0),
+                        lib_var,
+                    )
+                    .clicked()
+                    {
+                        self.view = ActiveView::Library;
+                    }
+                    ui.add_space(4.0);
                     let q_var = if self.queue_open {
                         GlisseVariant::ActiveTint(ACCENT_BRASS)
                     } else {
@@ -4157,8 +4413,44 @@ impl NadaApp {
                     {
                         self.queue_open = !self.queue_open;
                     }
+                    ui.add_space(4.0);
+                    let prof_var = if self.view == ActiveView::Profile {
+                        GlisseVariant::ActiveTint(ACCENT_BRASS)
+                    } else {
+                        GlisseVariant::Ghost
+                    };
+                    if glisse_icon_text_button(
+                        ui,
+                        "sb_profile_btn",
+                        IconKind::Profile,
+                        "Profil",
+                        Vec2::new(w, 32.0),
+                        prof_var,
+                    )
+                    .clicked()
+                    {
+                        self.view = ActiveView::Profile;
+                    }
+                    ui.add_space(4.0);
+                    let set_var = if self.view == ActiveView::Settings {
+                        GlisseVariant::ActiveTint(ACCENT_BRASS)
+                    } else {
+                        GlisseVariant::Ghost
+                    };
+                    if glisse_icon_text_button(
+                        ui,
+                        "sb_settings_btn",
+                        IconKind::Settings,
+                        "Pengaturan",
+                        Vec2::new(w, 32.0),
+                        set_var,
+                    )
+                    .clicked()
+                    {
+                        self.view = ActiveView::Settings;
+                    }
 
-                    ui.add_space(16.0);
+                    ui.add_space(14.0);
                     ui.label(
                         RichText::new("PLAYLIST")
                             .size(10.5)
@@ -4174,8 +4466,10 @@ impl NadaApp {
                         .map(|s| s.items.iter().take(8).cloned().collect())
                         .unwrap_or_default();
                     let mut open_pl: Option<HomeItem> = None;
+                    let scroll_h = (ui.available_height() - 40.0).max(60.0);
                     egui::ScrollArea::vertical()
                         .id_salt("sb_playlists_scroll")
+                        .max_height(scroll_h)
                         .show(ui, |ui| {
                             if playlists.is_empty() {
                                 ui.label(
@@ -4204,6 +4498,22 @@ impl NadaApp {
                     if let Some(pl) = open_pl {
                         self.open_collection(&pl, None, ctx.clone());
                     }
+
+                    ui.add_space(6.0);
+                    if glisse_icon_text_button(
+                        ui,
+                        "sb_mini_footer_btn",
+                        IconKind::Collapse,
+                        "Mini-Player",
+                        Vec2::new(w, 30.0),
+                        GlisseVariant::Glass,
+                    )
+                    .on_hover_text("Kembali ke Mini-Player (430×640)")
+                    .clicked()
+                    {
+                        ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+                        ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(430.0, 640.0)));
+                    }
                 });
             });
         ui.painter()
@@ -4229,6 +4539,9 @@ impl NadaApp {
                         let back_label = match self.nav_history.last().map(|n| &n.view) {
                             Some(ActiveView::Home) | None => "Kembali ke Beranda",
                             Some(ActiveView::Search) => "Kembali ke Pencarian",
+                            Some(ActiveView::Library) => "Kembali ke Pustaka",
+                            Some(ActiveView::Profile) => "Kembali ke Profil",
+                            Some(ActiveView::Settings) => "Kembali ke Pengaturan",
                             Some(ActiveView::Album { .. }) => "Kembali ke Album",
                             Some(ActiveView::Artist { .. }) => "Kembali ke Artis",
                             Some(ActiveView::Collection { .. }) => "Kembali ke Koleksi",
@@ -4595,7 +4908,7 @@ impl NadaApp {
     fn render_home_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         ui.vertical(|ui| {
             ui.label(
-                RichText::new("DISCOVER")
+                RichText::new("JELAJAH")
                     .monospace()
                     .size(10.0)
                     .color(ACCENT_GOLD),
@@ -7271,5 +7584,24 @@ mod tests {
         assert!(!covers.contains_key("b"));
         assert!(covers.contains_key("c"));
         assert!(covers.contains_key("d"));
+    }
+
+    #[test]
+    fn record_recent_search_dedups_and_caps_at_eight() {
+        let mut recent = Vec::new();
+        for i in 1..=10 {
+            record_recent_search(&mut recent, &format!("  Artis {i}  "));
+        }
+        assert_eq!(recent.len(), 8);
+        assert_eq!(recent[0], "Artis 10");
+        assert_eq!(recent[7], "Artis 3");
+
+        record_recent_search(&mut recent, "artis 5");
+        assert_eq!(recent.len(), 8);
+        assert_eq!(recent[0], "artis 5");
+        assert_eq!(recent.iter().filter(|s| s.eq_ignore_ascii_case("artis 5")).count(), 1);
+
+        record_recent_search(&mut recent, "   ");
+        assert_eq!(recent.len(), 8);
     }
 }

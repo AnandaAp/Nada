@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Nada 2.0 — Beranda</title>
+  <title>Nada 2.0 â€” Beranda</title>
   <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
   <script id="tailwind-config" src="../../tailwind.config.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -28,7 +28,7 @@
         <div class="flex flex-col gap-gutter-xl">
           <!-- Brand Header + Collapse to Mini-Player -->
           <div class="flex items-center justify-between">
-            <a href="#beranda" class="font-display text-headline-lg tracking-tight flex items-baseline">
+            <a href="../expanded-home/ExpandedHome.html" class="font-display text-headline-lg tracking-tight flex items-baseline">
               <span class="text-text-main">nada</span><span class="text-accent-gold">.</span>
             </a>
             <button
@@ -37,7 +37,7 @@
               data-component-variant="icon"
               type="button"
               aria-label="Ciutkan ke Mode Mini-Player"
-              title="Ciutkan ke Mini-Player (430×640)"
+              title="Ciutkan ke Mini-Player (430Ã—640)"
               class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-surface-card text-text-muted hover:text-text-main hover:bg-card-hover border border-border-subtle transition-colors duration-state-change"
             >
               <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -51,21 +51,21 @@
 
           <!-- Primary Navigation -->
           <nav aria-label="Navigasi utama" class="flex flex-col gap-gutter-xs">
-            <a href="#beranda" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT bg-surface-card text-text-main border border-border-subtle">
+            <a href="../expanded-home/ExpandedHome.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT bg-surface-card text-text-main border border-border-subtle">
               <svg class="w-4 h-4 text-accent-gold shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9Z" />
                 <path d="M9 21V12h6v9" />
               </svg>
               <span data-design-text-token="label-lg" class="font-label text-label-lg">Beranda</span>
             </a>
-            <a href="#cari" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+            <a href="../expanded-search/ExpandedSearch.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
               <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="11" cy="11" r="7" />
                 <line x1="20" y1="20" x2="16.2" y2="16.2" />
               </svg>
               <span data-design-text-token="label-lg" class="font-label text-label-lg">Cari</span>
             </a>
-            <a href="#pustaka" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+            <a href="../expanded-library/ExpandedLibrary.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
               <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M4 19V5a2 2 0 0 1 2-2h13v18H6a2 2 0 0 1-2-2Z" />
                 <path d="M4 17h15" />
@@ -73,7 +73,7 @@
               </svg>
               <span data-design-text-token="label-lg" class="font-label text-label-lg">Pustaka</span>
             </a>
-            <a href="#antrean" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
+            <a href="../expanded-queue/ExpandedQueue.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
               <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="9" y1="6" x2="20" y2="6" />
                 <line x1="9" y1="12" x2="20" y2="12" />
@@ -91,26 +91,22 @@
             <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-dimmed uppercase tracking-wider px-gutter-md">Playlist Cepat</span>
             <ul class="flex flex-col gap-gutter-xs">
               <li>
-                <a href="#playlist-senja" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm text-body-sm text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
-                  <span class="w-2 h-2 rounded-full bg-accent-gold shrink-0"></span>
+                <a href="../expanded-playlist/ExpandedPlaylist.html" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm text-body-sm text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
                   <span>Senja di Jakarta</span>
                 </a>
               </li>
               <li>
-                <a href="#playlist-fokus" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm text-body-sm text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
-                  <span class="w-2 h-2 rounded-full bg-glass-terracotta shrink-0"></span>
+                <a href="../expanded-playlist/ExpandedPlaylist.html" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm text-body-sm text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
                   <span>Fokus Studio</span>
                 </a>
               </li>
               <li>
-                <a href="#playlist-akustik" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm text-body-sm text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
-                  <span class="w-2 h-2 rounded-full bg-status-jade shrink-0"></span>
+                <a href="../expanded-playlist/ExpandedPlaylist.html" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm text-body-sm text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
                   <span>Akustik Nusantara</span>
                 </a>
               </li>
               <li>
-                <a href="#playlist-malam" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm text-body-sm text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
-                  <span class="w-2 h-2 rounded-full bg-text-dimmed shrink-0"></span>
+                <a href="../expanded-playlist/ExpandedPlaylist.html" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm text-body-sm text-text-muted hover:text-text-main hover:bg-card-idle transition-colors duration-state-change">
                   <span>Elektronik Malam</span>
                 </a>
               </li>
@@ -159,7 +155,7 @@
                   <line x1="20" y1="20" x2="16.2" y2="16.2" />
                 </svg>
               </span>
-              <input type="search" placeholder="Cari lagu, artis, album, atau video…" class="w-full bg-transparent border-0 p-0 text-body-sm text-text-main placeholder:text-text-dimmed focus:ring-0 focus:outline-none">
+              <input type="search" placeholder="Cari lagu, artis, album, atau videoâ€¦" class="w-full bg-transparent border-0 p-0 text-body-sm text-text-main placeholder:text-text-dimmed focus:ring-0 focus:outline-none">
             </label>
 
             <!-- 4-Tab Segmented Capsule + Refresh -->
@@ -195,7 +191,7 @@
         <main class="px-page-margin pb-section flex flex-col gap-section">
           <!-- Eyebrow + Greeting -->
           <section class="flex flex-col gap-gutter-xs pt-gutter-xs">
-            <span data-design-text-token="label-md" class="font-label text-label-md text-accent-gold tracking-widest uppercase">DISCOVER</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-accent-gold tracking-widest uppercase">JELAJAH</span>
             <h1 data-design-text-token="display-lg" class="font-display text-display-lg text-text-main">Selamat malam, pendengar</h1>
           </section>
 
@@ -215,7 +211,7 @@
                 </div>
                 <div class="flex flex-col gap-gutter-xs">
                   <h3 data-design-text-token="title-md" class="font-title text-title-md text-text-main">Evaluasi</h3>
-                  <a href="#artis-hindia" data-design-text-token="body-sm" class="font-body text-body-sm text-accent-gold hover:underline">Hindia</a>
+                  <a href="../expanded-artist/ExpandedArtist.html" data-design-text-token="body-sm" class="font-body text-body-sm text-accent-gold hover:underline">Hindia</a>
                 </div>
               </article>
 
@@ -228,7 +224,7 @@
                 </div>
                 <div class="flex flex-col gap-gutter-xs">
                   <h3 data-design-text-token="title-md" class="font-title text-title-md text-text-main">Bertaut</h3>
-                  <a href="#artis-nadin" data-design-text-token="body-sm" class="font-body text-body-sm text-accent-gold hover:underline">Nadin Amizah</a>
+                  <a href="../expanded-artist/ExpandedArtist.html" data-design-text-token="body-sm" class="font-body text-body-sm text-accent-gold hover:underline">Nadin Amizah</a>
                 </div>
               </article>
 
@@ -241,7 +237,7 @@
                 </div>
                 <div class="flex flex-col gap-gutter-xs">
                   <h3 data-design-text-token="title-md" class="font-title text-title-md text-text-main">Hati-Hati di Jalan</h3>
-                  <a href="#artis-tulus" data-design-text-token="body-sm" class="font-body text-body-sm text-accent-gold hover:underline">Tulus</a>
+                  <a href="../expanded-artist/ExpandedArtist.html" data-design-text-token="body-sm" class="font-body text-body-sm text-accent-gold hover:underline">Tulus</a>
                 </div>
               </article>
 
@@ -254,7 +250,7 @@
                 </div>
                 <div class="flex flex-col gap-gutter-xs">
                   <h3 data-design-text-token="title-md" class="font-title text-title-md text-text-main">Satu Bulan</h3>
-                  <a href="#artis-bernadya" data-design-text-token="body-sm" class="font-body text-body-sm text-accent-gold hover:underline">Bernadya</a>
+                  <a href="../expanded-artist/ExpandedArtist.html" data-design-text-token="body-sm" class="font-body text-body-sm text-accent-gold hover:underline">Bernadya</a>
                 </div>
               </article>
             </div>
@@ -297,7 +293,7 @@
                   </div>
                   <div class="flex flex-col gap-gutter-xs">
                     <h3 data-design-text-token="title-md" class="font-title text-title-md text-text-main">Ruang Tunggu</h3>
-                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted">Rilis Baru • EP 2026</span>
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted">Rilis Baru â€¢ EP 2026</span>
                   </div>
                 </article>
                 <article class="group rounded-lg bg-card-idle hover:bg-card-hover border border-border-subtle hover:border-accent-gold p-gutter-md flex flex-col gap-gutter-sm transition-colors">
@@ -306,7 +302,7 @@
                   </div>
                   <div class="flex flex-col gap-gutter-xs">
                     <h3 data-design-text-token="title-md" class="font-title text-title-md text-text-main">Playlist Komunitas</h3>
-                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted">Kurasi Jakarta • 32 lagu</span>
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted">Kurasi Jakarta â€¢ 32 lagu</span>
                   </div>
                 </article>
               </div>
@@ -324,7 +320,7 @@
           <img src="../../images/album_hindia_lagipula.jpg" alt="Evaluasi" class="w-12 h-12 rounded-md object-cover border border-border-subtle shrink-0">
           <div class="flex flex-col min-w-0">
             <span data-design-text-token="label-lg" class="font-label text-label-lg text-accent-gold truncate">Evaluasi</span>
-            <a href="#artis-hindia" data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted hover:text-text-main truncate">Hindia</a>
+            <a href="../expanded-artist/ExpandedArtist.html" data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted hover:text-text-main truncate">Hindia</a>
           </div>
         </div>
 

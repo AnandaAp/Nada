@@ -25,7 +25,8 @@ The codebase includes:
 - Infinite radio continuation (Autoplay queue that refetches radio when exhausted)
 - Audio/video modes, quality selector (Auto, 1080p, 720p, 480p, 360p), shuffle, repeat, queue drawer, and volume controls
 - Inline video stage, separate Picture-in-Picture viewport, and 2-row Liquid Glass fullscreen HUD with inline quality switching and diagonal skeleton/buffering shimmer
-- Unified **iLaras v2.0 + Glisse Liquid Glass** design system ([`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md)) with Apple-style fluid motion and shared-component hero transitions
+- Unified **iLaras v2.0 + Glisse Liquid Glass** design system ([`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md)) with the **Nada 2.0 pure-Rust vector icon pack** (`src-tauri/src/icons.rs`), expandable desktop layout (`430×640` mini-player ↔ `1160×740` desktop), and shared-component hero transitions
+- **Nada 2.0 local-first suite (`v0.4.0-Alpha01`)**: no-login Onboarding, dedicated Search with recent history, Local Profile & stats with atomic JSON export/import, synced Lyrics via LRCLIB (click-to-seek, auto-scroll, font sizing, copy), Local Library (`Lagu Disukai` & CRUD playlists), Settings with 5-band peaking biquad Equalizer (`60 Hz – 14 kHz`, 7 presets), and Offline Manager (`Opus / M4A` index, sync verification, delete confirmation)
 - Native Windows system tray with close-to-tray behavior and a rememberable close prompt
 - Run at startup toggle stored in `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run`
 - Single-instance wake-up listener

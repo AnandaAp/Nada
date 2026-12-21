@@ -4743,93 +4743,187 @@ impl NadaApp {
         let mut open_edit = false;
         let mut open_export = false;
         let mut open_import = false;
+        let avail_w = ui.available_width();
         Frame::new()
             .fill(SURFACE_PANEL)
             .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
             .corner_radius(CornerRadius::same(14))
             .inner_margin(Margin::same(16))
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(14.0, 10.0);
-                    let av_sz = if wide { 68.0 } else { 52.0 };
-                    let (av_rect, _) = ui.allocate_exact_size(Vec2::splat(av_sz), Sense::hover());
-                    let p = ui.painter();
-                    p.circle_filled(
-                        av_rect.center(),
-                        av_sz * 0.5,
-                        Color32::from_rgba_unmultiplied(217, 119, 6, 46),
-                    );
-                    p.circle_stroke(av_rect.center(), av_sz * 0.5, Stroke::new(1.8, ACCENT_GOLD));
-                    p.text(
-                        av_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        &initials,
-                        FontId::proportional(if wide { 22.0 } else { 18.0 }),
-                        ACCENT_GOLD,
-                    );
+                let inner_w = (avail_w - 32.0).max(160.0);
+                ui.set_width(inner_w);
+                if wide {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(14.0, 10.0);
+                        let av_sz = 68.0;
+                        let (av_rect, _) = ui.allocate_exact_size(Vec2::splat(av_sz), Sense::hover());
+                        let p = ui.painter();
+                        p.circle_filled(
+                            av_rect.center(),
+                            av_sz * 0.5,
+                            Color32::from_rgba_unmultiplied(217, 119, 6, 46),
+                        );
+                        p.circle_stroke(av_rect.center(), av_sz * 0.5, Stroke::new(1.8, ACCENT_GOLD));
+                        p.text(
+                            av_rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            &initials,
+                            FontId::proportional(22.0),
+                            ACCENT_GOLD,
+                        );
 
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            Frame::new()
+                                .fill(Color32::from_rgba_unmultiplied(16, 185, 129, 36))
+                                .corner_radius(CornerRadius::same(10))
+                                .inner_margin(Margin::symmetric(8, 2))
+                                .show(ui, |ui| {
+                                    ui.label(RichText::new("Lokal").size(10.5).strong().color(STATUS_JADE));
+                                });
+                            ui.label(
+                                RichText::new(&self.profile_name)
+                                    .strong()
+                                    .size(21.0)
+                                    .color(TEXT_MAIN),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} lagu diputar · {} artis",
+                                    self.total_plays, unique_artists
+                                ))
+                                .size(11.5)
+                                .color(TEXT_MUTED),
+                            );
+                        });
+
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if glisse_button(
+                                ui,
+                                "prof_export_btn",
+                                "Ekspor Data",
+                                Vec2::new(98.0, 30.0),
+                                GlisseVariant::Filled(ACCENT_BRASS),
+                            )
+                            .clicked()
+                            {
+                                open_export = true;
+                            }
+                            if glisse_button(
+                                ui,
+                                "prof_import_btn",
+                                "Impor",
+                                Vec2::new(66.0, 30.0),
+                                GlisseVariant::Glass,
+                            )
+                            .clicked()
+                            {
+                                open_import = true;
+                            }
+                            if glisse_button(
+                                ui,
+                                "prof_edit_name_btn",
+                                "Edit Nama",
+                                Vec2::new(86.0, 30.0),
+                                GlisseVariant::Glass,
+                            )
+                            .clicked()
+                            {
+                                open_edit = true;
+                            }
+                        });
+                    });
+                } else {
                     ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 3.0;
-                        Frame::new()
-                            .fill(Color32::from_rgba_unmultiplied(16, 185, 129, 36))
-                            .corner_radius(CornerRadius::same(10))
-                            .inner_margin(Margin::symmetric(8, 2))
-                            .show(ui, |ui| {
-                                ui.label(RichText::new("Lokal").size(10.5).strong().color(STATUS_JADE));
-                            });
-                        ui.label(
-                            RichText::new(&self.profile_name)
-                                .strong()
-                                .size(if wide { 21.0 } else { 17.5 })
-                                .color(TEXT_MAIN),
-                        );
-                        ui.label(
-                            RichText::new(format!(
-                                "{} lagu diputar · {} artis",
-                                self.total_plays, unique_artists
-                            ))
-                            .size(11.5)
-                            .color(TEXT_MUTED),
-                        );
-                    });
+                        ui.spacing_mut().item_spacing.y = 12.0;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            let av_sz = 52.0;
+                            let (av_rect, _) = ui.allocate_exact_size(Vec2::splat(av_sz), Sense::hover());
+                            let p = ui.painter();
+                            p.circle_filled(
+                                av_rect.center(),
+                                av_sz * 0.5,
+                                Color32::from_rgba_unmultiplied(217, 119, 6, 46),
+                            );
+                            p.circle_stroke(av_rect.center(), av_sz * 0.5, Stroke::new(1.8, ACCENT_GOLD));
+                            p.text(
+                                av_rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                &initials,
+                                FontId::proportional(18.0),
+                                ACCENT_GOLD,
+                            );
 
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        if glisse_button(
-                            ui,
-                            "prof_export_btn",
-                            "Ekspor Data",
-                            Vec2::new(98.0, 30.0),
-                            GlisseVariant::Filled(ACCENT_BRASS),
-                        )
-                        .clicked()
-                        {
-                            open_export = true;
-                        }
-                        if glisse_button(
-                            ui,
-                            "prof_import_btn",
-                            "Impor",
-                            Vec2::new(66.0, 30.0),
-                            GlisseVariant::Glass,
-                        )
-                        .clicked()
-                        {
-                            open_import = true;
-                        }
-                        if glisse_button(
-                            ui,
-                            "prof_edit_name_btn",
-                            "Edit Nama",
-                            Vec2::new(86.0, 30.0),
-                            GlisseVariant::Glass,
-                        )
-                        .clicked()
-                        {
-                            open_edit = true;
-                        }
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                Frame::new()
+                                    .fill(Color32::from_rgba_unmultiplied(16, 185, 129, 36))
+                                    .corner_radius(CornerRadius::same(10))
+                                    .inner_margin(Margin::symmetric(8, 2))
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new("Lokal").size(10.0).strong().color(STATUS_JADE));
+                                    });
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&self.profile_name)
+                                            .strong()
+                                            .size(17.5)
+                                            .color(TEXT_MAIN),
+                                    )
+                                    .truncate(),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} lagu diputar · {} artis",
+                                        self.total_plays, unique_artists
+                                    ))
+                                    .size(11.5)
+                                    .color(TEXT_MUTED),
+                                );
+                            });
+                        });
+
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let btn_w = ((inner_w - 16.0) / 3.0).max(76.0);
+                            if glisse_button(
+                                ui,
+                                "prof_edit_name_btn",
+                                "Edit Nama",
+                                Vec2::new(btn_w, 30.0),
+                                GlisseVariant::Glass,
+                            )
+                            .clicked()
+                            {
+                                open_edit = true;
+                            }
+                            if glisse_button(
+                                ui,
+                                "prof_import_btn",
+                                "Impor",
+                                Vec2::new(btn_w, 30.0),
+                                GlisseVariant::Glass,
+                            )
+                            .clicked()
+                            {
+                                open_import = true;
+                            }
+                            if glisse_button(
+                                ui,
+                                "prof_export_btn",
+                                "Ekspor Data",
+                                Vec2::new(btn_w, 30.0),
+                                GlisseVariant::Filled(ACCENT_BRASS),
+                            )
+                            .clicked()
+                            {
+                                open_export = true;
+                            }
+                        });
                     });
-                });
+                }
             });
 
         if open_edit {
@@ -4869,14 +4963,19 @@ impl NadaApp {
         ];
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
-            for (label, val, sub, val_col) in cards {
+            for (idx, (label, val, sub, val_col)) in cards.into_iter().enumerate() {
+                let this_w = if !wide && idx == 2 {
+                    avail_w
+                } else {
+                    card_w
+                };
                 Frame::new()
                     .fill(SURFACE_CARD)
                     .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
                     .corner_radius(CornerRadius::same(12))
                     .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
-                        ui.set_width(card_w - 24.0);
+                        ui.set_width((this_w - 24.0).max(110.0));
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 4.0;
                             ui.label(RichText::new(label).monospace().size(9.5).color(TEXT_DIMMED));
@@ -4912,6 +5011,7 @@ impl NadaApp {
             .corner_radius(CornerRadius::same(12))
             .inner_margin(Margin::same(12))
             .show(ui, |ui| {
+                ui.set_width((avail_w - 24.0).max(120.0));
                 if top_artists.is_empty() {
                     ui.label(
                         RichText::new("Belum ada statistik putar. Putar lagu untuk mulai mencatat artis teratas.")

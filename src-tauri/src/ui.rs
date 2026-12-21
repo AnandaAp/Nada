@@ -7473,7 +7473,7 @@ impl NadaApp {
                         .corner_radius(CornerRadius::same(16))
                         .inner_margin(Margin::same(3))
                         .show(ui, |ui| {
-                            ui.horizontal(|ui| {
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
                                 let pill_bg_idx = ui.painter().add(Shape::Noop);
                                 let tabs = [
@@ -7634,97 +7634,107 @@ impl NadaApp {
                     }
                 });
 
-                // Center zone: transport row + non-overlapping scrubber (20px gutters on both sides)
+                // Center zone: transport row + exact-rect non-overlapping scrubber (20px gutters on both sides)
                 let center_x = left_rect.right() + 20.0;
                 let center_rect = Rect::from_min_size(
                     Pos2::new(center_x, row_rect.top()),
                     Vec2::new(center_w, row_h),
                 );
                 let mut center_ui = ui.new_child(egui::UiBuilder::new().max_rect(center_rect));
-                center_ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    ui.horizontal(|ui| {
-                        let transport_w = 180.0;
-                        let pad = ((center_w - transport_w) * 0.5).max(0.0);
-                        ui.add_space(pad);
-                        ui.spacing_mut().item_spacing.x = 7.0;
-                        let shuf_var = if self.shuffle {
-                            GlisseVariant::ActiveTint(ACCENT_BRASS)
-                        } else {
-                            GlisseVariant::Ghost
-                        };
-                        if glisse_icon_button(ui, "exp_shuf_btn", IconKind::Shuffle, Vec2::new(28.0, 28.0), shuf_var).clicked() {
-                            self.toggle_shuffle();
-                        }
-                        if glisse_icon_button(ui, "exp_prev_btn", IconKind::Prev, Vec2::new(28.0, 28.0), GlisseVariant::Ghost).clicked() {
-                            self.prev_track(snap, ctx);
-                        }
-                        let play_icon = if snap.loading {
-                            IconKind::Loading
-                        } else if snap.playing {
-                            IconKind::Pause
-                        } else {
-                            IconKind::Play
-                        };
-                        if glisse_icon_button(ui, "exp_play_btn", play_icon, Vec2::new(34.0, 34.0), GlisseVariant::Filled(ACCENT_BRASS)).clicked() {
-                            self.toggle_play(snap, ctx);
-                        }
-                        if glisse_icon_button(ui, "exp_next_btn", IconKind::Next, Vec2::new(28.0, 28.0), GlisseVariant::Ghost).clicked() {
-                            self.next_track(false, ctx);
-                        }
-                        let (rep_icon, rep_var) = match self.repeat {
-                            RepeatMode::Off => (IconKind::Repeat, GlisseVariant::Ghost),
-                            RepeatMode::All => (IconKind::Repeat, GlisseVariant::ActiveTint(ACCENT_BRASS)),
-                            RepeatMode::One => (IconKind::RepeatOne, GlisseVariant::ActiveTint(ACCENT_BRASS)),
-                        };
-                        if glisse_icon_button(ui, "exp_rep_btn", rep_icon, Vec2::new(28.0, 28.0), rep_var).clicked() {
-                            self.toggle_repeat();
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.add_sized(
-                                Vec2::new(36.0, 14.0),
-                                egui::Label::new(
-                                    RichText::new(format_time(cur))
-                                        .monospace()
-                                        .size(10.5)
-                                        .color(TEXT_MUTED),
-                                ),
-                            );
-                            let sw = (center_w - 88.0).max(60.0);
-                            let mut spos = cur;
-                            let max_r = if dur > 0.5 { dur } else { 1.0 };
-                            let sresp = studio_slider(
-                                ui,
-                                "exp_seek_slider",
-                                &mut spos,
-                                0.0..=max_r,
-                                sw,
-                                ACCENT_BRASS,
-                            );
-                            if sresp.dragged() || sresp.changed() {
-                                self.seeking_val = Some(spos);
-                            }
-                            if sresp.drag_stopped()
-                                || (sresp.changed() && !ui.input(|i| i.pointer.any_down()))
-                            {
-                                self.seeking_val = None;
-                                self.media.seek(spos);
-                            }
-                            ui.add_sized(
-                                Vec2::new(36.0, 14.0),
-                                egui::Label::new(
-                                    RichText::new(format_time(dur))
-                                        .monospace()
-                                        .size(10.5)
-                                        .color(TEXT_DIMMED),
-                                ),
-                            );
-                        });
-                    });
+                let transport_row = Rect::from_min_size(
+                    center_rect.min,
+                    Vec2::new(center_w, 34.0),
+                );
+                let mut tr_ui = center_ui.new_child(egui::UiBuilder::new().max_rect(transport_row));
+                tr_ui.horizontal_centered(|ui| {
+                    let transport_w = 178.0;
+                    let pad = ((center_w - transport_w) * 0.5).max(0.0);
+                    ui.add_space(pad);
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    let shuf_var = if self.shuffle {
+                        GlisseVariant::ActiveTint(ACCENT_BRASS)
+                    } else {
+                        GlisseVariant::Ghost
+                    };
+                    if glisse_icon_button(ui, "exp_shuf_btn", IconKind::Shuffle, Vec2::new(28.0, 28.0), shuf_var).clicked() {
+                        self.toggle_shuffle();
+                    }
+                    if glisse_icon_button(ui, "exp_prev_btn", IconKind::Prev, Vec2::new(28.0, 28.0), GlisseVariant::Ghost).clicked() {
+                        self.prev_track(snap, ctx);
+                    }
+                    let play_icon = if snap.loading {
+                        IconKind::Loading
+                    } else if snap.playing {
+                        IconKind::Pause
+                    } else {
+                        IconKind::Play
+                    };
+                    if glisse_icon_button(ui, "exp_play_btn", play_icon, Vec2::new(34.0, 34.0), GlisseVariant::Filled(ACCENT_BRASS)).clicked() {
+                        self.toggle_play(snap, ctx);
+                    }
+                    if glisse_icon_button(ui, "exp_next_btn", IconKind::Next, Vec2::new(28.0, 28.0), GlisseVariant::Ghost).clicked() {
+                        self.next_track(false, ctx);
+                    }
+                    let (rep_icon, rep_var) = match self.repeat {
+                        RepeatMode::Off => (IconKind::Repeat, GlisseVariant::Ghost),
+                        RepeatMode::All => (IconKind::Repeat, GlisseVariant::ActiveTint(ACCENT_BRASS)),
+                        RepeatMode::One => (IconKind::RepeatOne, GlisseVariant::ActiveTint(ACCENT_BRASS)),
+                    };
+                    if glisse_icon_button(ui, "exp_rep_btn", rep_icon, Vec2::new(28.0, 28.0), rep_var).clicked() {
+                        self.toggle_repeat();
+                    }
                 });
+
+                // Exact-rect scrubber row so timestamps can never overlap the orange track
+                let time_w = 40.0;
+                let time_gap = 10.0;
+                let scrub_row = Rect::from_min_size(
+                    Pos2::new(center_rect.left(), center_rect.top() + 38.0),
+                    Vec2::new(center_w, 18.0),
+                );
+                let time_l_rect = Rect::from_min_size(scrub_row.min, Vec2::new(time_w, 18.0));
+                let time_r_rect = Rect::from_min_max(
+                    Pos2::new(scrub_row.right() - time_w, scrub_row.top()),
+                    scrub_row.right_bottom(),
+                );
+                let slider_rect = Rect::from_min_max(
+                    Pos2::new(time_l_rect.right() + time_gap, scrub_row.top()),
+                    Pos2::new((time_r_rect.left() - time_gap).max(time_l_rect.right() + time_gap + 40.0), scrub_row.bottom()),
+                );
+                center_ui.painter().text(
+                    Pos2::new(time_l_rect.right(), time_l_rect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    format_time(cur),
+                    egui::FontId::monospace(10.5),
+                    TEXT_MUTED,
+                );
+                center_ui.painter().text(
+                    Pos2::new(time_r_rect.left(), time_r_rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    format_time(dur),
+                    egui::FontId::monospace(10.5),
+                    TEXT_DIMMED,
+                );
+                let mut slider_ui = center_ui.new_child(egui::UiBuilder::new().max_rect(slider_rect));
+                let mut spos = cur;
+                let max_r = if dur > 0.5 { dur } else { 1.0 };
+                let sresp = studio_slider(
+                    &mut slider_ui,
+                    "exp_seek_slider",
+                    &mut spos,
+                    0.0..=max_r,
+                    slider_rect.width(),
+                    ACCENT_BRASS,
+                );
+                if sresp.dragged() || sresp.changed() {
+                    self.seeking_val = Some(spos);
+                }
+                if sresp.drag_stopped()
+                    || (sresp.changed() && !ui.input(|i| i.pointer.any_down()))
+                {
+                    self.seeking_val = None;
+                    self.media.seek(spos);
+                }
 
                 // Right zone: strictly reserved width (no overlap with center scrubber!)
                 let right_rect = Rect::from_min_max(
@@ -9834,11 +9844,27 @@ impl eframe::App for NadaApp {
                             ui.allocate_exact_size(main_rect.size(), Sense::click());
                         let painter = ui.painter_at(scrim_rect);
                         if let Some(blur_tex) = &self.video_blur_tex {
+                            let bt = blur_tex.size_vec2();
+                            let uv = if bt.x > 0.0 && bt.y > 0.0 {
+                                let rect_aspect = scrim_rect.width() / scrim_rect.height().max(1.0);
+                                let tex_aspect = bt.x / bt.y;
+                                if rect_aspect > tex_aspect {
+                                    let vh = tex_aspect / rect_aspect;
+                                    let y0 = (1.0 - vh) * 0.5;
+                                    Rect::from_min_max(Pos2::new(0.0, y0), Pos2::new(1.0, y0 + vh))
+                                } else {
+                                    let vw = rect_aspect / tex_aspect;
+                                    let x0 = (1.0 - vw) * 0.5;
+                                    Rect::from_min_max(Pos2::new(x0, 0.0), Pos2::new(x0 + vw, 1.0))
+                                }
+                            } else {
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))
+                            };
                             painter.image(
                                 blur_tex.id(),
                                 scrim_rect,
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                Color32::from_white_alpha((215.0 * video_ease).round() as u8),
+                                uv,
+                                Color32::from_white_alpha((220.0 * video_ease).round() as u8),
                             );
                         }
                         painter.rect_filled(
@@ -9848,20 +9874,36 @@ impl eframe::App for NadaApp {
                                 10,
                                 11,
                                 16,
-                                (175.0 * video_ease).round() as u8,
+                                (205.0 * video_ease).round() as u8,
                             ),
                         );
-                    });
-                let max_h = (main_rect.height() - 28.0).clamp(220.0, 520.0);
-                let max_w = (main_rect.width() - 28.0).max(240.0);
-                let center_pos = Pos2::new(main_rect.center().x, main_rect.center().y);
-                egui::Area::new(Id::unique("exp_theater_video_stage"))
-                    .order(Order::Middle)
-                    .anchor(egui::Align2::CENTER_CENTER, center_pos - screen.center())
-                    .constrain_to(main_rect)
-                    .show(&ctx, |ui| {
-                        ui.set_max_width(max_w);
-                        self.render_video_stage_sized(ui, video_ease, snap.loading, max_h);
+                        painter.rect_stroke(
+                            scrim_rect,
+                            CornerRadius::same(16),
+                            Stroke::new(
+                                1.0,
+                                Color32::from_rgba_unmultiplied(
+                                    255,
+                                    255,
+                                    255,
+                                    (24.0 * video_ease).round() as u8,
+                                ),
+                            ),
+                            StrokeKind::Inside,
+                        );
+
+                        // Render the 16:9 theater video strictly centered inside scrim_rect
+                        let max_h = (scrim_rect.height() - 36.0).clamp(220.0, 620.0);
+                        let max_w = (scrim_rect.width() - 40.0).max(240.0);
+                        let full_h = (max_w * 9.0 / 16.0).min(max_h);
+                        let vid_w = (full_h * 16.0 / 9.0).min(max_w);
+                        let vid_h = (full_h * video_ease).max(1.0);
+                        let vid_rect = Rect::from_center_size(
+                            scrim_rect.center(),
+                            Vec2::new(vid_w, vid_h),
+                        );
+                        let mut vid_ui = ui.new_child(egui::UiBuilder::new().max_rect(vid_rect));
+                        self.render_video_stage_sized(&mut vid_ui, video_ease, snap.loading, full_h);
                     });
             }
 

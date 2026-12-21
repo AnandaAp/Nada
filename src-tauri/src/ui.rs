@@ -7193,23 +7193,6 @@ impl NadaApp {
                         ui.add_space(4.0);
                         ui.label(RichText::new("nada").size(22.0).strong().color(TEXT_MAIN));
                         ui.label(RichText::new(".").size(22.0).strong().color(ACCENT_GOLD));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if glisse_icon_button(
-                                ui,
-                                "collapse_mini_btn",
-                                IconKind::Collapse,
-                                Vec2::new(28.0, 28.0),
-                                GlisseVariant::Ghost,
-                            )
-                            .on_hover_text("Kembali ke Mini-Player (430×640)")
-                            .clicked()
-                            {
-                                ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
-                                ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
-                                    430.0, 640.0,
-                                )));
-                            }
-                        });
                     });
 
                     ui.add_space(16.0);

@@ -3046,11 +3046,24 @@ impl NadaApp {
     }
 
     fn render_video_stage(&mut self, ui: &mut Ui, ease: f32, is_loading: bool) {
+        self.render_video_stage_sized(ui, ease, is_loading, 242.0);
+    }
+
+    fn render_video_stage_sized(
+        &mut self,
+        ui: &mut Ui,
+        ease: f32,
+        is_loading: bool,
+        max_h: f32,
+    ) {
         if ease <= 0.005 {
             return;
         }
-        let w = ui.available_width();
-        let full_h = (w * 9.0 / 16.0).min(242.0);
+        let avail_w = ui.available_width();
+        let full_h = (avail_w * 9.0 / 16.0).min(max_h);
+        // Match container width strictly to 16:9 height so there are never black pillarboxes
+        // or detached 720p / PiP / Fullscreen overlays floating in empty space.
+        let w = (full_h * 16.0 / 9.0).min(avail_w);
         let stage_h = (full_h * ease).max(1.0);
         let (stage_rect, stage_resp) =
             ui.allocate_exact_size(Vec2::new(w, stage_h), Sense::click());
@@ -7513,13 +7526,16 @@ impl NadaApp {
             .inner_margin(Margin::symmetric(16, 10))
             .show(ui, |ui| {
                 let total_w = ui.available_width();
-                let side_w = (total_w * 0.27).clamp(180.0, 290.0);
-                let center_w = (total_w - side_w * 2.0 - 24.0).max(240.0);
-                let row_h = 56.0;
+                let right_w = if self.want_video { 386.0 } else { 318.0 };
+                let left_w = (total_w * 0.22)
+                    .clamp(160.0, 260.0)
+                    .min((total_w - right_w - 260.0).max(140.0));
+                let center_w = (total_w - left_w - right_w - 40.0).max(180.0);
+                let row_h = 58.0;
                 let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_w, row_h), Sense::hover());
 
-                // Left: mini art + title/artist
-                let left_rect = Rect::from_min_size(row_rect.min, Vec2::new(side_w, row_h));
+                // Left zone: mini art + title/artist (strictly bounded to left_w)
+                let left_rect = Rect::from_min_size(row_rect.min, Vec2::new(left_w, row_h));
                 let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect));
                 left_ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
@@ -7554,15 +7570,20 @@ impl NadaApp {
                     }
                 });
 
-                // Center: transport row + wide scrubber
-                let center_rect = Rect::from_center_size(row_rect.center(), Vec2::new(center_w, row_h));
+                // Center zone: transport row + non-overlapping scrubber (20px gutters on both sides)
+                let center_x = left_rect.right() + 20.0;
+                let center_rect = Rect::from_min_size(
+                    Pos2::new(center_x, row_rect.top()),
+                    Vec2::new(center_w, row_h),
+                );
                 let mut center_ui = ui.new_child(egui::UiBuilder::new().max_rect(center_rect));
-                center_ui.vertical_centered(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
+                center_ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
                     ui.horizontal(|ui| {
-                        let pad = ((center_w - 178.0) * 0.5).max(0.0);
+                        let transport_w = 180.0;
+                        let pad = ((center_w - transport_w) * 0.5).max(0.0);
                         ui.add_space(pad);
-                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.spacing_mut().item_spacing.x = 7.0;
                         let shuf_var = if self.shuffle {
                             GlisseVariant::ActiveTint(ACCENT_BRASS)
                         } else {
@@ -7571,7 +7592,7 @@ impl NadaApp {
                         if glisse_icon_button(ui, "exp_shuf_btn", IconKind::Shuffle, Vec2::new(28.0, 28.0), shuf_var).clicked() {
                             self.toggle_shuffle();
                         }
-                        if glisse_icon_button(ui, "exp_prev_btn", IconKind::Prev, Vec2::new(30.0, 30.0), GlisseVariant::Ghost).clicked() {
+                        if glisse_icon_button(ui, "exp_prev_btn", IconKind::Prev, Vec2::new(28.0, 28.0), GlisseVariant::Ghost).clicked() {
                             self.prev_track(snap, ctx);
                         }
                         let play_icon = if snap.loading {
@@ -7581,10 +7602,10 @@ impl NadaApp {
                         } else {
                             IconKind::Play
                         };
-                        if glisse_icon_button(ui, "exp_play_btn", play_icon, Vec2::new(36.0, 36.0), GlisseVariant::Filled(ACCENT_BRASS)).clicked() {
+                        if glisse_icon_button(ui, "exp_play_btn", play_icon, Vec2::new(34.0, 34.0), GlisseVariant::Filled(ACCENT_BRASS)).clicked() {
                             self.toggle_play(snap, ctx);
                         }
-                        if glisse_icon_button(ui, "exp_next_btn", IconKind::Next, Vec2::new(30.0, 30.0), GlisseVariant::Ghost).clicked() {
+                        if glisse_icon_button(ui, "exp_next_btn", IconKind::Next, Vec2::new(28.0, 28.0), GlisseVariant::Ghost).clicked() {
                             self.next_track(false, ctx);
                         }
                         let (rep_icon, rep_var) = match self.repeat {
@@ -7597,31 +7618,55 @@ impl NadaApp {
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.add_sized(
-                            Vec2::new(36.0, 14.0),
-                            egui::Label::new(RichText::new(format_time(cur)).monospace().size(10.5).color(TEXT_MUTED)),
-                        );
-                        let sw = (ui.available_width() - 42.0).max(80.0);
-                        let mut spos = cur;
-                        let max_r = if dur > 0.5 { dur } else { 1.0 };
-                        let sresp = studio_slider(ui, "exp_seek_slider", &mut spos, 0.0..=max_r, sw, ACCENT_BRASS);
-                        if sresp.dragged() || sresp.changed() {
-                            self.seeking_val = Some(spos);
-                        }
-                        if sresp.drag_stopped() || (sresp.changed() && !ui.input(|i| i.pointer.any_down())) {
-                            self.seeking_val = None;
-                            self.media.seek(spos);
-                        }
-                        ui.add_sized(
-                            Vec2::new(36.0, 14.0),
-                            egui::Label::new(RichText::new(format_time(dur)).monospace().size(10.5).color(TEXT_DIMMED)),
-                        );
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add_sized(
+                                Vec2::new(36.0, 14.0),
+                                egui::Label::new(
+                                    RichText::new(format_time(cur))
+                                        .monospace()
+                                        .size(10.5)
+                                        .color(TEXT_MUTED),
+                                ),
+                            );
+                            let sw = (center_w - 88.0).max(60.0);
+                            let mut spos = cur;
+                            let max_r = if dur > 0.5 { dur } else { 1.0 };
+                            let sresp = studio_slider(
+                                ui,
+                                "exp_seek_slider",
+                                &mut spos,
+                                0.0..=max_r,
+                                sw,
+                                ACCENT_BRASS,
+                            );
+                            if sresp.dragged() || sresp.changed() {
+                                self.seeking_val = Some(spos);
+                            }
+                            if sresp.drag_stopped()
+                                || (sresp.changed() && !ui.input(|i| i.pointer.any_down()))
+                            {
+                                self.seeking_val = None;
+                                self.media.seek(spos);
+                            }
+                            ui.add_sized(
+                                Vec2::new(36.0, 14.0),
+                                egui::Label::new(
+                                    RichText::new(format_time(dur))
+                                        .monospace()
+                                        .size(10.5)
+                                        .color(TEXT_DIMMED),
+                                ),
+                            );
+                        });
                     });
                 });
 
-                // Right: Video pill, Volume, Queue, PiP/Fullscreen
-                let right_rect = Rect::from_min_max(Pos2::new(row_rect.right() - side_w, row_rect.top()), row_rect.right_bottom());
+                // Right zone: strictly reserved width (no overlap with center scrubber!)
+                let right_rect = Rect::from_min_max(
+                    Pos2::new(row_rect.right() - right_w, row_rect.top()),
+                    row_rect.right_bottom(),
+                );
                 let mut right_ui = ui.new_child(egui::UiBuilder::new().max_rect(right_rect));
                 right_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
@@ -9687,14 +9732,6 @@ impl eframe::App for NadaApp {
                                         .show(ui, |ui| {
                                             // Clearance for floating topbar
                                             ui.add_space(60.0);
-                                            if video_ease > 0.005 {
-                                                let stage_w = (main_w - 16.0).min(680.0);
-                                                ui.vertical_centered(|ui| {
-                                                    ui.set_width(stage_w);
-                                                    self.render_video_stage(ui, video_ease, snap.loading);
-                                                });
-                                                ui.add_space(12.0);
-                                            }
                                             if let Some(st) = &self.status_text {
                                                 ui.label(
                                                     RichText::new(st)
@@ -9715,6 +9752,55 @@ impl eframe::App for NadaApp {
                     );
                 });
 
+            // Expanded Mode theater video stage + ambient blurred backdrop (matches Compact Mode!)
+            let bar_x = screen.left() + 10.0 + sb_w + gap;
+            let main_area_w = (screen.width() - 20.0 - sb_w - gap).max(260.0);
+            if video_ease > 0.005 {
+                let stage_top = screen.top() + top_pad + 58.0;
+                let stage_bottom = screen.bottom() - 96.0;
+                let main_rect = Rect::from_min_max(
+                    Pos2::new(bar_x, stage_top),
+                    Pos2::new(bar_x + main_area_w, stage_bottom.max(stage_top + 120.0)),
+                );
+                egui::Area::new(Id::unique("exp_video_blur_scrim"))
+                    .order(Order::Middle)
+                    .fixed_pos(main_rect.min)
+                    .show(&ctx, |ui| {
+                        let (scrim_rect, _) =
+                            ui.allocate_exact_size(main_rect.size(), Sense::click());
+                        let painter = ui.painter_at(scrim_rect);
+                        if let Some(blur_tex) = &self.video_blur_tex {
+                            painter.image(
+                                blur_tex.id(),
+                                scrim_rect,
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                Color32::from_white_alpha((215.0 * video_ease).round() as u8),
+                            );
+                        }
+                        painter.rect_filled(
+                            scrim_rect,
+                            CornerRadius::same(16),
+                            Color32::from_rgba_unmultiplied(
+                                10,
+                                11,
+                                16,
+                                (175.0 * video_ease).round() as u8,
+                            ),
+                        );
+                    });
+                let max_h = (main_rect.height() - 28.0).clamp(220.0, 520.0);
+                let max_w = (main_rect.width() - 28.0).max(240.0);
+                let center_pos = Pos2::new(main_rect.center().x, main_rect.center().y);
+                egui::Area::new(Id::unique("exp_theater_video_stage"))
+                    .order(Order::Middle)
+                    .anchor(egui::Align2::CENTER_CENTER, center_pos - screen.center())
+                    .constrain_to(main_rect)
+                    .show(&ctx, |ui| {
+                        ui.set_max_width(max_w);
+                        self.render_video_stage_sized(ui, video_ease, snap.loading, max_h);
+                    });
+            }
+
             // Floating translucent glass Sidebar (full height minus player bar)
             let sb_h = (screen.height() - top_pad - 10.0 - 88.0).max(200.0);
             egui::Area::new(Id::unique("exp_floating_sidebar"))
@@ -9726,8 +9812,7 @@ impl eframe::App for NadaApp {
                 });
 
             // Floating translucent glass Topbar spanning main area
-            let bar_x = screen.left() + 10.0 + sb_w + gap;
-            let topbar_w = (screen.width() - 20.0 - sb_w - gap).max(260.0);
+            let topbar_w = main_area_w;
             let tb_area = egui::Area::new(Id::unique("exp_floating_topbar"))
                 .order(Order::Middle)
                 .fixed_pos(Pos2::new(bar_x, screen.top() + top_pad))

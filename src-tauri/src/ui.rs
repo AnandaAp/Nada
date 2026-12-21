@@ -3448,6 +3448,8 @@ impl NadaApp {
         let cur = self.seeking_val.unwrap_or(snap.position_secs).clamp(0.0, dur.max(0.0));
         let is_seeking = self.seeking_val.is_some();
         let cur_volume = self.volume;
+        let is_shuffle = self.shuffle;
+        let cur_repeat = self.repeat;
         let cur_quality = self.video_quality;
         let active_res = self
             .video_tex
@@ -3468,6 +3470,8 @@ impl NadaApp {
         let toggle_play = Arc::new(AtomicBool::new(false));
         let prev_req = Arc::new(AtomicBool::new(false));
         let next_req = Arc::new(AtomicBool::new(false));
+        let toggle_shuffle = Arc::new(AtomicBool::new(false));
+        let toggle_repeat = Arc::new(AtomicBool::new(false));
         let toggle_mute = Arc::new(AtomicBool::new(false));
         let moved_now = Arc::new(AtomicBool::new(false));
         let quality_menu_open_now = Arc::new(AtomicBool::new(false));
@@ -3484,6 +3488,8 @@ impl NadaApp {
         let toggle_cl = toggle_play.clone();
         let prev_cl = prev_req.clone();
         let next_cl = next_req.clone();
+        let shuf_cl = toggle_shuffle.clone();
+        let rep_cl = toggle_repeat.clone();
         let mute_cl = toggle_mute.clone();
         let moved_cl = moved_now.clone();
         let qmenu_cl = quality_menu_open_now.clone();
@@ -3595,8 +3601,8 @@ impl NadaApp {
                         });
                     });
 
-                    let bar_w = (rect.width() - 64.0).clamp(420.0, 740.0);
-                    let bar_h = 84.0;
+                    let bar_w = (rect.width() - 64.0).clamp(520.0, 820.0);
+                    let bar_h = 86.0;
                     let base_center = Pos2::new(rect.center().x, rect.bottom() - 58.0);
                     let hit_rect =
                         Rect::from_center_size(base_center, Vec2::new(bar_w + 24.0, bar_h + 24.0));
@@ -3740,15 +3746,15 @@ impl NadaApp {
                                 );
                             });
 
-                            // Row 2: 3-zone Transport & Utilities (Info | Transport | Quality + Vol + PiP + Exit)
+                            // Row 2: 3-zone Transport & Utilities (Info | Shuffle·Prev·Play·Next·Repeat | Vol + Quality + PiP + Exit)
                             let row_rect = Rect::from_min_size(
                                 ui.cursor().min,
                                 Vec2::new(inner_rect.width(), 38.0),
                             );
                             let _ = ui.allocate_rect(row_rect, Sense::hover());
 
-                            let center_w = 112.0;
-                            let side_w = ((row_rect.width() - center_w) * 0.5 - 8.0).max(80.0);
+                            let center_w = 184.0;
+                            let side_w = ((row_rect.width() - center_w) * 0.5 - 10.0).max(100.0);
 
                             // Left: Track title & artist
                             let left_rect = Rect::from_min_size(
@@ -3780,7 +3786,7 @@ impl NadaApp {
                                 }
                             });
 
-                            // Center: Prev · Play/Pause · Next
+                            // Center: Shuffle · Prev · Play/Pause · Next · Repeat
                             let center_rect = Rect::from_center_size(
                                 row_rect.center(),
                                 Vec2::new(center_w, row_rect.height()),
@@ -3788,7 +3794,30 @@ impl NadaApp {
                             let mut center_ui =
                                 ui.new_child(egui::UiBuilder::new().max_rect(center_rect));
                             center_ui.horizontal_centered(|ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                let shuf_var = if is_shuffle {
+                                    GlisseVariant::ActiveTint(ACCENT_BRASS)
+                                } else {
+                                    GlisseVariant::Ghost
+                                };
+                                let shuf_tip = if is_shuffle {
+                                    "Acak: Aktif"
+                                } else {
+                                    "Acak: Mati"
+                                };
+                                if glisse_icon_button(
+                                    ui,
+                                    "fs_shuf_btn",
+                                    IconKind::Shuffle,
+                                    Vec2::new(30.0, 30.0),
+                                    shuf_var,
+                                )
+                                .on_hover_text(shuf_tip)
+                                .clicked()
+                                {
+                                    shuf_cl.store(true, Ordering::Release);
+                                }
+
                                 if glisse_icon_button(
                                     ui,
                                     "fs_prev_btn",
@@ -3833,6 +3862,36 @@ impl NadaApp {
                                 .clicked()
                                 {
                                     next_cl.store(true, Ordering::Release);
+                                }
+
+                                let (rep_icon, rep_var, rep_tip) = match cur_repeat {
+                                    RepeatMode::Off => (
+                                        IconKind::Repeat,
+                                        GlisseVariant::Ghost,
+                                        "Ulangi: Mati",
+                                    ),
+                                    RepeatMode::All => (
+                                        IconKind::Repeat,
+                                        GlisseVariant::ActiveTint(ACCENT_BRASS),
+                                        "Ulangi: Semua",
+                                    ),
+                                    RepeatMode::One => (
+                                        IconKind::RepeatOne,
+                                        GlisseVariant::ActiveTint(ACCENT_BRASS),
+                                        "Ulangi: Satu lagu",
+                                    ),
+                                };
+                                if glisse_icon_button(
+                                    ui,
+                                    "fs_rep_btn",
+                                    rep_icon,
+                                    Vec2::new(30.0, 30.0),
+                                    rep_var,
+                                )
+                                .on_hover_text(rep_tip)
+                                .clicked()
+                                {
+                                    rep_cl.store(true, Ordering::Release);
                                 }
                             });
 
@@ -3953,6 +4012,12 @@ impl NadaApp {
         }
         if next_req.load(Ordering::Acquire) {
             self.next_track(false, ctx);
+        }
+        if toggle_shuffle.load(Ordering::Acquire) {
+            self.toggle_shuffle();
+        }
+        if toggle_repeat.load(Ordering::Acquire) {
+            self.toggle_repeat();
         }
         if toggle_mute.load(Ordering::Acquire) {
             if self.volume > 0.001 {

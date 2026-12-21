@@ -25,6 +25,7 @@ use crate::profile::{
     read_backup, write_backup, AudioQualityPref, LocalBackup, ONBOARDING_TASTES,
 };
 use crate::remote::DesktopBackend;
+use crate::updater::{check_for_updates, UpdateCheckResult};
 use crate::{HomeItem, StreamsResponse, Track};
 use nada_core::{format_subscriber_count, AlbumDetail, AlbumSummary, ArtistDetail, ArtistSummary};
 use tray_icon::menu::CheckMenuItem;
@@ -1015,6 +1016,7 @@ enum AsyncEvent {
         track_id: String,
         res: Result<LyricsData, String>,
     },
+    UpdateChecked(Result<UpdateCheckResult, String>),
 }
 
 struct AutoAdvanceState {
@@ -1108,6 +1110,7 @@ pub enum TrayCmd {
     TogglePlay,
     ToggleStartup,
     ToggleCloseToTray,
+    CheckUpdates,
     Quit,
 }
 
@@ -1223,6 +1226,9 @@ pub struct NadaApp {
     offline_index: OfflineIndex,
     offline_modal: OfflineModal,
     offline_filter: u8,
+    // Update checker (GitHub Releases)
+    update_checking: bool,
+    update_status: Option<Result<UpdateCheckResult, String>>,
     fs_last_pointer_move: Instant,
     fs_last_pointer_pos: Option<Pos2>,
     fs_quality_menu_open: bool,
@@ -1557,6 +1563,8 @@ impl NadaApp {
             offline_index,
             offline_modal: OfflineModal::None,
             offline_filter: 0,
+            update_checking: false,
+            update_status: None,
             fs_last_pointer_move: Instant::now(),
             fs_last_pointer_pos: None,
             fs_quality_menu_open: false,
@@ -2391,6 +2399,11 @@ impl NadaApp {
                     };
                     self.save_prefs();
                 }
+                TrayCmd::CheckUpdates => {
+                    self.window_hidden = false;
+                    self.view = ActiveView::Settings;
+                    self.check_updates(ctx);
+                }
                 TrayCmd::Quit => {
                     self.allow_quit.store(true, Ordering::Release);
                     self.media.stop();
@@ -2620,6 +2633,21 @@ impl NadaApp {
                             }
                         }
                     }
+                }
+                AsyncEvent::UpdateChecked(res) => {
+                    self.update_checking = false;
+                    match &res {
+                        Ok(info) if info.is_newer => {
+                            self.show_toast(format!("Pembaruan tersedia: {}", info.latest_tag));
+                        }
+                        Ok(_) => {
+                            self.show_toast("Sudah versi terbaru");
+                        }
+                        Err(e) => {
+                            self.show_toast(e.clone());
+                        }
+                    }
+                    self.update_status = Some(res);
                 }
             }
         }
@@ -6383,6 +6411,216 @@ impl NadaApp {
         if open_offline {
             self.view = ActiveView::Offline;
         }
+
+        ui.add_space(12.0);
+        // Sistem & Aplikasi card (synced directly with native system tray!)
+        let startup_on = self.startup_item.is_checked();
+        let tray_on = self.close_action == Some(CloseAction::MinimizeToTray);
+        let mut toggle_startup = false;
+        let mut toggle_tray = false;
+        Frame::new()
+            .fill(SURFACE_PANEL)
+            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+            .corner_radius(CornerRadius::same(14))
+            .inner_margin(Margin::same(16))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(RichText::new("Sistem & Aplikasi").strong().size(14.5).color(TEXT_MAIN));
+                ui.add_space(10.0);
+
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Jalankan saat startup").strong().size(13.0).color(TEXT_MAIN));
+                        ui.label(
+                            RichText::new("Buka otomatis saat Windows menyala")
+                                .size(11.5)
+                                .color(TEXT_MUTED),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let var = if startup_on {
+                            GlisseVariant::ActiveTint(STATUS_JADE)
+                        } else {
+                            GlisseVariant::Glass
+                        };
+                        if glisse_button(
+                            ui,
+                            "set_startup_toggle",
+                            if startup_on { "Aktif" } else { "Mati" },
+                            Vec2::new(62.0, 26.0),
+                            var,
+                        )
+                        .clicked()
+                        {
+                            toggle_startup = true;
+                        }
+                    });
+                });
+
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(8.0);
+
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Jalankan di system tray").strong().size(13.0).color(TEXT_MAIN));
+                        ui.label(
+                            RichText::new("Tetap berjalan saat jendela ditutup")
+                                .size(11.5)
+                                .color(TEXT_MUTED),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let var = if tray_on {
+                            GlisseVariant::ActiveTint(STATUS_JADE)
+                        } else {
+                            GlisseVariant::Glass
+                        };
+                        if glisse_button(
+                            ui,
+                            "set_tray_toggle",
+                            if tray_on { "Aktif" } else { "Mati" },
+                            Vec2::new(62.0, 26.0),
+                            var,
+                        )
+                        .clicked()
+                        {
+                            toggle_tray = true;
+                        }
+                    });
+                });
+            });
+
+        if toggle_startup {
+            let next = !startup_on;
+            if crate::run_at_startup::set_enabled(next) {
+                self.startup_item.set_checked(next);
+            } else {
+                self.show_toast("Gagal mengubah pengaturan startup");
+            }
+        }
+        if toggle_tray {
+            let next = !tray_on;
+            self.close_action = if next {
+                Some(CloseAction::MinimizeToTray)
+            } else {
+                None
+            };
+            self.tray_close_item.set_checked(next);
+            self.save_prefs();
+        }
+
+        ui.add_space(12.0);
+        // Pembaruan card (GitHub Releases update checker)
+        let mut do_check_update = false;
+        let mut open_release_url: Option<String> = None;
+        Frame::new()
+            .fill(SURFACE_PANEL)
+            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+            .corner_radius(CornerRadius::same(14))
+            .inner_margin(Margin::same(16))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Pembaruan").strong().size(14.5).color(TEXT_MAIN));
+                        ui.label(
+                            RichText::new(format!("Nada v{}", env!("CARGO_PKG_VERSION")))
+                                .monospace()
+                                .size(11.5)
+                                .color(TEXT_MUTED),
+                        );
+                        if self.update_checking {
+                            ui.label(
+                                RichText::new("Memeriksa pembaruan…")
+                                    .size(11.5)
+                                    .color(ACCENT_GOLD),
+                            );
+                        } else if let Some(status) = &self.update_status {
+                            match status {
+                                Ok(info) if info.is_newer => {
+                                    ui.label(
+                                        RichText::new(format!("Tersedia {}", info.latest_tag))
+                                            .size(11.5)
+                                            .color(ACCENT_GOLD),
+                                    );
+                                }
+                                Ok(_) => {
+                                    ui.label(
+                                        RichText::new("Sudah versi terbaru")
+                                            .size(11.5)
+                                            .color(STATUS_JADE),
+                                    );
+                                }
+                                Err(err) => {
+                                    ui.label(
+                                        RichText::new(err)
+                                            .size(11.5)
+                                            .color(GLASS_TERRACOTTA),
+                                    );
+                                }
+                            }
+                        }
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let btn_label = if self.update_checking {
+                            "Memeriksa…"
+                        } else {
+                            "Cek Pembaruan"
+                        };
+                        if glisse_icon_text_button(
+                            ui,
+                            "set_check_update_btn",
+                            IconKind::Refresh,
+                            btn_label,
+                            Vec2::new(132.0, 28.0),
+                            GlisseVariant::Glass,
+                        )
+                        .clicked()
+                            && !self.update_checking
+                        {
+                            do_check_update = true;
+                        }
+                        if let Some(Ok(info)) = &self.update_status {
+                            if info.is_newer
+                                && glisse_button(
+                                    ui,
+                                    "set_download_update_btn",
+                                    "Unduh",
+                                    Vec2::new(70.0, 28.0),
+                                    GlisseVariant::Filled(ACCENT_BRASS),
+                                )
+                                .clicked()
+                            {
+                                open_release_url = Some(info.release_url.clone());
+                            }
+                        }
+                    });
+                });
+            });
+
+        if do_check_update {
+            self.check_updates(_ctx);
+        }
+        if let Some(url) = open_release_url {
+            _ctx.open_url(egui::OpenUrl::new_tab(url));
+        }
+    }
+
+    fn check_updates(&mut self, ctx: &egui::Context) {
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        let client = self.cover_http.clone();
+        let tx = self.ev_tx.clone();
+        let ctx_cl = ctx.clone();
+        self.rt.spawn(async move {
+            let res = check_for_updates(&client).await;
+            let _ = tx.send(AsyncEvent::UpdateChecked(res));
+            ctx_cl.request_repaint();
+        });
     }
 
     fn render_offline_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {

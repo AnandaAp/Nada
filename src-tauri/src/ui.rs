@@ -2799,12 +2799,10 @@ impl NadaApp {
                             Vec2::new(28.0, 28.0),
                             GlisseVariant::Ghost,
                         )
-                        .on_hover_text("Perluas ke Mode Desktop")
+                        .on_hover_text("Layar Penuh")
                         .clicked()
                         {
-                            ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
-                                1160.0, 740.0,
-                            )));
+                            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
                         }
                     });
                 });
@@ -7321,6 +7319,7 @@ impl NadaApp {
                     .on_hover_text("Kembali ke Mini-Player (430×640)")
                     .clicked()
                     {
+                        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
                         ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
                         ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(430.0, 640.0)));
                     }
@@ -9964,14 +9963,13 @@ impl eframe::App for NadaApp {
                         }
                         if drag_resp.double_clicked() {
                             if expanded {
+                                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
                                 ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
                                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
                                     430.0, 640.0,
                                 )));
                             } else {
-                                ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
-                                    1160.0, 740.0,
-                                )));
+                                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
                             }
                         }
 
@@ -9999,7 +9997,7 @@ impl eframe::App for NadaApp {
                             let (exp_icon, exp_tip) = if expanded {
                                 (IconKind::Collapse, "Kembali ke Mini-Player")
                             } else {
-                                (IconKind::Expand, "Perluas ke Mode Desktop")
+                                (IconKind::Expand, "Layar Penuh")
                             };
                             if glisse_icon_button(
                                 ui,
@@ -10012,14 +10010,13 @@ impl eframe::App for NadaApp {
                             .clicked()
                             {
                                 if expanded {
+                                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
                                     ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
                                     ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
                                         430.0, 640.0,
                                     )));
                                 } else {
-                                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
-                                        1160.0, 740.0,
-                                    )));
+                                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
                                 }
                             }
                             if glisse_icon_button(

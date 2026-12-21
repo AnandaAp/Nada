@@ -8768,7 +8768,7 @@ impl NadaApp {
             self.enqueue_track(t, false, ctx);
         }
         if let Some(t) = ctx_like_track {
-            let liked = self.library.toggle_like(&t);
+            let liked = self.library.toggle_like(t);
             let _ = save_library(&self.library_path, &self.library);
             self.show_toast(if liked {
                 "Ditambahkan ke Lagu Disukai"
@@ -9688,7 +9688,7 @@ impl NadaApp {
                 }
                 TrackListAction::ToggleLike(idx) => {
                     if let Some(t) = self.results.get(idx).cloned() {
-                        let liked = self.library.toggle_like(&t);
+                        let liked = self.library.toggle_like(t);
                         let _ = save_library(&self.library_path, &self.library);
                         self.show_toast(if liked {
                             "Ditambahkan ke Lagu Disukai"
@@ -10124,7 +10124,7 @@ impl NadaApp {
                                         ui.add_space(2.0);
                                     }
                                     if let Some(t) = q_like_track {
-                                        let liked = self.library.toggle_like(&t);
+                                        let liked = self.library.toggle_like(t);
                                         let _ = save_library(&self.library_path, &self.library);
                                         self.show_toast(if liked {
                                             "Ditambahkan ke Lagu Disukai"

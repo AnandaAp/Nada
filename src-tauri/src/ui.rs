@@ -458,6 +458,89 @@ fn studio_slider(
     response
 }
 
+/// Aesthetic 48x26 liquid-glass pill toggle switch (iLaras v2.0 / Stitch specimen).
+fn glisse_toggle_switch(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    on: bool,
+) -> egui::Response {
+    let size = Vec2::new(48.0, 26.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+
+    let id = ui.make_persistent_id(id_salt);
+    let t = ui.ctx().animate_bool_with_time(id.with("tog_pos"), on, 0.16);
+    let hov = ui
+        .ctx()
+        .animate_bool_with_time(id.with("tog_hov"), response.hovered(), 0.10);
+
+    let lerp_u8 = |a: u8, b: u8, f: f32| -> u8 {
+        (a as f32 + (b as f32 - a as f32) * f).round().clamp(0.0, 255.0) as u8
+    };
+
+    let p = ui.painter();
+    let track_r = CornerRadius::same(13);
+
+    // Subtle outer brass glow halo when ON
+    if t > 0.02 {
+        let glow_a = ((44.0 + hov * 20.0) * t).round() as u8;
+        p.rect_filled(
+            rect.expand(2.5),
+            CornerRadius::same(15),
+            Color32::from_rgba_unmultiplied(ACCENT_BRASS.r(), ACCENT_BRASS.g(), ACCENT_BRASS.b(), glow_a),
+        );
+    }
+
+    // Recessed obsidian track (OFF) -> warm Accent Brass gradient (ON)
+    let track_col = Color32::from_rgba_unmultiplied(
+        lerp_u8(28, ACCENT_BRASS.r(), t),
+        lerp_u8(29, ACCENT_BRASS.g(), t),
+        lerp_u8(38, ACCENT_BRASS.b(), t),
+        lerp_u8(220, 245, t),
+    );
+    p.rect_filled(rect, track_r, track_col);
+
+    // Specular highlight shimmer on upper half when ON
+    if t > 0.05 {
+        let upper = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.center().y));
+        p.rect_filled(
+            upper.shrink2(Vec2::new(3.0, 1.5)),
+            CornerRadius::same(10),
+            Color32::from_rgba_unmultiplied(245, 198, 92, (46.0 * t).round() as u8),
+        );
+    }
+
+    // Clean single inside rim
+    let border_a = (36.0 + t * 24.0 + hov * 26.0).round() as u8;
+    p.rect_stroke(
+        rect,
+        track_r,
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, border_a)),
+        StrokeKind::Inside,
+    );
+
+    // Sliding thumb (20x20 circle, scales slightly on hover)
+    let thumb_x = rect.left() + 13.0 + (rect.width() - 26.0) * t;
+    let thumb_c = Pos2::new(thumb_x, rect.center().y);
+    let thumb_r = 9.8 + hov * 0.8;
+
+    p.circle_filled(
+        thumb_c + Vec2::new(0.0, 1.5),
+        thumb_r,
+        Color32::from_rgba_unmultiplied(0, 0, 0, 90),
+    );
+    let thumb_col = Color32::from_rgb(
+        lerp_u8(168, 255, t),
+        lerp_u8(170, 255, t),
+        lerp_u8(180, 255, t),
+    );
+    p.circle_filled(thumb_c, thumb_r, thumb_col);
+
+    response
+}
+
 fn paint_glisse_chrome(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
@@ -6457,401 +6540,542 @@ impl NadaApp {
     }
 
     fn render_settings_view(&mut self, ui: &mut Ui, _ctx: &egui::Context) {
-        ui.vertical(|ui| {
-            ui.label(RichText::new("PENGATURAN").monospace().size(10.0).color(ACCENT_GOLD));
-            ui.label(RichText::new("Audio & Aplikasi").strong().size(19.0).color(TEXT_MAIN));
-        });
-        ui.add_space(12.0);
+        let full_w = ui.available_width();
+        let wide = full_w >= 620.0;
+        let content_w = if wide { full_w.min(860.0) } else { full_w };
+        let side_pad = ((full_w - content_w) * 0.5).max(0.0);
+        let card_inner_w = (content_w - 32.0).max(160.0);
 
-        // Equalizer 5-Band card (60 Hz, 230 Hz, 910 Hz, 3.6 kHz, 14 kHz)
-        let mut eq_changed = false;
-        Frame::new()
-            .fill(SURFACE_PANEL)
-            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
-            .corner_radius(CornerRadius::same(14))
-            .inner_margin(Margin::same(16))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Equalizer 5-Band").strong().size(14.5).color(TEXT_MAIN));
+        ui.horizontal(|ui| {
+            if side_pad > 0.5 {
+                ui.add_space(side_pad);
+            }
+            ui.vertical(|ui| {
+                ui.set_width(content_w);
+
+                // Screen Header
+                ui.label(RichText::new("PREFERENSI").monospace().size(10.0).color(ACCENT_GOLD));
+                ui.label(RichText::new("Pengaturan").strong().size(20.0).color(TEXT_MAIN));
+                ui.label(
+                    RichText::new("Atur audio, penyimpanan lokal, dan perilaku aplikasi.")
+                        .size(12.0)
+                        .color(TEXT_MUTED),
+                );
+                ui.add_space(16.0);
+
+                // ── Grup 1: Audio & Pemutaran ──
+                ui.label(
+                    RichText::new("AUDIO & PEMUTARAN")
+                        .monospace()
+                        .size(10.0)
+                        .color(TEXT_DIMMED),
+                );
+                ui.add_space(6.0);
+
+                let mut eq_changed = false;
+                let mut toggle_autoplay = false;
+                let mut toggle_eq = false;
+                Frame::new()
+                    .fill(SURFACE_PANEL)
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(Margin::same(16))
+                    .show(ui, |ui| {
+                        ui.set_width(card_inner_w);
+
+                        // Row 1: Kualitas Audio (full-width balanced segmented pills)
+                        ui.label(RichText::new("Kualitas Audio").strong().size(13.5).color(TEXT_MAIN));
                         ui.label(
-                            RichText::new(format!("Preset aktif: {}", self.eq.preset.label()))
-                                .size(11.0)
-                                .color(TEXT_MUTED),
-                        );
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let tog_var = if self.eq.enabled {
-                            GlisseVariant::ActiveTint(STATUS_JADE)
-                        } else {
-                            GlisseVariant::Glass
-                        };
-                        if glisse_button(
-                            ui,
-                            "eq_toggle_btn",
-                            if self.eq.enabled { "Aktif" } else { "Mati" },
-                            Vec2::new(62.0, 26.0),
-                            tog_var,
-                        )
-                        .clicked()
-                        {
-                            self.eq.enabled = !self.eq.enabled;
-                            eq_changed = true;
-                        }
-                        ui.add_space(6.0);
-                        if glisse_button(
-                            ui,
-                            "eq_reset_btn",
-                            "Reset",
-                            Vec2::new(58.0, 26.0),
-                            GlisseVariant::Ghost,
-                        )
-                        .clicked()
-                        {
-                            self.eq.apply_preset(EqPreset::Flat);
-                            eq_changed = true;
-                        }
-                    });
-                });
-
-                ui.add_space(10.0);
-                // 7 preset chips
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                    for (i, preset) in EqPreset::SELECTABLE.iter().enumerate() {
-                        let active = self.eq.preset == *preset;
-                        let var = if active {
-                            GlisseVariant::ActiveTint(ACCENT_BRASS)
-                        } else {
-                            GlisseVariant::Glass
-                        };
-                        let w = (preset.label().len() as f32 * 7.2 + 22.0).max(58.0);
-                        if glisse_button(ui, ("eq_preset", i), preset.label(), Vec2::new(w, 26.0), var)
-                            .clicked()
-                        {
-                            self.eq.apply_preset(*preset);
-                            eq_changed = true;
-                        }
-                    }
-                });
-
-                ui.add_space(12.0);
-                // 5 frequency band sliders
-                let slider_w = (ui.available_width() - 125.0).clamp(110.0, 320.0);
-                for (i, label) in EQ_BAND_LABELS.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(*label)
-                                .monospace()
-                                .size(11.0)
+                            RichText::new("Pilih kualitas streaming dan unduhan (Opus / M4A).")
+                                .size(11.5)
                                 .color(TEXT_MUTED),
                         );
                         ui.add_space(8.0);
-                        let mut val = self.eq.gains_db[i] as f64;
-                        if studio_slider(
-                            ui,
-                            ("eq_band", i),
-                            &mut val,
-                            -(EQ_MAX_GAIN_DB as f64)..=(EQ_MAX_GAIN_DB as f64),
-                            slider_w,
-                            if self.eq.enabled { ACCENT_BRASS } else { TEXT_DIMMED },
-                        )
-                        .changed()
-                        {
-                            self.eq.gains_db[i] = val as f32;
-                            self.eq.preset = EqPreset::Custom;
-                            self.eq.enabled = true;
-                            eq_changed = true;
-                        }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format!("{:+.1} dB", self.eq.gains_db[i]))
-                                    .monospace()
-                                    .size(10.5)
-                                    .color(if self.eq.enabled { ACCENT_GOLD } else { TEXT_DIMMED }),
-                            );
+                        Frame::new()
+                            .fill(Color32::from_rgba_unmultiplied(12, 12, 18, 200))
+                            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
+                            .corner_radius(CornerRadius::same(12))
+                            .inner_margin(Margin::same(3))
+                            .show(ui, |ui| {
+                                let seg_inner = (card_inner_w - 6.0).max(120.0);
+                                if wide {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        let seg_w = ((seg_inner - 8.0) / 3.0).max(96.0);
+                                        for (i, q) in AudioQualityPref::ALL.iter().enumerate() {
+                                            let active = self.audio_quality == *q;
+                                            let label = format!("{} · {}", q.label(), q.detail());
+                                            let (r, resp) = ui.allocate_exact_size(
+                                                Vec2::new(seg_w, 30.0),
+                                                Sense::click(),
+                                            );
+                                            if resp.hovered() {
+                                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                            }
+                                            if active {
+                                                ui.painter().rect_filled(
+                                                    r,
+                                                    CornerRadius::same(9),
+                                                    ACCENT_BRASS,
+                                                );
+                                            } else if resp.hovered() {
+                                                ui.painter().rect_filled(
+                                                    r,
+                                                    CornerRadius::same(9),
+                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                                );
+                                            }
+                                            ui.painter().text(
+                                                r.center(),
+                                                egui::Align2::CENTER_CENTER,
+                                                label,
+                                                FontId::proportional(11.5),
+                                                if active { Color32::WHITE } else { TEXT_MUTED },
+                                            );
+                                            if resp.clicked() && !active {
+                                                self.audio_quality = *q;
+                                                self.save_prefs();
+                                            }
+                                            let _ = i;
+                                        }
+                                    });
+                                } else {
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 3.0;
+                                        for q in AudioQualityPref::ALL.iter() {
+                                            let active = self.audio_quality == *q;
+                                            let label = format!("{} · {}", q.label(), q.detail());
+                                            let (r, resp) = ui.allocate_exact_size(
+                                                Vec2::new(seg_inner, 30.0),
+                                                Sense::click(),
+                                            );
+                                            if resp.hovered() {
+                                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                            }
+                                            if active {
+                                                ui.painter().rect_filled(
+                                                    r,
+                                                    CornerRadius::same(9),
+                                                    ACCENT_BRASS,
+                                                );
+                                            } else if resp.hovered() {
+                                                ui.painter().rect_filled(
+                                                    r,
+                                                    CornerRadius::same(9),
+                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                                );
+                                            }
+                                            ui.painter().text(
+                                                r.center(),
+                                                egui::Align2::CENTER_CENTER,
+                                                label,
+                                                FontId::proportional(11.5),
+                                                if active { Color32::WHITE } else { TEXT_MUTED },
+                                            );
+                                            if resp.clicked() && !active {
+                                                self.audio_quality = *q;
+                                                self.save_prefs();
+                                            }
+                                        }
+                                    });
+                                }
+                            });
+
+                        ui.add_space(12.0);
+                        ui.separator();
+                        ui.add_space(10.0);
+
+                        // Row 2: Putar otomatis (Glisse Toggle Switch!)
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_max_width((card_inner_w - 64.0).max(120.0));
+                                ui.label(RichText::new("Putar otomatis").strong().size(13.0).color(TEXT_MAIN));
+                                ui.label(
+                                    RichText::new("Lanjutkan lagu serupa saat antrean selesai")
+                                        .size(11.5)
+                                        .color(TEXT_MUTED),
+                                );
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if glisse_toggle_switch(ui, "set_autoplay_tog", self.autoplay)
+                                    .on_hover_text(if self.autoplay { "Aktif" } else { "Mati" })
+                                    .clicked()
+                                {
+                                    toggle_autoplay = true;
+                                }
+                            });
                         });
-                    });
-                    ui.add_space(4.0);
-                }
-            });
-        if eq_changed {
-            self.eq.sanitize();
-            self.prefs_dirty_at = Some(Instant::now());
-        }
 
-        ui.add_space(12.0);
-        // Audio Quality card (real rustypipe tiers)
-        Frame::new()
-            .fill(SURFACE_PANEL)
-            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
-            .corner_radius(CornerRadius::same(14))
-            .inner_margin(Margin::same(16))
-            .show(ui, |ui| {
-                ui.label(RichText::new("Kualitas Audio").strong().size(14.5).color(TEXT_MAIN));
-                ui.label(
-                    RichText::new("Pilih kualitas streaming dan unduhan (Opus / AAC).")
-                        .size(11.5)
-                        .color(TEXT_MUTED),
-                );
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                    for (i, q) in AudioQualityPref::ALL.iter().enumerate() {
-                        let active = self.audio_quality == *q;
-                        let var = if active {
-                            GlisseVariant::ActiveTint(ACCENT_BRASS)
-                        } else {
-                            GlisseVariant::Glass
-                        };
-                        let label = format!("{} · {}", q.label(), q.detail());
-                        let w = (label.len() as f32 * 6.5 + 22.0).max(116.0);
-                        if glisse_button(ui, ("set_qual", i), &label, Vec2::new(w, 28.0), var)
-                            .clicked()
-                        {
-                            self.audio_quality = *q;
-                            self.save_prefs();
-                        }
-                    }
-                });
-            });
+                        ui.add_space(12.0);
+                        ui.separator();
+                        ui.add_space(10.0);
 
-        ui.add_space(12.0);
-        // Playback & Offline Manager shortcut
-        let mut open_offline = false;
-        Frame::new()
-            .fill(SURFACE_PANEL)
-            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
-            .corner_radius(CornerRadius::same(14))
-            .inner_margin(Margin::same(16))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Unduhan Luring").strong().size(14.5).color(TEXT_MAIN));
-                        ui.label(
-                            RichText::new(format!(
-                                "{} lagu · {}",
-                                self.offline_index.entries.len(),
-                                format_bytes(self.offline_index.total_bytes())
-                            ))
-                            .size(11.5)
-                            .color(TEXT_MUTED),
-                        );
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if glisse_icon_text_button(
-                            ui,
-                            "set_open_offline_btn",
-                            IconKind::Download,
-                            "Kelola",
-                            Vec2::new(92.0, 28.0),
-                            GlisseVariant::Glass,
-                        )
-                        .clicked()
-                        {
-                            open_offline = true;
-                        }
-                    });
-                });
-            });
-        if open_offline {
-            self.view = ActiveView::Offline;
-        }
-
-        ui.add_space(12.0);
-        // Sistem & Aplikasi card (synced directly with native system tray!)
-        let startup_on = self.startup_item.is_checked();
-        let tray_on = self.close_action == Some(CloseAction::MinimizeToTray);
-        let mut toggle_startup = false;
-        let mut toggle_tray = false;
-        Frame::new()
-            .fill(SURFACE_PANEL)
-            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
-            .corner_radius(CornerRadius::same(14))
-            .inner_margin(Margin::same(16))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.label(RichText::new("Sistem & Aplikasi").strong().size(14.5).color(TEXT_MAIN));
-                ui.add_space(10.0);
-
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Jalankan saat startup").strong().size(13.0).color(TEXT_MAIN));
-                        ui.label(
-                            RichText::new("Buka otomatis saat Windows menyala")
-                                .size(11.5)
-                                .color(TEXT_MUTED),
-                        );
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let var = if startup_on {
-                            GlisseVariant::ActiveTint(STATUS_JADE)
-                        } else {
-                            GlisseVariant::Glass
-                        };
-                        if glisse_button(
-                            ui,
-                            "set_startup_toggle",
-                            if startup_on { "Aktif" } else { "Mati" },
-                            Vec2::new(62.0, 26.0),
-                            var,
-                        )
-                        .clicked()
-                        {
-                            toggle_startup = true;
-                        }
-                    });
-                });
-
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(8.0);
-
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Jalankan di system tray").strong().size(13.0).color(TEXT_MAIN));
-                        ui.label(
-                            RichText::new("Tetap berjalan saat jendela ditutup")
-                                .size(11.5)
-                                .color(TEXT_MUTED),
-                        );
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let var = if tray_on {
-                            GlisseVariant::ActiveTint(STATUS_JADE)
-                        } else {
-                            GlisseVariant::Glass
-                        };
-                        if glisse_button(
-                            ui,
-                            "set_tray_toggle",
-                            if tray_on { "Aktif" } else { "Mati" },
-                            Vec2::new(62.0, 26.0),
-                            var,
-                        )
-                        .clicked()
-                        {
-                            toggle_tray = true;
-                        }
-                    });
-                });
-            });
-
-        if toggle_startup {
-            let next = !startup_on;
-            if crate::run_at_startup::set_enabled(next) {
-                self.startup_item.set_checked(next);
-            } else {
-                self.show_toast("Gagal mengubah pengaturan startup");
-            }
-        }
-        if toggle_tray {
-            let next = !tray_on;
-            self.close_action = if next {
-                Some(CloseAction::MinimizeToTray)
-            } else {
-                None
-            };
-            self.tray_close_item.set_checked(next);
-            self.save_prefs();
-        }
-
-        ui.add_space(12.0);
-        // Pembaruan card (GitHub Releases update checker)
-        let mut do_check_update = false;
-        let mut open_release_url: Option<String> = None;
-        Frame::new()
-            .fill(SURFACE_PANEL)
-            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
-            .corner_radius(CornerRadius::same(14))
-            .inner_margin(Margin::same(16))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Pembaruan").strong().size(14.5).color(TEXT_MAIN));
-                        ui.label(
-                            RichText::new(format!("Nada v{}", env!("CARGO_PKG_VERSION")))
-                                .monospace()
-                                .size(11.5)
-                                .color(TEXT_MUTED),
-                        );
-                        if self.update_checking {
-                            ui.label(
-                                RichText::new("Memeriksa pembaruan…")
-                                    .size(11.5)
-                                    .color(ACCENT_GOLD),
-                            );
-                        } else if let Some(status) = &self.update_status {
-                            match status {
-                                Ok(info) if info.is_newer => {
-                                    ui.label(
-                                        RichText::new(format!("Tersedia {}", info.latest_tag))
-                                            .size(11.5)
-                                            .color(ACCENT_GOLD),
-                                    );
+                        // Row 3: Equalizer 5-Band (60 Hz - 14 kHz) with Glisse Toggle Switch!
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new("Equalizer 5-Band").strong().size(13.5).color(TEXT_MAIN));
+                                ui.label(
+                                    RichText::new(format!("Preset aktif: {}", self.eq.preset.label()))
+                                        .size(11.0)
+                                        .color(TEXT_MUTED),
+                                );
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                if glisse_toggle_switch(ui, "set_eq_tog", self.eq.enabled)
+                                    .on_hover_text(if self.eq.enabled { "Aktif" } else { "Mati" })
+                                    .clicked()
+                                {
+                                    toggle_eq = true;
                                 }
-                                Ok(_) => {
-                                    ui.label(
-                                        RichText::new("Sudah versi terbaru")
-                                            .size(11.5)
-                                            .color(STATUS_JADE),
-                                    );
-                                }
-                                Err(err) => {
-                                    ui.label(
-                                        RichText::new(err)
-                                            .size(11.5)
-                                            .color(GLASS_TERRACOTTA),
-                                    );
-                                }
-                            }
-                        }
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let btn_label = if self.update_checking {
-                            "Memeriksa…"
-                        } else {
-                            "Cek Pembaruan"
-                        };
-                        if glisse_icon_text_button(
-                            ui,
-                            "set_check_update_btn",
-                            IconKind::Refresh,
-                            btn_label,
-                            Vec2::new(132.0, 28.0),
-                            GlisseVariant::Glass,
-                        )
-                        .clicked()
-                            && !self.update_checking
-                        {
-                            do_check_update = true;
-                        }
-                        if let Some(Ok(info)) = &self.update_status {
-                            if info.is_newer
-                                && glisse_button(
+                                if glisse_button(
                                     ui,
-                                    "set_download_update_btn",
-                                    "Unduh",
-                                    Vec2::new(70.0, 28.0),
-                                    GlisseVariant::Filled(ACCENT_BRASS),
+                                    "eq_reset_btn",
+                                    "Reset",
+                                    Vec2::new(58.0, 26.0),
+                                    GlisseVariant::Ghost,
                                 )
                                 .clicked()
-                            {
-                                open_release_url = Some(info.release_url.clone());
+                                {
+                                    self.eq.apply_preset(EqPreset::Flat);
+                                    eq_changed = true;
+                                }
+                            });
+                        });
+
+                        ui.add_space(10.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                            for (i, preset) in EqPreset::SELECTABLE.iter().enumerate() {
+                                let active = self.eq.preset == *preset;
+                                let var = if active {
+                                    GlisseVariant::ActiveTint(ACCENT_BRASS)
+                                } else {
+                                    GlisseVariant::Glass
+                                };
+                                let w = (preset.label().len() as f32 * 7.2 + 22.0).max(58.0);
+                                if glisse_button(ui, ("eq_preset", i), preset.label(), Vec2::new(w, 26.0), var)
+                                    .clicked()
+                                {
+                                    self.eq.apply_preset(*preset);
+                                    eq_changed = true;
+                                }
                             }
+                        });
+
+                        ui.add_space(12.0);
+                        let eq_slider_w = (card_inner_w - 132.0).clamp(110.0, 640.0);
+                        for (i, label) in EQ_BAND_LABELS.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.add_sized(
+                                    Vec2::new(50.0, 18.0),
+                                    egui::Label::new(
+                                        RichText::new(*label)
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(TEXT_MUTED),
+                                    ),
+                                );
+                                ui.add_space(6.0);
+                                let mut val = self.eq.gains_db[i] as f64;
+                                if studio_slider(
+                                    ui,
+                                    ("eq_band", i),
+                                    &mut val,
+                                    -(EQ_MAX_GAIN_DB as f64)..=(EQ_MAX_GAIN_DB as f64),
+                                    eq_slider_w,
+                                    if self.eq.enabled { ACCENT_BRASS } else { TEXT_DIMMED },
+                                )
+                                .changed()
+                                {
+                                    self.eq.gains_db[i] = val as f32;
+                                    self.eq.preset = EqPreset::Custom;
+                                    self.eq.enabled = true;
+                                    eq_changed = true;
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(
+                                        RichText::new(format!("{:+.1} dB", self.eq.gains_db[i]))
+                                            .monospace()
+                                            .size(10.5)
+                                            .color(if self.eq.enabled { ACCENT_GOLD } else { TEXT_DIMMED }),
+                                    );
+                                });
+                            });
+                            ui.add_space(4.0);
                         }
                     });
-                });
-            });
+                if toggle_autoplay {
+                    self.autoplay = !self.autoplay;
+                    self.sync_auto_advance();
+                    self.save_prefs();
+                }
+                if toggle_eq {
+                    self.eq.enabled = !self.eq.enabled;
+                    eq_changed = true;
+                }
+                if eq_changed {
+                    self.eq.sanitize();
+                    self.prefs_dirty_at = Some(Instant::now());
+                }
 
-        if do_check_update {
-            self.check_updates(_ctx);
-        }
-        if let Some(url) = open_release_url {
-            _ctx.open_url(egui::OpenUrl::new_tab(url));
-        }
+                ui.add_space(16.0);
+                // ── Grup 2: Penyimpanan Lokal ──
+                ui.label(
+                    RichText::new("PENYIMPANAN LOKAL")
+                        .monospace()
+                        .size(10.0)
+                        .color(TEXT_DIMMED),
+                );
+                ui.add_space(6.0);
+
+                let mut open_offline = false;
+                Frame::new()
+                    .fill(SURFACE_PANEL)
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(Margin::same(16))
+                    .show(ui, |ui| {
+                        ui.set_width(card_inner_w);
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new("Unduhan Luring").strong().size(13.5).color(TEXT_MAIN));
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} lagu · {} terpakai (Opus / M4A)",
+                                        self.offline_index.entries.len(),
+                                        format_bytes(self.offline_index.total_bytes())
+                                    ))
+                                    .size(11.5)
+                                    .color(TEXT_MUTED),
+                                );
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if glisse_icon_text_button(
+                                    ui,
+                                    "set_open_offline_btn",
+                                    IconKind::Download,
+                                    "Kelola",
+                                    Vec2::new(92.0, 28.0),
+                                    GlisseVariant::Glass,
+                                )
+                                .clicked()
+                                {
+                                    open_offline = true;
+                                }
+                            });
+                        });
+                    });
+                if open_offline {
+                    self.navigate_to(ActiveView::Offline);
+                }
+
+                ui.add_space(16.0);
+                // ── Grup 3: Sistem & Aplikasi (Glisse Toggle Switch!) ──
+                ui.label(
+                    RichText::new("SISTEM & APLIKASI")
+                        .monospace()
+                        .size(10.0)
+                        .color(TEXT_DIMMED),
+                );
+                ui.add_space(6.0);
+
+                let startup_on = self.startup_item.is_checked();
+                let tray_on = self.close_action == Some(CloseAction::MinimizeToTray);
+                let mut toggle_startup = false;
+                let mut toggle_tray = false;
+                Frame::new()
+                    .fill(SURFACE_PANEL)
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(Margin::same(16))
+                    .show(ui, |ui| {
+                        ui.set_width(card_inner_w);
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_max_width((card_inner_w - 64.0).max(120.0));
+                                ui.label(RichText::new("Jalankan saat startup").strong().size(13.0).color(TEXT_MAIN));
+                                ui.label(
+                                    RichText::new("Buka otomatis saat Windows menyala")
+                                        .size(11.5)
+                                        .color(TEXT_MUTED),
+                                );
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if glisse_toggle_switch(ui, "set_startup_tog", startup_on)
+                                    .on_hover_text(if startup_on { "Aktif" } else { "Mati" })
+                                    .clicked()
+                                {
+                                    toggle_startup = true;
+                                }
+                            });
+                        });
+
+                        ui.add_space(10.0);
+                        ui.separator();
+                        ui.add_space(10.0);
+
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_max_width((card_inner_w - 64.0).max(120.0));
+                                ui.label(RichText::new("Jalankan di system tray").strong().size(13.0).color(TEXT_MAIN));
+                                ui.label(
+                                    RichText::new("Tetap berjalan saat jendela ditutup")
+                                        .size(11.5)
+                                        .color(TEXT_MUTED),
+                                );
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if glisse_toggle_switch(ui, "set_tray_tog", tray_on)
+                                    .on_hover_text(if tray_on { "Aktif" } else { "Mati" })
+                                    .clicked()
+                                {
+                                    toggle_tray = true;
+                                }
+                            });
+                        });
+                    });
+
+                if toggle_startup {
+                    let next = !startup_on;
+                    if crate::run_at_startup::set_enabled(next) {
+                        self.startup_item.set_checked(next);
+                    } else {
+                        self.show_toast("Gagal mengubah pengaturan startup");
+                    }
+                }
+                if toggle_tray {
+                    let next = !tray_on;
+                    self.close_action = if next {
+                        Some(CloseAction::MinimizeToTray)
+                    } else {
+                        None
+                    };
+                    self.tray_close_item.set_checked(next);
+                    self.save_prefs();
+                }
+
+                ui.add_space(16.0);
+                // ── Grup 4: Pembaruan ──
+                ui.label(
+                    RichText::new("PEMBARUAN")
+                        .monospace()
+                        .size(10.0)
+                        .color(TEXT_DIMMED),
+                );
+                ui.add_space(6.0);
+
+                let mut do_check_update = false;
+                let mut open_release_url: Option<String> = None;
+                Frame::new()
+                    .fill(SURFACE_PANEL)
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(Margin::same(16))
+                    .show(ui, |ui| {
+                        ui.set_width(card_inner_w);
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    RichText::new(format!("Nada v{}", env!("CARGO_PKG_VERSION")))
+                                        .strong()
+                                        .size(13.5)
+                                        .color(TEXT_MAIN),
+                                );
+                                if self.update_checking {
+                                    ui.horizontal(|ui| {
+                                        let (d, _) = ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
+                                        ui.painter().circle_filled(d.center(), 3.2, ACCENT_GOLD);
+                                        ui.label(
+                                            RichText::new("Memeriksa pembaruan…")
+                                                .size(11.5)
+                                                .color(ACCENT_GOLD),
+                                        );
+                                    });
+                                } else if let Some(status) = &self.update_status {
+                                    match status {
+                                        Ok(info) if info.is_newer => {
+                                            ui.horizontal(|ui| {
+                                                let (d, _) = ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
+                                                ui.painter().circle_filled(d.center(), 3.2, ACCENT_GOLD);
+                                                ui.label(
+                                                    RichText::new(format!("Tersedia {}", info.latest_tag))
+                                                        .size(11.5)
+                                                        .color(ACCENT_GOLD),
+                                                );
+                                            });
+                                        }
+                                        Ok(_) => {
+                                            ui.horizontal(|ui| {
+                                                let (d, _) = ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
+                                                ui.painter().circle_filled(d.center(), 3.2, STATUS_JADE);
+                                                ui.label(
+                                                    RichText::new("Sudah versi terbaru")
+                                                        .size(11.5)
+                                                        .color(STATUS_JADE),
+                                                );
+                                            });
+                                        }
+                                        Err(err) => {
+                                            ui.horizontal(|ui| {
+                                                let (d, _) = ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
+                                                ui.painter().circle_filled(d.center(), 3.2, GLASS_TERRACOTTA);
+                                                ui.label(
+                                                    RichText::new(err)
+                                                        .size(11.5)
+                                                        .color(GLASS_TERRACOTTA),
+                                                );
+                                            });
+                                        }
+                                    }
+                                }
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                let btn_label = if self.update_checking {
+                                    "Memeriksa…"
+                                } else {
+                                    "Cek Pembaruan"
+                                };
+                                if glisse_icon_text_button(
+                                    ui,
+                                    "set_check_update_btn",
+                                    IconKind::Refresh,
+                                    btn_label,
+                                    Vec2::new(132.0, 28.0),
+                                    GlisseVariant::Glass,
+                                )
+                                .clicked()
+                                    && !self.update_checking
+                                {
+                                    do_check_update = true;
+                                }
+                                if let Some(Ok(info)) = &self.update_status {
+                                    if info.is_newer
+                                        && glisse_button(
+                                            ui,
+                                            "set_download_update_btn",
+                                            "Unduh",
+                                            Vec2::new(70.0, 28.0),
+                                            GlisseVariant::Filled(ACCENT_BRASS),
+                                        )
+                                        .clicked()
+                                    {
+                                        open_release_url = Some(info.release_url.clone());
+                                    }
+                                }
+                            });
+                        });
+                    });
+
+                if do_check_update {
+                    self.check_updates(_ctx);
+                }
+                if let Some(url) = open_release_url {
+                    _ctx.open_url(egui::OpenUrl::new_tab(url));
+                }
+            });
+        });
     }
 
     fn check_updates(&mut self, ctx: &egui::Context) {

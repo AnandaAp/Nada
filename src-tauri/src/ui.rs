@@ -129,6 +129,24 @@ fn paint_rounded_image(
     paint_rounded_image_tinted(painter, rect, tex_id, radius, tint);
 }
 
+fn cover_uv(rect: Rect, tex_size: Vec2) -> Rect {
+    if tex_size.x > 0.0 && tex_size.y > 0.0 && rect.height() > 0.0 {
+        let rect_aspect = rect.width() / rect.height();
+        let tex_aspect = tex_size.x / tex_size.y;
+        if rect_aspect > tex_aspect {
+            let vh = tex_aspect / rect_aspect;
+            let y0 = (1.0 - vh) * 0.5;
+            Rect::from_min_max(Pos2::new(0.0, y0), Pos2::new(1.0, y0 + vh))
+        } else {
+            let vw = rect_aspect / tex_aspect;
+            let x0 = (1.0 - vw) * 0.5;
+            Rect::from_min_max(Pos2::new(x0, 0.0), Pos2::new(x0 + vw, 1.0))
+        }
+    } else {
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))
+    }
+}
+
 fn paint_rounded_image_tinted(
     painter: &egui::Painter,
     rect: Rect,
@@ -137,6 +155,17 @@ fn paint_rounded_image_tinted(
     tint: Color32,
 ) {
     let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    paint_rounded_image_tinted_uv(painter, rect, tex_id, radius, uv, tint);
+}
+
+fn paint_rounded_image_tinted_uv(
+    painter: &egui::Painter,
+    rect: Rect,
+    tex_id: egui::TextureId,
+    radius: u8,
+    uv: Rect,
+    tint: Color32,
+) {
     let shape = egui::epaint::RectShape::filled(rect, CornerRadius::same(radius), tint)
         .with_texture(tex_id, uv);
     painter.add(Shape::Rect(shape));
@@ -582,6 +611,36 @@ pub fn glisse_button(
     if ui.is_rect_visible(draw_rect) {
         ui.painter().text(
             draw_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(12.0),
+            fg,
+        );
+    }
+    response
+}
+
+fn glisse_tab_button(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    label: &str,
+    size: Vec2,
+    active: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    if ui.is_rect_visible(rect) {
+        let fg = if active {
+            Color32::WHITE
+        } else if response.hovered() {
+            TEXT_MAIN
+        } else {
+            TEXT_MUTED
+        };
+        ui.painter().text(
+            rect.center(),
             egui::Align2::CENTER_CENTER,
             label,
             FontId::proportional(12.0),
@@ -1743,6 +1802,16 @@ impl NadaApp {
         });
     }
 
+    fn navigate_to(&mut self, view: ActiveView) {
+        if self.view != view {
+            self.push_nav_history();
+            self.view = view;
+            self.status_text = None;
+            self.header_collapsed = false;
+            self.view_anim_at = Instant::now();
+        }
+    }
+
     fn go_back(&mut self, ctx: &egui::Context) {
         // Reverse shared-element flight: detail hero image -> its origin in the previous screen
         if matches!(self.view, ActiveView::Album { .. } | ActiveView::Artist { .. }) {
@@ -2790,7 +2859,7 @@ impl NadaApp {
                         .on_hover_text("Profil")
                         .clicked()
                         {
-                            self.view = ActiveView::Profile;
+                            self.navigate_to(ActiveView::Profile);
                         }
                         if glisse_icon_button(
                             ui,
@@ -2799,10 +2868,11 @@ impl NadaApp {
                             Vec2::new(28.0, 28.0),
                             GlisseVariant::Ghost,
                         )
-                        .on_hover_text("Layar Penuh")
+                        .on_hover_text("Perbesar")
                         .clicked()
                         {
-                            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
+                            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+                            ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
                         }
                     });
                 });
@@ -2937,7 +3007,7 @@ impl NadaApp {
                                     1.0,
                                     Color32::from_rgba_unmultiplied(255, 255, 255, 18),
                                 ))
-                                .corner_radius(CornerRadius::same(16))
+                                .corner_radius(CornerRadius::same(15))
                                 .inner_margin(Margin::same(3))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
@@ -2962,12 +3032,12 @@ impl NadaApp {
                                         let mut tab_rects = [Rect::NOTHING; 4];
                                         for (i, (tab, id_str, label, w)) in tabs.iter().enumerate()
                                         {
-                                            let resp = glisse_button(
+                                            let resp = glisse_tab_button(
                                                 ui,
                                                 id_str,
                                                 label,
                                                 Vec2::new(*w, 24.0),
-                                                GlisseVariant::Ghost,
+                                                self.search_tab == *tab,
                                             );
                                             tab_rects[i] = resp.rect;
                                             if resp.clicked() && self.search_tab != *tab {
@@ -5602,13 +5672,13 @@ impl NadaApp {
             self.playlist_modal = PlaylistModal::Create;
         }
         if open_liked {
-            self.view = ActiveView::LikedTracks;
+            self.navigate_to(ActiveView::LikedTracks);
         }
         if open_settings {
-            self.view = ActiveView::Offline;
+            self.navigate_to(ActiveView::Offline);
         }
         if let Some(id) = open_pl_id {
-            self.view = ActiveView::LocalPlaylist { id };
+            self.navigate_to(ActiveView::LocalPlaylist { id });
         }
     }
 
@@ -7274,15 +7344,18 @@ impl NadaApp {
                     ui.add_space(16.0);
                     let w = ui.available_width();
                     if Self::sidebar_nav_item(ui, "sb_home_btn", IconKind::Home, "Beranda", w, self.view == ActiveView::Home).clicked() {
+                        if self.view != ActiveView::Home {
+                            self.push_nav_history();
+                        }
                         self.load_home(ctx.clone());
                     }
                     ui.add_space(2.0);
                     if Self::sidebar_nav_item(ui, "sb_search_btn", IconKind::Search, "Cari", w, self.view == ActiveView::Search).clicked() {
-                        self.view = ActiveView::Search;
+                        self.navigate_to(ActiveView::Search);
                     }
                     ui.add_space(2.0);
                     if Self::sidebar_nav_item(ui, "sb_library_btn", IconKind::Library, "Pustaka", w, self.view == ActiveView::Library).clicked() {
-                        self.view = ActiveView::Library;
+                        self.navigate_to(ActiveView::Library);
                     }
                     ui.add_space(2.0);
                     if Self::sidebar_nav_item(ui, "sb_queue_btn", IconKind::Queue, "Antrean", w, self.queue_open).clicked() {
@@ -7290,11 +7363,11 @@ impl NadaApp {
                     }
                     ui.add_space(2.0);
                     if Self::sidebar_nav_item(ui, "sb_profile_btn", IconKind::Profile, "Profil", w, self.view == ActiveView::Profile).clicked() {
-                        self.view = ActiveView::Profile;
+                        self.navigate_to(ActiveView::Profile);
                     }
                     ui.add_space(2.0);
                     if Self::sidebar_nav_item(ui, "sb_settings_btn", IconKind::Settings, "Pengaturan", w, self.view == ActiveView::Settings).clicked() {
-                        self.view = ActiveView::Settings;
+                        self.navigate_to(ActiveView::Settings);
                     }
 
                     ui.add_space(14.0);
@@ -7367,7 +7440,7 @@ impl NadaApp {
                             }
                         });
                     if let Some(id) = open_local_pl {
-                        self.view = ActiveView::LocalPlaylist { id };
+                        self.navigate_to(ActiveView::LocalPlaylist { id });
                     }
 
                     // Push Mini-Player toggle cleanly to bottom of sidebar
@@ -7413,12 +7486,12 @@ impl NadaApp {
                 let row_h = 32.0;
                 let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_w, row_h), Sense::hover());
 
-                // Left zone: Back button (active in detail, dimmed at root to match Stitch)
+                // Left zone: Back button (functional across all screens & detail views)
                 let left_w = 34.0;
                 let left_rect = Rect::from_min_size(row_rect.min, Vec2::new(left_w, row_h));
                 let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect));
                 left_ui.horizontal_centered(|ui| {
-                    let can_back = in_detail || !self.nav_history.is_empty();
+                    let can_back = in_detail || !self.nav_history.is_empty() || self.view != ActiveView::Home;
                     let back_resp = ui.add_enabled_ui(can_back, |ui| {
                         glisse_icon_button(
                             ui,
@@ -7429,10 +7502,10 @@ impl NadaApp {
                         )
                     }).inner;
                     if back_resp.on_hover_text("Kembali").clicked() && can_back {
-                        if in_detail {
+                        if in_detail || !self.nav_history.is_empty() {
                             self.go_back(ctx);
-                        } else if let Some(prev) = self.nav_history.pop() {
-                            self.view = prev.view;
+                        } else {
+                            self.load_home(ctx.clone());
                         }
                     }
                 });
@@ -7470,7 +7543,7 @@ impl NadaApp {
                     Frame::new()
                         .fill(Color32::from_rgba_unmultiplied(24, 24, 32, 210))
                         .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
-                        .corner_radius(CornerRadius::same(16))
+                        .corner_radius(CornerRadius::same(15))
                         .inner_margin(Margin::same(3))
                         .show(ui, |ui| {
                             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -7493,12 +7566,12 @@ impl NadaApp {
                                 );
                                 let mut tab_rects = [Rect::NOTHING; 4];
                                 for (i, (tab, id_str, label, w)) in tabs.iter().enumerate() {
-                                    let resp = glisse_button(
+                                    let resp = glisse_tab_button(
                                         ui,
                                         id_str,
                                         label,
                                         Vec2::new(*w, 24.0),
-                                        GlisseVariant::Ghost,
+                                        self.search_tab == *tab,
                                     );
                                     tab_rects[i] = resp.rect;
                                     if resp.clicked() && self.search_tab != *tab {
@@ -9699,14 +9772,9 @@ fn paint_floating_glass(rect: Rect, radius_u8: u8, alpha: u8) -> Shape {
     let radius = CornerRadius::same(radius_u8);
     Shape::Vec(vec![
         Shape::rect_filled(
-            rect.expand(2.5).translate(Vec2::new(0.0, 4.0)),
+            rect.expand(2.0).translate(Vec2::new(0.0, 4.0)),
             CornerRadius::same(radius_u8.saturating_add(2)),
-            Color32::from_rgba_unmultiplied(0, 0, 0, 64),
-        ),
-        Shape::rect_filled(
-            rect.expand(1.0).translate(Vec2::new(0.0, 2.0)),
-            CornerRadius::same(radius_u8.saturating_add(1)),
-            Color32::from_rgba_unmultiplied(0, 0, 0, 96),
+            Color32::from_rgba_unmultiplied(0, 0, 0, 62),
         ),
         Shape::rect_filled(
             rect,
@@ -9716,13 +9784,7 @@ fn paint_floating_glass(rect: Rect, radius_u8: u8, alpha: u8) -> Shape {
         Shape::rect_stroke(
             rect,
             radius,
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 38)),
-            StrokeKind::Inside,
-        ),
-        Shape::rect_stroke(
-            rect.shrink(1.0),
-            CornerRadius::same(radius_u8.saturating_sub(1)),
-            Stroke::new(0.75, Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 34)),
             StrokeKind::Inside,
         ),
     ])
@@ -9767,15 +9829,21 @@ impl eframe::App for NadaApp {
             let sb_w = 228.0;
             let gap = 10.0;
             let top_pad = 32.0;
+            let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+            let win_r: u8 = if is_maximized { 0 } else { 14 };
             egui::CentralPanel::default()
                 .frame(
                     Frame::new()
                         .fill(Color32::from_rgba_unmultiplied(17, 17, 16, 232))
-                        .corner_radius(CornerRadius::same(12))
-                        .stroke(Stroke::new(
-                            1.0,
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 22),
-                        ))
+                        .corner_radius(CornerRadius::same(win_r))
+                        .stroke(if is_maximized {
+                            Stroke::NONE
+                        } else {
+                            Stroke::new(
+                                1.0,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+                            )
+                        })
                         .inner_margin(Margin {
                             left: 10,
                             right: 10,
@@ -9784,6 +9852,31 @@ impl eframe::App for NadaApp {
                         }),
                 )
                 .show(ui, |ui| {
+                    // Ambient blurred video backdrop spanning the full Expanded window (matches Compact Mode!)
+                    if video_ease > 0.005 {
+                        if let Some(blur_tex) = &self.video_blur_tex {
+                            let bg_painter = ui.painter_at(screen);
+                            let uv = cover_uv(screen, blur_tex.size_vec2());
+                            paint_rounded_image_tinted_uv(
+                                &bg_painter,
+                                screen,
+                                blur_tex.id(),
+                                win_r,
+                                uv,
+                                Color32::from_white_alpha((195.0 * video_ease).round() as u8),
+                            );
+                            bg_painter.rect_filled(
+                                screen,
+                                CornerRadius::same(win_r),
+                                Color32::from_rgba_unmultiplied(
+                                    10,
+                                    11,
+                                    16,
+                                    (138.0 * video_ease).round() as u8,
+                                ),
+                            );
+                        }
+                    }
                     let avail = ui.available_size();
                     let main_w = (avail.x - sb_w - gap).max(260.0);
 
@@ -9844,27 +9937,14 @@ impl eframe::App for NadaApp {
                             ui.allocate_exact_size(main_rect.size(), Sense::click());
                         let painter = ui.painter_at(scrim_rect);
                         if let Some(blur_tex) = &self.video_blur_tex {
-                            let bt = blur_tex.size_vec2();
-                            let uv = if bt.x > 0.0 && bt.y > 0.0 {
-                                let rect_aspect = scrim_rect.width() / scrim_rect.height().max(1.0);
-                                let tex_aspect = bt.x / bt.y;
-                                if rect_aspect > tex_aspect {
-                                    let vh = tex_aspect / rect_aspect;
-                                    let y0 = (1.0 - vh) * 0.5;
-                                    Rect::from_min_max(Pos2::new(0.0, y0), Pos2::new(1.0, y0 + vh))
-                                } else {
-                                    let vw = rect_aspect / tex_aspect;
-                                    let x0 = (1.0 - vw) * 0.5;
-                                    Rect::from_min_max(Pos2::new(x0, 0.0), Pos2::new(x0 + vw, 1.0))
-                                }
-                            } else {
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))
-                            };
-                            painter.image(
-                                blur_tex.id(),
+                            let uv = cover_uv(scrim_rect, blur_tex.size_vec2());
+                            paint_rounded_image_tinted_uv(
+                                &painter,
                                 scrim_rect,
+                                blur_tex.id(),
+                                16,
                                 uv,
-                                Color32::from_white_alpha((220.0 * video_ease).round() as u8),
+                                Color32::from_white_alpha((150.0 * video_ease).round() as u8),
                             );
                         }
                         painter.rect_filled(
@@ -9874,7 +9954,7 @@ impl eframe::App for NadaApp {
                                 10,
                                 11,
                                 16,
-                                (205.0 * video_ease).round() as u8,
+                                (120.0 * video_ease).round() as u8,
                             ),
                         );
                         painter.rect_stroke(
@@ -9964,10 +10044,13 @@ impl eframe::App for NadaApp {
                             ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
                         let painter = ui.painter_at(scrim_rect);
                         if let Some(blur_tex) = &self.video_blur_tex {
-                            painter.image(
-                                blur_tex.id(),
+                            let uv = cover_uv(scrim_rect, blur_tex.size_vec2());
+                            paint_rounded_image_tinted_uv(
+                                &painter,
                                 scrim_rect,
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                blur_tex.id(),
+                                12,
+                                uv,
                                 Color32::from_rgba_unmultiplied(
                                     255,
                                     255,
@@ -10076,7 +10159,8 @@ impl eframe::App for NadaApp {
                                     430.0, 640.0,
                                 )));
                             } else {
-                                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
+                                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+                                ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
                             }
                         }
 
@@ -10104,7 +10188,7 @@ impl eframe::App for NadaApp {
                             let (exp_icon, exp_tip) = if expanded {
                                 (IconKind::Collapse, "Kembali ke Mini-Player")
                             } else {
-                                (IconKind::Expand, "Layar Penuh")
+                                (IconKind::Expand, "Perbesar")
                             };
                             if glisse_icon_button(
                                 ui,
@@ -10123,7 +10207,8 @@ impl eframe::App for NadaApp {
                                         430.0, 640.0,
                                     )));
                                 } else {
-                                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
+                                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+                                    ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
                                 }
                             }
                             if glisse_icon_button(

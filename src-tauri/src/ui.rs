@@ -91,7 +91,6 @@ pub enum IconKind {
     Share,
     More,
     Profile,
-    Queue,
     Settings,
 }
 
@@ -6889,7 +6888,7 @@ impl NadaApp {
                                     if glisse_icon_button(
                                         ui,
                                         "qv_cur_like_btn",
-                                        IconKind::Heart,
+                                        IconKind::Favorite,
                                         Vec2::splat(28.0),
                                         if is_liked {
                                             GlisseVariant::ActiveTint(GLASS_TERRACOTTA)

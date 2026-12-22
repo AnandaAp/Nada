@@ -6913,9 +6913,9 @@ impl NadaApp {
                                     {
                                         add_pl_track = Some(track.clone());
                                     }
-                                    if track.duration > 0 {
+                                    if let Some(d) = track.duration.filter(|&v| v > 0) {
                                         ui.label(
-                                            RichText::new(format_time(track.duration as f64))
+                                            RichText::new(format_time(d as f64))
                                                 .monospace()
                                                 .size(11.5)
                                                 .color(TEXT_DIMMED),
@@ -7054,9 +7054,9 @@ impl NadaApp {
                                         {
                                             remove_queue_idx = Some(*q_idx);
                                         }
-                                        if t.duration > 0 {
+                                        if let Some(d) = t.duration.filter(|&v| v > 0) {
                                             ui.label(
-                                                RichText::new(format_time(t.duration as f64))
+                                                RichText::new(format_time(d as f64))
                                                     .monospace()
                                                     .size(11.0)
                                                     .color(TEXT_DIMMED),
@@ -7194,17 +7194,15 @@ impl NadaApp {
                                                 .truncate(),
                                             );
                                         });
-                                        if t.duration > 0 {
+                                        if let Some(d) = t.duration.filter(|&v| v > 0) {
                                             ui.with_layout(
                                                 Layout::right_to_left(Align::Center),
                                                 |ui| {
                                                     ui.label(
-                                                        RichText::new(format_time(
-                                                            t.duration as f64,
-                                                        ))
-                                                        .monospace()
-                                                        .size(11.0)
-                                                        .color(TEXT_DIMMED),
+                                                        RichText::new(format_time(d as f64))
+                                                            .monospace()
+                                                            .size(11.0)
+                                                            .color(TEXT_DIMMED),
                                                     );
                                                 },
                                             );

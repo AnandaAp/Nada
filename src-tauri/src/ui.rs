@@ -91,6 +91,7 @@ pub enum IconKind {
     Share,
     More,
     Profile,
+    Queue,
     Settings,
 }
 
@@ -990,6 +991,7 @@ enum ActiveView {
     LocalPlaylist { id: String },
     Lyrics,
     Profile,
+    Queue,
     Settings,
     Offline,
     Collection { title: String },
@@ -3053,6 +3055,7 @@ impl NadaApp {
                             Some(ActiveView::LocalPlaylist { .. }) => "Kembali ke Playlist",
                             Some(ActiveView::Lyrics) => "Kembali ke Lirik",
                             Some(ActiveView::Profile) => "Kembali ke Profil",
+                            Some(ActiveView::Queue) => "Kembali ke Antrean",
                             Some(ActiveView::Settings) => "Kembali ke Pengaturan",
                             Some(ActiveView::Offline) => "Kembali ke Unduhan",
                             Some(ActiveView::Album { .. }) => "Kembali ke Album",
@@ -4593,6 +4596,7 @@ impl NadaApp {
             ActiveView::LocalPlaylist { id } => self.render_local_playlist_view(ui, ctx, &id),
             ActiveView::Lyrics => self.render_lyrics_view(ui, ctx),
             ActiveView::Profile => self.render_profile_view(ui, ctx),
+            ActiveView::Queue => self.render_queue_view(ui, ctx),
             ActiveView::Settings => self.render_settings_view(ui, ctx),
             ActiveView::Offline => self.render_offline_view(ui, ctx),
             ActiveView::Collection { title } => self.render_tracks_list(ui, ctx, Some(&title)),
@@ -6659,6 +6663,676 @@ impl NadaApp {
         }
     }
 
+    fn render_queue_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let full_w = ui.available_width();
+        let wide = full_w >= 620.0;
+        let content_w = if wide { full_w.min(920.0) } else { full_w };
+        let side_pad = ((full_w - content_w) * 0.5).max(0.0);
+        let card_inner_w = (content_w - 32.0).max(160.0);
+
+        let cur_idx = self.queue_index;
+        let current_track = cur_idx.and_then(|i| self.queue.get(i).cloned());
+        let upcoming_start = cur_idx.map(|i| i + 1).unwrap_or(0);
+        let upcoming: Vec<(usize, Track)> = self
+            .queue
+            .iter()
+            .enumerate()
+            .skip(upcoming_start)
+            .map(|(i, t)| (i, t.clone()))
+            .collect();
+        let ap_items: Vec<(usize, Track)> = if self.autoplay {
+            self.autoplay_queue
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (i, t.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let mut toggle_autoplay = false;
+        let mut toggle_shuf = false;
+        let mut clear_upcoming = false;
+        let mut play_queue_idx: Option<usize> = None;
+        let mut remove_queue_idx: Option<usize> = None;
+        let mut play_next_track: Option<Track> = None;
+        let mut enqueue_track: Option<Track> = None;
+        let mut like_track: Option<Track> = None;
+        let mut add_pl_track: Option<Track> = None;
+        let mut play_ap_idx: Option<usize> = None;
+        let mut toggle_play_now = false;
+        let mut covers_needed: Vec<Option<String>> = Vec::new();
+
+        ui.horizontal(|ui| {
+            if side_pad > 0.5 {
+                ui.add_space(side_pad);
+            }
+            ui.vertical(|ui| {
+                ui.set_width(content_w);
+
+                // Header (matches Stitch 7. Expanded Queue / Antrean)
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new("PEMUTARAN AKTIF")
+                                .monospace()
+                                .size(10.0)
+                                .color(ACCENT_GOLD),
+                        );
+                        ui.label(RichText::new("Antrean").strong().size(20.0).color(TEXT_MAIN));
+                    });
+                    if wide {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if glisse_button(
+                                ui,
+                                "qv_clear_btn",
+                                "Bersihkan",
+                                Vec2::new(82.0, 28.0),
+                                GlisseVariant::Glass,
+                            )
+                            .clicked()
+                            {
+                                clear_upcoming = true;
+                            }
+                            let shuf_var = if self.shuffle {
+                                GlisseVariant::ActiveTint(ACCENT_BRASS)
+                            } else {
+                                GlisseVariant::Glass
+                            };
+                            if glisse_icon_text_button(
+                                ui,
+                                "qv_shuf_btn",
+                                IconKind::Shuffle,
+                                "Acak Antrean",
+                                Vec2::new(118.0, 28.0),
+                                shuf_var,
+                            )
+                            .clicked()
+                            {
+                                toggle_shuf = true;
+                            }
+                            if glisse_toggle_switch(ui, "qv_autoplay_tog", self.autoplay)
+                                .on_hover_text(if self.autoplay {
+                                    "Autoplay: Aktif"
+                                } else {
+                                    "Autoplay: Mati"
+                                })
+                                .clicked()
+                            {
+                                toggle_autoplay = true;
+                            }
+                            ui.label(RichText::new("Autoplay").size(12.0).color(TEXT_MUTED));
+                        });
+                    }
+                });
+
+                if !wide {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.label(RichText::new("Autoplay").size(12.0).color(TEXT_MUTED));
+                        if glisse_toggle_switch(ui, "qv_autoplay_tog", self.autoplay).clicked() {
+                            toggle_autoplay = true;
+                        }
+                        if glisse_icon_text_button(
+                            ui,
+                            "qv_shuf_btn",
+                            IconKind::Shuffle,
+                            "Acak",
+                            Vec2::new(72.0, 28.0),
+                            if self.shuffle {
+                                GlisseVariant::ActiveTint(ACCENT_BRASS)
+                            } else {
+                                GlisseVariant::Glass
+                            },
+                        )
+                        .clicked()
+                        {
+                            toggle_shuf = true;
+                        }
+                        if glisse_button(
+                            ui,
+                            "qv_clear_btn",
+                            "Bersihkan",
+                            Vec2::new(78.0, 28.0),
+                            GlisseVariant::Glass,
+                        )
+                        .clicked()
+                        {
+                            clear_upcoming = true;
+                        }
+                    });
+                }
+
+                ui.add_space(14.0);
+
+                // Section 1: Sedang Diputar
+                ui.label(
+                    RichText::new("Sedang Diputar")
+                        .strong()
+                        .size(13.5)
+                        .color(TEXT_MAIN),
+                );
+                ui.add_space(6.0);
+
+                if let Some(track) = &current_track {
+                    covers_needed.push(track.cover.clone());
+                    let is_liked = self.library.is_liked(&track.id);
+                    Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(36, 30, 24, 210))
+                        .stroke(Stroke::new(
+                            1.0,
+                            Color32::from_rgba_unmultiplied(217, 119, 6, 110),
+                        ))
+                        .corner_radius(CornerRadius::same(14))
+                        .inner_margin(Margin::same(12))
+                        .show(ui, |ui| {
+                            ui.set_width((content_w - 24.0).max(160.0));
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 12.0;
+                                let (cov_r, _) =
+                                    ui.allocate_exact_size(Vec2::splat(52.0), Sense::hover());
+                                if let Some(tex) =
+                                    track.cover.as_ref().and_then(|u| self.covers.get(u))
+                                {
+                                    paint_rounded_image(ui.painter(), cov_r, tex.id(), 10);
+                                } else {
+                                    ui.painter().rect_filled(
+                                        cov_r,
+                                        CornerRadius::same(10),
+                                        SURFACE_CARD,
+                                    );
+                                }
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    ui.set_max_width((content_w - 220.0).max(90.0));
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&track.name)
+                                                .strong()
+                                                .size(14.0)
+                                                .color(ACCENT_GOLD),
+                                        )
+                                        .truncate(),
+                                    );
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&track.artist)
+                                                .size(12.0)
+                                                .color(TEXT_MUTED),
+                                        )
+                                        .truncate(),
+                                    );
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    let snap = self.media.snapshot();
+                                    let p_icon = if snap.loading {
+                                        IconKind::Loading
+                                    } else if snap.playing {
+                                        IconKind::Pause
+                                    } else {
+                                        IconKind::Play
+                                    };
+                                    if glisse_icon_button(
+                                        ui,
+                                        "qv_cur_play_btn",
+                                        p_icon,
+                                        Vec2::splat(34.0),
+                                        GlisseVariant::Filled(ACCENT_BRASS),
+                                    )
+                                    .clicked()
+                                    {
+                                        toggle_play_now = true;
+                                    }
+                                    if glisse_icon_button(
+                                        ui,
+                                        "qv_cur_like_btn",
+                                        IconKind::Heart,
+                                        Vec2::splat(28.0),
+                                        if is_liked {
+                                            GlisseVariant::ActiveTint(GLASS_TERRACOTTA)
+                                        } else {
+                                            GlisseVariant::Ghost
+                                        },
+                                    )
+                                    .on_hover_text(if is_liked { "Disukai" } else { "Suka lagu" })
+                                    .clicked()
+                                    {
+                                        like_track = Some(track.clone());
+                                    }
+                                    if glisse_icon_button(
+                                        ui,
+                                        "qv_cur_pl_btn",
+                                        IconKind::AddPlaylist,
+                                        Vec2::splat(28.0),
+                                        GlisseVariant::Ghost,
+                                    )
+                                    .on_hover_text("Tambahkan ke playlist")
+                                    .clicked()
+                                    {
+                                        add_pl_track = Some(track.clone());
+                                    }
+                                    if track.duration > 0 {
+                                        ui.label(
+                                            RichText::new(format_time(track.duration as f64))
+                                                .monospace()
+                                                .size(11.5)
+                                                .color(TEXT_DIMMED),
+                                        );
+                                    }
+                                });
+                            });
+                        });
+                } else {
+                    Frame::new()
+                        .fill(SURFACE_PANEL)
+                        .stroke(Stroke::new(
+                            1.0,
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+                        ))
+                        .corner_radius(CornerRadius::same(14))
+                        .inner_margin(Margin::same(16))
+                        .show(ui, |ui| {
+                            ui.set_width(card_inner_w);
+                            ui.label(
+                                RichText::new(
+                                    "Antrean masih kosong. Putar lagu dari Beranda atau Cari untuk mulai mengisi antrean.",
+                                )
+                                .size(12.5)
+                                .color(TEXT_DIMMED),
+                            );
+                        });
+                }
+
+                ui.add_space(16.0);
+
+                // Section 2: Berikutnya
+                ui.label(
+                    RichText::new(format!("Berikutnya ({} lagu)", upcoming.len()))
+                        .strong()
+                        .size(13.5)
+                        .color(TEXT_MAIN),
+                );
+                ui.add_space(6.0);
+
+                Frame::new()
+                    .fill(SURFACE_PANEL)
+                    .stroke(Stroke::new(
+                        1.0,
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+                    ))
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_width((content_w - 20.0).max(160.0));
+                        if upcoming.is_empty() {
+                            Frame::new()
+                                .inner_margin(Margin::same(8))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new("Tidak ada lagu berikutnya di antrean.")
+                                            .size(12.0)
+                                            .color(TEXT_DIMMED),
+                                    );
+                                });
+                        } else {
+                            for (row_no, (q_idx, t)) in upcoming.iter().enumerate() {
+                                covers_needed.push(t.cover.clone());
+                                let row_w = ui.available_width();
+                                let (r, resp) = ui.allocate_exact_size(
+                                    Vec2::new(row_w, 50.0),
+                                    Sense::click(),
+                                );
+                                if resp.hovered() {
+                                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                    ui.painter().rect_filled(
+                                        r,
+                                        CornerRadius::same(10),
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                    );
+                                }
+                                let mut row_ui = ui.new_child(
+                                    egui::UiBuilder::new().max_rect(r.shrink2(Vec2::new(8.0, 5.0))),
+                                );
+                                row_ui.horizontal_centered(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 10.0;
+                                    ui.add_sized(
+                                        Vec2::new(22.0, 16.0),
+                                        egui::Label::new(
+                                            RichText::new(format!("{:02}", row_no + 1))
+                                                .monospace()
+                                                .size(11.0)
+                                                .color(TEXT_DIMMED),
+                                        ),
+                                    );
+                                    let (cov_r, _) =
+                                        ui.allocate_exact_size(Vec2::splat(38.0), Sense::hover());
+                                    if let Some(tex) =
+                                        t.cover.as_ref().and_then(|u| self.covers.get(u))
+                                    {
+                                        paint_rounded_image(ui.painter(), cov_r, tex.id(), 8);
+                                    } else {
+                                        ui.painter().rect_filled(
+                                            cov_r,
+                                            CornerRadius::same(8),
+                                            SURFACE_CARD,
+                                        );
+                                    }
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 1.0;
+                                        ui.set_max_width((row_w - 190.0).max(80.0));
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&t.name)
+                                                    .strong()
+                                                    .size(12.5)
+                                                    .color(TEXT_MAIN),
+                                            )
+                                            .truncate(),
+                                        );
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&t.artist)
+                                                    .size(11.0)
+                                                    .color(TEXT_MUTED),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        if glisse_icon_button(
+                                            ui,
+                                            ("qv_rm", *q_idx),
+                                            IconKind::Clear,
+                                            Vec2::splat(24.0),
+                                            GlisseVariant::Ghost,
+                                        )
+                                        .on_hover_text("Hapus dari antrean")
+                                        .clicked()
+                                        {
+                                            remove_queue_idx = Some(*q_idx);
+                                        }
+                                        if t.duration > 0 {
+                                            ui.label(
+                                                RichText::new(format_time(t.duration as f64))
+                                                    .monospace()
+                                                    .size(11.0)
+                                                    .color(TEXT_DIMMED),
+                                            );
+                                        }
+                                    });
+                                });
+                                if resp.clicked() {
+                                    play_queue_idx = Some(*q_idx);
+                                }
+                                let liked_now = self.library.is_liked(&t.id);
+                                resp.context_menu(|ui| {
+                                    ui.set_min_width(210.0);
+                                    ui.label(
+                                        RichText::new(&t.name)
+                                            .strong()
+                                            .size(12.5)
+                                            .color(TEXT_MAIN),
+                                    );
+                                    ui.separator();
+                                    if ui.button("Putar sekarang").clicked() {
+                                        play_queue_idx = Some(*q_idx);
+                                        ui.close();
+                                    }
+                                    if ui.button("Putar selanjutnya").clicked() {
+                                        play_next_track = Some(t.clone());
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    if ui
+                                        .button(if liked_now {
+                                            "Disukai (Hapus)"
+                                        } else {
+                                            "Suka lagu"
+                                        })
+                                        .clicked()
+                                    {
+                                        like_track = Some(t.clone());
+                                        ui.close();
+                                    }
+                                    if ui
+                                        .button(
+                                            RichText::new("Tambahkan ke playlist…")
+                                                .color(ACCENT_GOLD),
+                                        )
+                                        .clicked()
+                                    {
+                                        add_pl_track = Some(t.clone());
+                                        ui.close();
+                                    }
+                                });
+                            }
+                        }
+                    });
+
+                // Section 3: Rekomendasi Autoplay
+                if self.autoplay && (!ap_items.is_empty() || self.autoplay_fetching) {
+                    ui.add_space(16.0);
+                    ui.label(
+                        RichText::new("Rekomendasi Autoplay")
+                            .strong()
+                            .size(13.5)
+                            .color(TEXT_MAIN),
+                    );
+                    ui.add_space(6.0);
+                    Frame::new()
+                        .fill(SURFACE_PANEL)
+                        .stroke(Stroke::new(
+                            1.0,
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+                        ))
+                        .corner_radius(CornerRadius::same(14))
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.set_width((content_w - 20.0).max(160.0));
+                            if ap_items.is_empty() {
+                                ui.label(
+                                    RichText::new("Memuat rekomendasi…")
+                                        .size(12.0)
+                                        .color(TEXT_DIMMED),
+                                );
+                            } else {
+                                for (ai, t) in &ap_items {
+                                    covers_needed.push(t.cover.clone());
+                                    let row_w = ui.available_width();
+                                    let (r, resp) = ui.allocate_exact_size(
+                                        Vec2::new(row_w, 46.0),
+                                        Sense::click(),
+                                    );
+                                    if resp.hovered() {
+                                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                        ui.painter().rect_filled(
+                                            r,
+                                            CornerRadius::same(10),
+                                            Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                        );
+                                    }
+                                    let mut row_ui = ui.new_child(
+                                        egui::UiBuilder::new()
+                                            .max_rect(r.shrink2(Vec2::new(8.0, 4.0))),
+                                    );
+                                    row_ui.horizontal_centered(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 10.0;
+                                        let (cov_r, _) =
+                                            ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+                                        if let Some(tex) =
+                                            t.cover.as_ref().and_then(|u| self.covers.get(u))
+                                        {
+                                            paint_rounded_image(ui.painter(), cov_r, tex.id(), 8);
+                                        } else {
+                                            ui.painter().rect_filled(
+                                                cov_r,
+                                                CornerRadius::same(8),
+                                                SURFACE_CARD,
+                                            );
+                                        }
+                                        ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.y = 1.0;
+                                            ui.set_max_width((row_w - 130.0).max(80.0));
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&t.name)
+                                                        .strong()
+                                                        .size(12.5)
+                                                        .color(TEXT_MAIN),
+                                                )
+                                                .truncate(),
+                                            );
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&t.artist)
+                                                        .size(11.0)
+                                                        .color(TEXT_MUTED),
+                                                )
+                                                .truncate(),
+                                            );
+                                        });
+                                        if t.duration > 0 {
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    ui.label(
+                                                        RichText::new(format_time(
+                                                            t.duration as f64,
+                                                        ))
+                                                        .monospace()
+                                                        .size(11.0)
+                                                        .color(TEXT_DIMMED),
+                                                    );
+                                                },
+                                            );
+                                        }
+                                    });
+                                    if resp.clicked() {
+                                        play_ap_idx = Some(*ai);
+                                    }
+                                    let liked_now = self.library.is_liked(&t.id);
+                                    resp.context_menu(|ui| {
+                                        ui.set_min_width(210.0);
+                                        if ui.button("Putar sekarang").clicked() {
+                                            play_ap_idx = Some(*ai);
+                                            ui.close();
+                                        }
+                                        if ui.button("Putar selanjutnya").clicked() {
+                                            play_next_track = Some(t.clone());
+                                            ui.close();
+                                        }
+                                        if ui.button("Tambahkan ke antrean").clicked() {
+                                            enqueue_track = Some(t.clone());
+                                            ui.close();
+                                        }
+                                        ui.separator();
+                                        if ui
+                                            .button(if liked_now {
+                                                "Disukai (Hapus)"
+                                            } else {
+                                                "Suka lagu"
+                                            })
+                                            .clicked()
+                                        {
+                                            like_track = Some(t.clone());
+                                            ui.close();
+                                        }
+                                        if ui
+                                            .button(
+                                                RichText::new("Tambahkan ke playlist…")
+                                                    .color(ACCENT_GOLD),
+                                            )
+                                            .clicked()
+                                        {
+                                            add_pl_track = Some(t.clone());
+                                            ui.close();
+                                        }
+                                    });
+                                }
+                            }
+                        });
+                }
+            });
+        });
+
+        for cov in covers_needed {
+            self.request_cover(&cov, ctx);
+        }
+        if toggle_play_now {
+            let snap = self.media.snapshot();
+            self.toggle_play(&snap, ctx);
+        }
+        if toggle_autoplay {
+            self.autoplay = !self.autoplay;
+            self.sync_auto_advance();
+            self.save_prefs();
+            if self.autoplay && self.autoplay_queue.is_empty() {
+                self.maybe_fetch_autoplay(ctx);
+            }
+        }
+        if toggle_shuf {
+            self.toggle_shuffle();
+        }
+        if clear_upcoming {
+            if let Some(ci) = self.queue_index {
+                self.queue.truncate(ci + 1);
+            } else {
+                self.queue.clear();
+            }
+            self.sync_auto_advance();
+            self.save_prefs();
+            self.show_toast("Antrean berikutnya dibersihkan");
+        }
+        if let Some(idx) = remove_queue_idx {
+            if idx < self.queue.len() {
+                self.queue.remove(idx);
+                if let Some(ci) = self.queue_index {
+                    if idx < ci && ci > 0 {
+                        self.queue_index = Some(ci - 1);
+                    }
+                }
+                self.sync_auto_advance();
+                self.save_prefs();
+            }
+        }
+        if let Some(idx) = play_queue_idx {
+            if idx < self.queue.len() {
+                self.queue_index = Some(idx);
+                self.start_current_track(0.0, true, ctx.clone());
+            }
+        }
+        if let Some(ai) = play_ap_idx {
+            if ai < self.autoplay_queue.len() {
+                let picked = self.autoplay_queue.remove(ai);
+                self.queue.push(picked);
+                self.queue_index = Some(self.queue.len() - 1);
+                self.start_current_track(0.0, true, ctx.clone());
+            }
+        }
+        if let Some(t) = play_next_track {
+            self.enqueue_track(t, true, ctx);
+        }
+        if let Some(t) = enqueue_track {
+            self.enqueue_track(t, false, ctx);
+        }
+        if let Some(t) = like_track {
+            let liked = self.library.toggle_like(t);
+            let _ = save_library(&self.library_path, &self.library);
+            self.show_toast(if liked {
+                "Ditambahkan ke Lagu Disukai"
+            } else {
+                "Dihapus dari Lagu Disukai"
+            });
+        }
+        if let Some(t) = add_pl_track {
+            self.playlist_modal = PlaylistModal::AddTrack { track: t };
+        }
+    }
+
     fn render_settings_view(&mut self, ui: &mut Ui, _ctx: &egui::Context) {
         let full_w = ui.available_width();
         let wide = full_w >= 620.0;
@@ -7802,8 +8476,9 @@ impl NadaApp {
                         self.navigate_to(ActiveView::Library);
                     }
                     ui.add_space(2.0);
-                    if Self::sidebar_nav_item(ui, "sb_queue_btn", IconKind::Queue, "Antrean", w, self.queue_open).clicked() {
-                        self.queue_open = !self.queue_open;
+                    if Self::sidebar_nav_item(ui, "sb_queue_btn", IconKind::Queue, "Antrean", w, self.view == ActiveView::Queue).clicked() {
+                        self.queue_open = false;
+                        self.navigate_to(ActiveView::Queue);
                     }
                     ui.add_space(2.0);
                     if Self::sidebar_nav_item(ui, "sb_profile_btn", IconKind::Profile, "Profil", w, self.view == ActiveView::Profile).clicked() {

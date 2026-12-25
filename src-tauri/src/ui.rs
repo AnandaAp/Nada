@@ -771,8 +771,8 @@ fn context_menu_header(
             paint_rounded_image_tinted_uv(
                 ui.painter(),
                 thumb_rect,
-                CornerRadius::same(8),
                 tid,
+                8,
                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                 Color32::WHITE,
             );
@@ -797,7 +797,7 @@ fn context_menu_header(
                 if !sub.is_empty() {
                     sub.push_str(" · ");
                 }
-                sub.push_str(&format_duration(d as f64));
+                sub.push_str(&format_time(d as f64));
             }
             if !sub.is_empty() {
                 ui.add(

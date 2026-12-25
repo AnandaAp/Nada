@@ -1205,6 +1205,107 @@ fn paint_drag_grip(painter: &egui::Painter, center: Pos2, color: Color32) {
     }
 }
 
+/// Renders the lifted drag-and-drop ghost card on `Order::Tooltip` so it stays
+/// unclipped above ScrollAreas, floating chrome, and the queue drawer with an opaque fill.
+fn paint_queue_drag_ghost(
+    ctx: &egui::Context,
+    surface: &'static str,
+    rect: Rect,
+    radius: u8,
+    track: &Track,
+    cover_tex: Option<egui::TextureId>,
+    row_num: Option<usize>,
+) {
+    ctx.set_cursor_icon(CursorIcon::Grabbing);
+    let lifted = rect.expand(2.0);
+    egui::Area::new(Id::unique(("queue_drag_ghost", surface)))
+        .order(Order::Tooltip)
+        .constrain(false)
+        .interactable(false)
+        .fixed_pos(lifted.min)
+        .show(ctx, |ui| {
+            let (r, _) = ui.allocate_exact_size(lifted.size(), Sense::hover());
+            let p = ui.painter();
+            let cr = CornerRadius::same(radius);
+            p.rect_filled(
+                r.translate(Vec2::new(0.0, 8.0)).expand(1.0),
+                CornerRadius::same(radius.saturating_add(1)),
+                Color32::from_rgba_unmultiplied(0, 0, 0, 128),
+            );
+            p.rect_filled(r, cr, Color32::from_rgb(28, 29, 39));
+            p.rect_stroke(r, cr, Stroke::new(1.2, ACCENT_GOLD), StrokeKind::Inside);
+
+            let pad_x = 10.0;
+            let cov_sz = (r.height() - 14.0).clamp(28.0, 38.0);
+            let mut g_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(r.shrink2(Vec2::new(pad_x, 5.0)))
+                    .layout(Layout::left_to_right(Align::Center)),
+            );
+            g_ui.spacing_mut().item_spacing.x = 8.0;
+            let (gr, _) = g_ui.allocate_exact_size(Vec2::new(14.0, 20.0), Sense::hover());
+            paint_drag_grip(g_ui.painter(), gr.center(), ACCENT_GOLD);
+            if let Some(num) = row_num {
+                g_ui.add_sized(
+                    Vec2::new(22.0, 16.0),
+                    egui::Label::new(
+                        RichText::new(format!("{:02}", num))
+                            .monospace()
+                            .size(11.0)
+                            .color(ACCENT_GOLD),
+                    ),
+                );
+            }
+            let (cov_r, _) = g_ui.allocate_exact_size(Vec2::splat(cov_sz), Sense::hover());
+            if let Some(tex_id) = cover_tex {
+                paint_rounded_image(g_ui.painter(), cov_r, tex_id, 6);
+            } else {
+                g_ui.painter()
+                    .rect_filled(cov_r, CornerRadius::same(6), SURFACE_CARD);
+            }
+            let text_max_w = (g_ui.available_width() - 8.0).max(40.0);
+            g_ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.set_max_width(text_max_w);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&track.name)
+                            .strong()
+                            .size(12.5)
+                            .color(TEXT_MAIN),
+                    )
+                    .truncate(),
+                );
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&track.artist).size(11.0).color(TEXT_MUTED),
+                    )
+                    .truncate(),
+                );
+            });
+        });
+}
+
+/// Immediately resets stored shift animations for `0..count` so post-drop rows never jump.
+fn reset_drag_shifts(ctx: &egui::Context, ui: &Ui, tag: &'static str, count: usize) {
+    for idx in 0..count {
+        let _ = ctx.animate_value_with_time(ui.make_persistent_id((tag, idx)), 0.0, 0.0);
+    }
+}
+
+/// Draws a single clean amber drop-slot outline at the live landing position.
+fn paint_drop_slot(painter: &egui::Painter, rect: Rect, radius: u8) {
+    let slot = rect.shrink2(Vec2::new(2.0, 2.0));
+    let cr = CornerRadius::same(radius);
+    painter.rect_filled(slot, cr, Color32::from_rgba_unmultiplied(217, 119, 6, 22));
+    painter.rect_stroke(
+        slot,
+        cr,
+        Stroke::new(1.2, Color32::from_rgba_unmultiplied(245, 158, 11, 130)),
+        StrokeKind::Inside,
+    );
+}
+
 struct AutoAdvanceState {
     queue: Vec<Track>,
     autoplay_queue: Vec<Track>,
@@ -6699,6 +6800,34 @@ impl NadaApp {
         let wide = content_w >= 620.0;
         let card_inner_w = (content_w - 32.0).max(160.0);
 
+        // Commit any finished drag BEFORE snapshotting lists so reordered rows render immediately
+        // with zero 1-frame jump or stale shift offset.
+        let primary_down = ctx.input(|i| i.pointer.primary_down());
+        if !primary_down {
+            if let Some(drag) = self.queue_drag.filter(|d| d.surface == "qv" || d.surface == "qva") {
+                if drag.surface == "qv" {
+                    if reorder_queue_vec(&mut self.queue, &mut self.queue_index, drag.from_idx, drag.to_idx) {
+                        self.sync_auto_advance();
+                        self.save_prefs();
+                    }
+                    reset_drag_shifts(ctx, ui, "qv_shift", self.queue.len());
+                } else {
+                    if reorder_queue_vec(&mut self.autoplay_queue, &mut None, drag.from_idx, drag.to_idx) {
+                        self.sync_auto_advance();
+                    }
+                    reset_drag_shifts(ctx, ui, "qva_shift", self.autoplay_queue.len());
+                }
+                self.queue_drag = None;
+            }
+        }
+        if let Some(drag) = self.queue_drag {
+            let invalid = (drag.surface == "qv" && drag.from_idx >= self.queue.len())
+                || (drag.surface == "qva" && drag.from_idx >= self.autoplay_queue.len());
+            if invalid {
+                self.queue_drag = None;
+            }
+        }
+
         let cur_idx = self.queue_index;
         let current_track = cur_idx.and_then(|i| self.queue.get(i).cloned());
         // Show the full queue so clicking a track never hides earlier tracks.
@@ -6723,13 +6852,11 @@ impl NadaApp {
         let mut clear_upcoming = false;
         let mut play_queue_idx: Option<usize> = None;
         let mut remove_queue_idx: Option<usize> = None;
-        let mut reorder_req: Option<(usize, usize)> = None;
         let mut play_next_track: Option<Track> = None;
         let mut enqueue_track: Option<Track> = None;
         let mut like_track: Option<Track> = None;
         let mut add_pl_track: Option<Track> = None;
         let mut play_ap_idx: Option<usize> = None;
-        let mut ap_reorder_req: Option<(usize, usize)> = None;
         let mut toggle_play_now = false;
         let mut covers_needed: Vec<Option<String>> = Vec::new();
 
@@ -7005,32 +7132,31 @@ impl NadaApp {
                                     );
                                 });
                         } else {
+                            ui.spacing_mut().item_spacing.y = 0.0;
                             let row_h = 50.0_f32;
                             let drag_active = self.queue_drag.filter(|d| d.surface == "qv");
-                            let pointer_y = ctx.input(|i| i.pointer.hover_pos().map(|p| p.y));
-                            let pointer_down = ctx.input(|i| i.pointer.any_down());
-                            let mut row_rects: Vec<(usize, Rect)> = Vec::with_capacity(upcoming.len());
-                            let mut ghost_draw: Option<(Rect, Track)> = None;
-                            let mut drop_line_y: Option<f32> = None;
+                            let pointer_y = ctx.input(|i| i.pointer.latest_pos().map(|p| p.y));
+                            let mut ghost_draw: Option<(Rect, Track, usize)> = None;
                             let mut cur_target = drag_active.map(|d| d.to_idx);
+                            let mut drop_slot_rect: Option<Rect> = None;
 
-                            // Pre-allocate rows and determine live drop target when dragging
                             let first_row_top = ui.cursor().min.y;
+                            let row_full_w = ui.available_width();
                             if let (Some(drag), Some(py)) = (drag_active, pointer_y) {
-                                let rel_pos = ((py - first_row_top) / row_h).floor();
+                                let ghost_cy = py - drag.grab_offset_y + row_h * 0.5;
                                 let local_len = upcoming.len() as i32;
-                                let local_to = (rel_pos as i32).clamp(0, (local_len - 1).max(0)) as usize;
+                                let local_to = ((ghost_cy - first_row_top) / row_h)
+                                    .floor()
+                                    .clamp(0.0, (local_len - 1).max(0) as f32) as usize;
                                 let new_to = upcoming[local_to].0;
                                 if let Some(d) = self.queue_drag.as_mut() {
                                     d.to_idx = new_to;
                                 }
                                 cur_target = Some(new_to);
-                                let line_y = first_row_top + if new_to > drag.from_idx {
-                                    (local_to + 1) as f32 * row_h
-                                } else {
-                                    local_to as f32 * row_h
-                                };
-                                drop_line_y = Some(line_y);
+                                drop_slot_rect = Some(Rect::from_min_size(
+                                    Pos2::new(ui.cursor().min.x, first_row_top + local_to as f32 * row_h),
+                                    Vec2::new(row_full_w, row_h),
+                                ));
                             }
 
                             for (row_no, (q_idx, t)) in upcoming.iter().enumerate() {
@@ -7040,10 +7166,9 @@ impl NadaApp {
                                     Vec2::new(row_w, row_h),
                                     Sense::click_and_drag(),
                                 );
-                                row_rects.push((*q_idx, base_r));
 
                                 let is_dragged = drag_active.is_some_and(|d| d.from_idx == *q_idx);
-                                if resp.drag_started() {
+                                if resp.drag_started_by(PointerButton::Primary) {
                                     let grab = pointer_y
                                         .map(|py| (py - base_r.top()).clamp(0.0, row_h))
                                         .unwrap_or(row_h * 0.5);
@@ -7055,7 +7180,7 @@ impl NadaApp {
                                     });
                                 }
 
-                                // Smooth neighbor displacement animation during drag
+                                // Smooth neighbor displacement animation during drag; zero immediately when idle
                                 let target_shift = match (drag_active, cur_target) {
                                     (Some(drag), Some(to)) if !is_dragged => {
                                         if drag.from_idx < to && *q_idx > drag.from_idx && *q_idx <= to {
@@ -7068,35 +7193,39 @@ impl NadaApp {
                                     }
                                     _ => 0.0,
                                 };
-                                let anim_shift = ctx.animate_value_with_time(
-                                    ui.make_persistent_id(("qv_shift", *q_idx)),
-                                    target_shift,
-                                    0.14,
-                                );
+                                let anim_shift = if drag_active.is_some() {
+                                    ctx.animate_value_with_time(
+                                        ui.make_persistent_id(("qv_shift", *q_idx)),
+                                        target_shift,
+                                        0.14,
+                                    )
+                                } else {
+                                    0.0
+                                };
+                                let visual_idx = match (drag_active, cur_target) {
+                                    (Some(drag), Some(to)) => {
+                                        if *q_idx == drag.from_idx {
+                                            to
+                                        } else if drag.from_idx < to && *q_idx > drag.from_idx && *q_idx <= to {
+                                            row_no.saturating_sub(1)
+                                        } else if drag.from_idx > to && *q_idx >= to && *q_idx < drag.from_idx {
+                                            row_no + 1
+                                        } else {
+                                            row_no
+                                        }
+                                    }
+                                    _ => row_no,
+                                };
                                 let r = base_r.translate(Vec2::new(0.0, anim_shift));
 
                                 if is_dragged {
-                                    ui.painter().rect_filled(
-                                        base_r.shrink2(Vec2::new(2.0, 2.0)),
-                                        CornerRadius::same(10),
-                                        Color32::from_rgba_unmultiplied(217, 119, 6, 18),
-                                    );
-                                    ui.painter().rect_stroke(
-                                        base_r.shrink2(Vec2::new(2.0, 2.0)),
-                                        CornerRadius::same(10),
-                                        Stroke::new(
-                                            1.0,
-                                            Color32::from_rgba_unmultiplied(245, 158, 11, 80),
-                                        ),
-                                        StrokeKind::Inside,
-                                    );
                                     if let (Some(drag), Some(py)) = (drag_active, pointer_y) {
                                         let gy = py - drag.grab_offset_y;
                                         let ghost_r = Rect::from_min_size(
                                             Pos2::new(base_r.left(), gy),
                                             base_r.size(),
                                         );
-                                        ghost_draw = Some((ghost_r, t.clone()));
+                                        ghost_draw = Some((ghost_r, t.clone(), visual_idx + 1));
                                     }
                                 } else {
                                     let is_active = cur_idx == Some(*q_idx);
@@ -7126,9 +7255,11 @@ impl NadaApp {
                                             ACCENT_GOLD,
                                         );
                                     }
+                                    let inner_r = r.shrink2(Vec2::new(8.0, 5.0));
                                     let mut row_ui = ui.new_child(
-                                        egui::UiBuilder::new().max_rect(r.shrink2(Vec2::new(8.0, 5.0))),
+                                        egui::UiBuilder::new().max_rect(inner_r),
                                     );
+                                    row_ui.set_clip_rect(inner_r.intersect(ui.clip_rect()));
                                     row_ui.horizontal_centered(|ui| {
                                         ui.spacing_mut().item_spacing.x = 8.0;
                                         let (grip_r, _) =
@@ -7141,7 +7272,7 @@ impl NadaApp {
                                         ui.add_sized(
                                             Vec2::new(22.0, 16.0),
                                             egui::Label::new(
-                                                RichText::new(format!("{:02}", row_no + 1))
+                                                RichText::new(format!("{:02}", visual_idx + 1))
                                                     .monospace()
                                                     .size(11.0)
                                                     .color(TEXT_DIMMED),
@@ -7257,92 +7388,13 @@ impl NadaApp {
                                 });
                             }
 
-                            // Glowing insertion indicator line + floating lifted ghost card
-                            if let Some(ly) = drop_line_y {
-                                if let Some((_, first_r)) = row_rects.first() {
-                                    let p = ui.painter();
-                                    p.line_segment(
-                                        [
-                                            Pos2::new(first_r.left() + 8.0, ly),
-                                            Pos2::new(first_r.right() - 8.0, ly),
-                                        ],
-                                        Stroke::new(2.5, ACCENT_GOLD),
-                                    );
-                                    p.circle_filled(
-                                        Pos2::new(first_r.left() + 8.0, ly),
-                                        3.5,
-                                        ACCENT_GOLD,
-                                    );
-                                }
+                            // Single amber drop slot at live landing position + opaque Order::Tooltip ghost card
+                            if let Some(slot_r) = drop_slot_rect {
+                                paint_drop_slot(ui.painter(), slot_r, 10);
                             }
-                            if let Some((ghost_r, gt)) = ghost_draw {
-                                ctx.set_cursor_icon(CursorIcon::Grabbing);
-                                let lifted = ghost_r.expand(2.0);
-                                let p = ui.painter();
-                                p.rect_filled(
-                                    lifted.translate(Vec2::new(0.0, 6.0)),
-                                    CornerRadius::same(12),
-                                    Color32::from_rgba_unmultiplied(0, 0, 0, 115),
-                                );
-                                p.rect_filled(
-                                    lifted,
-                                    CornerRadius::same(12),
-                                    Color32::from_rgba_unmultiplied(28, 29, 39, 240),
-                                );
-                                p.rect_stroke(
-                                    lifted,
-                                    CornerRadius::same(12),
-                                    Stroke::new(1.2, ACCENT_GOLD),
-                                    StrokeKind::Inside,
-                                );
-                                let mut g_ui = ui.new_child(
-                                    egui::UiBuilder::new().max_rect(lifted.shrink2(Vec2::new(10.0, 5.0))),
-                                );
-                                g_ui.horizontal_centered(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 10.0;
-                                    let (gr, _) =
-                                        ui.allocate_exact_size(Vec2::new(14.0, 20.0), Sense::hover());
-                                    paint_drag_grip(ui.painter(), gr.center(), ACCENT_GOLD);
-                                    let (cov_r, _) =
-                                        ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
-                                    if let Some(tex) =
-                                        gt.cover.as_ref().and_then(|u| self.covers.get(u))
-                                    {
-                                        paint_rounded_image(ui.painter(), cov_r, tex.id(), 8);
-                                    } else {
-                                        ui.painter().rect_filled(
-                                            cov_r,
-                                            CornerRadius::same(8),
-                                            SURFACE_CARD,
-                                        );
-                                    }
-                                    ui.vertical(|ui| {
-                                        ui.spacing_mut().item_spacing.y = 1.0;
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&gt.name)
-                                                    .strong()
-                                                    .size(12.5)
-                                                    .color(TEXT_MAIN),
-                                            )
-                                            .truncate(),
-                                        );
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&gt.artist)
-                                                    .size(11.0)
-                                                    .color(TEXT_MUTED),
-                                            )
-                                            .truncate(),
-                                        );
-                                    });
-                                });
-                            }
-                            if let Some(drag) = self.queue_drag.filter(|d| d.surface == "qv") {
-                                if !pointer_down {
-                                    reorder_req = Some((drag.from_idx, drag.to_idx));
-                                    self.queue_drag = None;
-                                }
+                            if let Some((ghost_r, gt, g_num)) = ghost_draw {
+                                let cov_id = gt.cover.as_ref().and_then(|u| self.covers.get(u)).map(|t| t.id());
+                                paint_queue_drag_ghost(ctx, "qv", ghost_r, 12, &gt, cov_id, Some(g_num));
                             }
                         }
                     });
@@ -7374,34 +7426,31 @@ impl NadaApp {
                                         .color(TEXT_DIMMED),
                                 );
                             } else {
+                                ui.spacing_mut().item_spacing.y = 0.0;
                                 let row_h = 46.0_f32;
                                 let drag_active = self.queue_drag.filter(|d| d.surface == "qva");
-                                let pointer_y = ctx.input(|i| i.pointer.hover_pos().map(|p| p.y));
-                                let pointer_down = ctx.input(|i| i.pointer.any_down());
+                                let pointer_y = ctx.input(|i| i.pointer.latest_pos().map(|p| p.y));
                                 let first_top = ui.cursor().min.y;
+                                let row_full_w = ui.available_width();
                                 let mut cur_target = drag_active.map(|d| d.to_idx);
-                                let mut drop_line_y: Option<f32> = None;
+                                let mut drop_slot_rect: Option<Rect> = None;
                                 let mut ghost_draw: Option<(Rect, Track)> = None;
-                                let mut first_left_right: Option<(f32, f32)> = None;
 
                                 if let (Some(drag), Some(py)) = (drag_active, pointer_y) {
                                     let ap_len = ap_items.len();
                                     if ap_len > 0 {
-                                        let new_to = ((py - first_top) / row_h)
+                                        let ghost_cy = py - drag.grab_offset_y + row_h * 0.5;
+                                        let new_to = ((ghost_cy - first_top) / row_h)
                                             .floor()
                                             .clamp(0.0, (ap_len - 1) as f32) as usize;
                                         if let Some(d) = self.queue_drag.as_mut() {
                                             d.to_idx = new_to;
                                         }
                                         cur_target = Some(new_to);
-                                        drop_line_y = Some(
-                                            first_top
-                                                + if new_to > drag.from_idx {
-                                                    (new_to + 1) as f32 * row_h
-                                                } else {
-                                                    new_to as f32 * row_h
-                                                },
-                                        );
+                                        drop_slot_rect = Some(Rect::from_min_size(
+                                            Pos2::new(ui.cursor().min.x, first_top + new_to as f32 * row_h),
+                                            Vec2::new(row_full_w, row_h),
+                                        ));
                                     }
                                 }
 
@@ -7412,11 +7461,8 @@ impl NadaApp {
                                         Vec2::new(row_w, row_h),
                                         Sense::click_and_drag(),
                                     );
-                                    if first_left_right.is_none() {
-                                        first_left_right = Some((base_r.left(), base_r.right()));
-                                    }
                                     let is_dragged = drag_active.is_some_and(|d| d.from_idx == *ai);
-                                    if resp.drag_started() {
+                                    if resp.drag_started_by(PointerButton::Primary) {
                                         let grab = pointer_y
                                             .map(|py| (py - base_r.top()).clamp(0.0, row_h))
                                             .unwrap_or(row_h * 0.5);
@@ -7440,28 +7486,18 @@ impl NadaApp {
                                         }
                                         _ => 0.0,
                                     };
-                                    let anim_shift = ctx.animate_value_with_time(
-                                        ui.make_persistent_id(("qva_shift", *ai)),
-                                        target_shift,
-                                        0.14,
-                                    );
+                                    let anim_shift = if drag_active.is_some() {
+                                        ctx.animate_value_with_time(
+                                            ui.make_persistent_id(("qva_shift", *ai)),
+                                            target_shift,
+                                            0.14,
+                                        )
+                                    } else {
+                                        0.0
+                                    };
                                     let r = base_r.translate(Vec2::new(0.0, anim_shift));
 
                                     if is_dragged {
-                                        ui.painter().rect_filled(
-                                            base_r.shrink2(Vec2::new(2.0, 2.0)),
-                                            CornerRadius::same(10),
-                                            Color32::from_rgba_unmultiplied(217, 119, 6, 18),
-                                        );
-                                        ui.painter().rect_stroke(
-                                            base_r.shrink2(Vec2::new(2.0, 2.0)),
-                                            CornerRadius::same(10),
-                                            Stroke::new(
-                                                1.0,
-                                                Color32::from_rgba_unmultiplied(245, 158, 11, 80),
-                                            ),
-                                            StrokeKind::Inside,
-                                        );
                                         if let (Some(drag), Some(py)) = (drag_active, pointer_y) {
                                             let ghost_r = Rect::from_min_size(
                                                 Pos2::new(base_r.left(), py - drag.grab_offset_y),
@@ -7478,10 +7514,11 @@ impl NadaApp {
                                                 Color32::from_rgba_unmultiplied(255, 255, 255, 14),
                                             );
                                         }
+                                        let inner_r = r.shrink2(Vec2::new(8.0, 4.0));
                                         let mut row_ui = ui.new_child(
-                                            egui::UiBuilder::new()
-                                                .max_rect(r.shrink2(Vec2::new(8.0, 4.0))),
+                                            egui::UiBuilder::new().max_rect(inner_r),
                                         );
+                                        row_ui.set_clip_rect(inner_r.intersect(ui.clip_rect()));
                                         row_ui.horizontal_centered(|ui| {
                                             ui.spacing_mut().item_spacing.x = 8.0;
                                             let (grip_r, _) =
@@ -7583,82 +7620,12 @@ impl NadaApp {
                                     });
                                 }
 
-                                if let (Some(ly), Some((left, right))) = (drop_line_y, first_left_right) {
-                                    let p = ui.painter();
-                                    p.line_segment(
-                                        [Pos2::new(left + 8.0, ly), Pos2::new(right - 8.0, ly)],
-                                        Stroke::new(2.5, ACCENT_GOLD),
-                                    );
-                                    p.circle_filled(Pos2::new(left + 8.0, ly), 3.5, ACCENT_GOLD);
+                                if let Some(slot_r) = drop_slot_rect {
+                                    paint_drop_slot(ui.painter(), slot_r, 10);
                                 }
                                 if let Some((ghost_r, gt)) = ghost_draw {
-                                    ctx.set_cursor_icon(CursorIcon::Grabbing);
-                                    let lifted = ghost_r.expand(2.0);
-                                    let p = ui.painter();
-                                    p.rect_filled(
-                                        lifted.translate(Vec2::new(0.0, 6.0)),
-                                        CornerRadius::same(12),
-                                        Color32::from_rgba_unmultiplied(0, 0, 0, 115),
-                                    );
-                                    p.rect_filled(
-                                        lifted,
-                                        CornerRadius::same(12),
-                                        Color32::from_rgba_unmultiplied(28, 29, 39, 240),
-                                    );
-                                    p.rect_stroke(
-                                        lifted,
-                                        CornerRadius::same(12),
-                                        Stroke::new(1.2, ACCENT_GOLD),
-                                        StrokeKind::Inside,
-                                    );
-                                    let mut g_ui = ui.new_child(
-                                        egui::UiBuilder::new().max_rect(lifted.shrink2(Vec2::new(10.0, 4.0))),
-                                    );
-                                    g_ui.horizontal_centered(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 10.0;
-                                        let (gr, _) =
-                                            ui.allocate_exact_size(Vec2::new(14.0, 20.0), Sense::hover());
-                                        paint_drag_grip(ui.painter(), gr.center(), ACCENT_GOLD);
-                                        let (cov_r, _) =
-                                            ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
-                                        if let Some(tex) =
-                                            gt.cover.as_ref().and_then(|u| self.covers.get(u))
-                                        {
-                                            paint_rounded_image(ui.painter(), cov_r, tex.id(), 8);
-                                        } else {
-                                            ui.painter().rect_filled(
-                                                cov_r,
-                                                CornerRadius::same(8),
-                                                SURFACE_CARD,
-                                            );
-                                        }
-                                        ui.vertical(|ui| {
-                                            ui.spacing_mut().item_spacing.y = 1.0;
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&gt.name)
-                                                        .strong()
-                                                        .size(12.5)
-                                                        .color(TEXT_MAIN),
-                                                )
-                                                .truncate(),
-                                            );
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&gt.artist)
-                                                        .size(11.0)
-                                                        .color(TEXT_MUTED),
-                                                )
-                                                .truncate(),
-                                            );
-                                        });
-                                    });
-                                }
-                                if let Some(drag) = self.queue_drag.filter(|d| d.surface == "qva") {
-                                    if !pointer_down {
-                                        ap_reorder_req = Some((drag.from_idx, drag.to_idx));
-                                        self.queue_drag = None;
-                                    }
+                                    let cov_id = gt.cover.as_ref().and_then(|u| self.covers.get(u)).map(|t| t.id());
+                                    paint_queue_drag_ghost(ctx, "qva", ghost_r, 12, &gt, cov_id, None);
                                 }
                             }
                         });
@@ -7694,12 +7661,6 @@ impl NadaApp {
             self.save_prefs();
             self.show_toast("Antrean berikutnya dibersihkan");
         }
-        if let Some((from, to)) = reorder_req {
-            if reorder_queue_vec(&mut self.queue, &mut self.queue_index, from, to) {
-                self.sync_auto_advance();
-                self.save_prefs();
-            }
-        }
         if let Some(idx) = remove_queue_idx {
             if idx < self.queue.len() {
                 self.queue.remove(idx);
@@ -7716,11 +7677,6 @@ impl NadaApp {
             if idx < self.queue.len() {
                 self.queue_index = Some(idx);
                 self.start_current_track(0.0, true, ctx.clone());
-            }
-        }
-        if let Some((from, to)) = ap_reorder_req {
-            if reorder_queue_vec(&mut self.autoplay_queue, &mut None, from, to) {
-                self.sync_auto_advance();
             }
         }
         if let Some(ai) = play_ap_idx {
@@ -10890,6 +10846,7 @@ impl NadaApp {
         }
         if self.queue_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.queue_open = false;
+            self.queue_drag = None;
             return true;
         }
 
@@ -10919,8 +10876,6 @@ impl NadaApp {
             });
 
         let mut close_clicked = false;
-        let mut drawer_reorder: Option<(usize, usize)> = None;
-        let mut drawer_ap_reorder: Option<(usize, usize)> = None;
         let mut covers_needed: Vec<String> = Vec::new();
         let mut jump_to: Option<usize> = None;
         enum QueueAction {
@@ -10981,38 +10936,63 @@ impl NadaApp {
                         ui.separator();
                         ui.add_space(6.0);
 
+                        let primary_down = ctx.input(|i| i.pointer.primary_down());
+                        if !primary_down {
+                            if let Some(drag) = self.queue_drag.filter(|d| d.surface == "qd" || d.surface == "qda") {
+                                if drag.surface == "qd" {
+                                    if reorder_queue_vec(&mut self.queue, &mut self.queue_index, drag.from_idx, drag.to_idx) {
+                                        self.sync_auto_advance();
+                                        self.save_prefs();
+                                    }
+                                    reset_drag_shifts(ctx, ui, "qd_shift", self.queue.len());
+                                } else {
+                                    if reorder_queue_vec(&mut self.autoplay_queue, &mut None, drag.from_idx, drag.to_idx) {
+                                        self.sync_auto_advance();
+                                    }
+                                    reset_drag_shifts(ctx, ui, "qda_shift", self.autoplay_queue.len());
+                                }
+                                self.queue_drag = None;
+                            }
+                        }
+                        if let Some(drag) = self.queue_drag {
+                            let invalid = (drag.surface == "qd" && drag.from_idx >= self.queue.len())
+                                || (drag.surface == "qda" && drag.from_idx >= self.autoplay_queue.len());
+                            if invalid || !self.queue_open {
+                                self.queue_drag = None;
+                            }
+                        }
+
                         let cur_idx = self.queue_index;
                         egui::ScrollArea::vertical()
                             .id_salt("queue_scroll")
                             .max_height((drawer_rect.height() - 88.0).max(120.0))
                             .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 0.0;
                                 let row_h = 48.0_f32;
                                 let row_step = 50.0_f32;
                                 let drag_active = self.queue_drag.filter(|d| d.surface == "qd");
-                                let pointer_y = ctx.input(|i| i.pointer.hover_pos().map(|p| p.y));
-                                let pointer_down = ctx.input(|i| i.pointer.any_down());
+                                let pointer_y = ctx.input(|i| i.pointer.latest_pos().map(|p| p.y));
                                 let first_top = ui.cursor().min.y;
+                                let row_full_w = ui.available_width();
                                 let mut cur_target = drag_active.map(|d| d.to_idx);
-                                let mut drop_line_y: Option<f32> = None;
+                                let mut drop_slot_rect: Option<Rect> = None;
                                 let mut ghost_draw: Option<(Rect, Track)> = None;
-                                let mut first_left_right: Option<(f32, f32)> = None;
 
                                 if let (Some(drag), Some(py)) = (drag_active, pointer_y) {
                                     let q_len = self.queue.len();
                                     if q_len > 0 {
-                                        let new_to = ((py - first_top) / row_step)
+                                        let ghost_cy = py - drag.grab_offset_y + row_h * 0.5;
+                                        let new_to = ((ghost_cy - first_top) / row_step)
                                             .floor()
                                             .clamp(0.0, (q_len - 1) as f32) as usize;
                                         if let Some(d) = self.queue_drag.as_mut() {
                                             d.to_idx = new_to;
                                         }
                                         cur_target = Some(new_to);
-                                        let ly = first_top + if new_to > drag.from_idx {
-                                            (new_to + 1) as f32 * row_step
-                                        } else {
-                                            new_to as f32 * row_step
-                                        };
-                                        drop_line_y = Some(ly);
+                                        drop_slot_rect = Some(Rect::from_min_size(
+                                            Pos2::new(ui.cursor().min.x, first_top + new_to as f32 * row_step),
+                                            Vec2::new(row_full_w, row_h),
+                                        ));
                                     }
                                 }
 
@@ -11029,11 +11009,8 @@ impl NadaApp {
                                         Vec2::new(ui.available_width(), row_h),
                                         Sense::click_and_drag(),
                                     );
-                                    if first_left_right.is_none() {
-                                        first_left_right = Some((base_r.left(), base_r.right()));
-                                    }
                                     let is_dragged = drag_active.is_some_and(|d| d.from_idx == i);
-                                    if resp.drag_started() {
+                                    if resp.drag_started_by(PointerButton::Primary) {
                                         let grab = pointer_y
                                             .map(|py| (py - base_r.top()).clamp(0.0, row_h))
                                             .unwrap_or(row_h * 0.5);
@@ -11057,28 +11034,18 @@ impl NadaApp {
                                         }
                                         _ => 0.0,
                                     };
-                                    let anim_shift = ctx.animate_value_with_time(
-                                        ui.make_persistent_id(("qd_shift", i)),
-                                        target_shift,
-                                        0.14,
-                                    );
+                                    let anim_shift = if drag_active.is_some() {
+                                        ctx.animate_value_with_time(
+                                            ui.make_persistent_id(("qd_shift", i)),
+                                            target_shift,
+                                            0.14,
+                                        )
+                                    } else {
+                                        0.0
+                                    };
                                     let r = base_r.translate(Vec2::new(0.0, anim_shift));
 
                                     if is_dragged {
-                                        ui.painter().rect_filled(
-                                            base_r.shrink2(Vec2::new(1.0, 2.0)),
-                                            CornerRadius::same(8),
-                                            Color32::from_rgba_unmultiplied(217, 119, 6, 18),
-                                        );
-                                        ui.painter().rect_stroke(
-                                            base_r.shrink2(Vec2::new(1.0, 2.0)),
-                                            CornerRadius::same(8),
-                                            Stroke::new(
-                                                1.0,
-                                                Color32::from_rgba_unmultiplied(245, 158, 11, 80),
-                                            ),
-                                            StrokeKind::Inside,
-                                        );
                                         if let (Some(drag), Some(py)) = (drag_active, pointer_y) {
                                             let ghost_r = Rect::from_min_size(
                                                 Pos2::new(base_r.left(), py - drag.grab_offset_y),
@@ -11183,80 +11150,12 @@ impl NadaApp {
                                     ui.add_space(2.0);
                                 }
 
-                                if let (Some(ly), Some((left, right))) = (drop_line_y, first_left_right) {
-                                    let p = ui.painter();
-                                    p.line_segment(
-                                        [Pos2::new(left + 6.0, ly), Pos2::new(right - 6.0, ly)],
-                                        Stroke::new(2.5, ACCENT_GOLD),
-                                    );
-                                    p.circle_filled(Pos2::new(left + 6.0, ly), 3.5, ACCENT_GOLD);
+                                if let Some(slot_r) = drop_slot_rect {
+                                    paint_drop_slot(ui.painter(), slot_r, 8);
                                 }
                                 if let Some((ghost_r, gt)) = ghost_draw {
-                                    ctx.set_cursor_icon(CursorIcon::Grabbing);
-                                    let lifted = ghost_r.expand(2.0);
-                                    let p = ui.painter();
-                                    p.rect_filled(
-                                        lifted.translate(Vec2::new(0.0, 5.0)),
-                                        CornerRadius::same(10),
-                                        Color32::from_rgba_unmultiplied(0, 0, 0, 120),
-                                    );
-                                    p.rect_filled(
-                                        lifted,
-                                        CornerRadius::same(10),
-                                        Color32::from_rgba_unmultiplied(28, 29, 39, 240),
-                                    );
-                                    p.rect_stroke(
-                                        lifted,
-                                        CornerRadius::same(10),
-                                        Stroke::new(1.2, ACCENT_GOLD),
-                                        StrokeKind::Inside,
-                                    );
-                                    paint_drag_grip(
-                                        p,
-                                        Pos2::new(lifted.left() + 12.0, lifted.center().y),
-                                        ACCENT_GOLD,
-                                    );
-                                    let cov_r = Rect::from_min_size(
-                                        Pos2::new(lifted.left() + 22.0, lifted.top() + 8.0),
-                                        Vec2::splat(32.0),
-                                    );
-                                    if let Some(tex) =
-                                        gt.cover.as_ref().and_then(|u| self.covers.get(u))
-                                    {
-                                        paint_rounded_image(p, cov_r, tex.id(), 6);
-                                    } else {
-                                        p.rect_filled(cov_r, CornerRadius::same(6), SURFACE_CARD);
-                                    }
-                                    let txt_rect = Rect::from_min_max(
-                                        Pos2::new(cov_r.right() + 9.0, lifted.top() + 6.0),
-                                        Pos2::new(lifted.right() - 8.0, lifted.bottom() - 6.0),
-                                    );
-                                    let mut g_ui = ui.new_child(
-                                        egui::UiBuilder::new()
-                                            .max_rect(txt_rect)
-                                            .layout(Layout::top_down(Align::Min)),
-                                    );
-                                    g_ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&gt.name)
-                                                .strong()
-                                                .size(12.5)
-                                                .color(TEXT_MAIN),
-                                        )
-                                        .truncate(),
-                                    );
-                                    g_ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&gt.artist).size(11.0).color(TEXT_MUTED),
-                                        )
-                                        .truncate(),
-                                    );
-                                }
-                                if let Some(drag) = self.queue_drag.filter(|d| d.surface == "qd") {
-                                    if !pointer_down {
-                                        drawer_reorder = Some((drag.from_idx, drag.to_idx));
-                                        self.queue_drag = None;
-                                    }
+                                    let cov_id = gt.cover.as_ref().and_then(|u| self.covers.get(u)).map(|t| t.id());
+                                    paint_queue_drag_ghost(ctx, "qd", ghost_r, 10, &gt, cov_id, None);
                                 }
 
                                 // Autoplay section below queue (YouTube Music style)
@@ -11341,32 +11240,28 @@ impl NadaApp {
                                     let row_h = 44.0_f32;
                                     let row_step = 46.0_f32;
                                     let drag_active = self.queue_drag.filter(|d| d.surface == "qda");
-                                    let pointer_y = ctx.input(|i| i.pointer.hover_pos().map(|p| p.y));
-                                    let pointer_down = ctx.input(|i| i.pointer.any_down());
+                                    let pointer_y = ctx.input(|i| i.pointer.latest_pos().map(|p| p.y));
                                     let first_top = ui.cursor().min.y;
+                                    let row_full_w = ui.available_width();
                                     let mut cur_target = drag_active.map(|d| d.to_idx);
-                                    let mut drop_line_y: Option<f32> = None;
+                                    let mut drop_slot_rect: Option<Rect> = None;
                                     let mut ghost_draw: Option<(Rect, Track)> = None;
-                                    let mut first_lr: Option<(f32, f32)> = None;
 
                                     if let (Some(drag), Some(py)) = (drag_active, pointer_y) {
                                         let ap_len = self.autoplay_queue.len();
                                         if ap_len > 0 {
-                                            let new_to = ((py - first_top) / row_step)
+                                            let ghost_cy = py - drag.grab_offset_y + row_h * 0.5;
+                                            let new_to = ((ghost_cy - first_top) / row_step)
                                                 .floor()
                                                 .clamp(0.0, (ap_len - 1) as f32) as usize;
                                             if let Some(d) = self.queue_drag.as_mut() {
                                                 d.to_idx = new_to;
                                             }
                                             cur_target = Some(new_to);
-                                            drop_line_y = Some(
-                                                first_top
-                                                    + if new_to > drag.from_idx {
-                                                        (new_to + 1) as f32 * row_step
-                                                    } else {
-                                                        new_to as f32 * row_step
-                                                    },
-                                            );
+                                            drop_slot_rect = Some(Rect::from_min_size(
+                                                Pos2::new(ui.cursor().min.x, first_top + new_to as f32 * row_step),
+                                                Vec2::new(row_full_w, row_h),
+                                            ));
                                         }
                                     }
 
@@ -11384,11 +11279,8 @@ impl NadaApp {
                                             Vec2::new(ui.available_width(), row_h),
                                             Sense::click_and_drag(),
                                         );
-                                        if first_lr.is_none() {
-                                            first_lr = Some((base_r.left(), base_r.right()));
-                                        }
                                         let is_dragged = drag_active.is_some_and(|d| d.from_idx == ai);
-                                        if resp.drag_started() {
+                                        if resp.drag_started_by(PointerButton::Primary) {
                                             let grab = pointer_y
                                                 .map(|py| (py - base_r.top()).clamp(0.0, row_h))
                                                 .unwrap_or(row_h * 0.5);
@@ -11411,28 +11303,18 @@ impl NadaApp {
                                             }
                                             _ => 0.0,
                                         };
-                                        let anim_shift = ctx.animate_value_with_time(
-                                            ui.make_persistent_id(("qda_shift", ai)),
-                                            target_shift,
-                                            0.14,
-                                        );
+                                        let anim_shift = if drag_active.is_some() {
+                                            ctx.animate_value_with_time(
+                                                ui.make_persistent_id(("qda_shift", ai)),
+                                                target_shift,
+                                                0.14,
+                                            )
+                                        } else {
+                                            0.0
+                                        };
                                         let r = base_r.translate(Vec2::new(0.0, anim_shift));
 
                                         if is_dragged {
-                                            ui.painter().rect_filled(
-                                                base_r.shrink2(Vec2::new(1.0, 2.0)),
-                                                CornerRadius::same(8),
-                                                Color32::from_rgba_unmultiplied(217, 119, 6, 18),
-                                            );
-                                            ui.painter().rect_stroke(
-                                                base_r.shrink2(Vec2::new(1.0, 2.0)),
-                                                CornerRadius::same(8),
-                                                Stroke::new(
-                                                    1.0,
-                                                    Color32::from_rgba_unmultiplied(245, 158, 11, 80),
-                                                ),
-                                                StrokeKind::Inside,
-                                            );
                                             if let (Some(drag), Some(py)) = (drag_active, pointer_y) {
                                                 let ghost_r = Rect::from_min_size(
                                                     Pos2::new(base_r.left(), py - drag.grab_offset_y),
@@ -11550,82 +11432,12 @@ impl NadaApp {
                                         });
                                         ui.add_space(2.0);
                                     }
-                                    if let (Some(ly), Some((left, right))) = (drop_line_y, first_lr) {
-                                        let p = ui.painter();
-                                        p.line_segment(
-                                            [Pos2::new(left + 6.0, ly), Pos2::new(right - 6.0, ly)],
-                                            Stroke::new(2.5, ACCENT_GOLD),
-                                        );
-                                        p.circle_filled(Pos2::new(left + 6.0, ly), 3.5, ACCENT_GOLD);
+                                    if let Some(slot_r) = drop_slot_rect {
+                                        paint_drop_slot(ui.painter(), slot_r, 8);
                                     }
                                     if let Some((ghost_r, gt)) = ghost_draw {
-                                        ctx.set_cursor_icon(CursorIcon::Grabbing);
-                                        let lifted = ghost_r.expand(2.0);
-                                        let p = ui.painter();
-                                        p.rect_filled(
-                                            lifted.translate(Vec2::new(0.0, 5.0)),
-                                            CornerRadius::same(10),
-                                            Color32::from_rgba_unmultiplied(0, 0, 0, 120),
-                                        );
-                                        p.rect_filled(
-                                            lifted,
-                                            CornerRadius::same(10),
-                                            Color32::from_rgba_unmultiplied(28, 29, 39, 240),
-                                        );
-                                        p.rect_stroke(
-                                            lifted,
-                                            CornerRadius::same(10),
-                                            Stroke::new(1.2, ACCENT_GOLD),
-                                            StrokeKind::Inside,
-                                        );
-                                        paint_drag_grip(
-                                            p,
-                                            Pos2::new(lifted.left() + 10.0, lifted.center().y),
-                                            ACCENT_GOLD,
-                                        );
-                                        let cov_r = Rect::from_min_size(
-                                            Pos2::new(lifted.left() + 20.0, lifted.top() + 7.0),
-                                            Vec2::splat(30.0),
-                                        );
-                                        if let Some(tex) =
-                                            gt.cover.as_ref().and_then(|u| self.covers.get(u))
-                                        {
-                                            paint_rounded_image(p, cov_r, tex.id(), 5);
-                                        } else {
-                                            p.rect_filled(cov_r, CornerRadius::same(5), SURFACE_CARD);
-                                        }
-                                        let txt_rect = Rect::from_min_max(
-                                            Pos2::new(cov_r.right() + 9.0, lifted.top() + 5.0),
-                                            Pos2::new(lifted.right() - 8.0, lifted.bottom() - 5.0),
-                                        );
-                                        let mut g_ui = ui.new_child(
-                                            egui::UiBuilder::new()
-                                                .max_rect(txt_rect)
-                                                .layout(Layout::top_down(Align::Min)),
-                                        );
-                                        g_ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&gt.name)
-                                                    .strong()
-                                                    .size(12.0)
-                                                    .color(TEXT_MAIN),
-                                            )
-                                            .truncate(),
-                                        );
-                                        g_ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&gt.artist)
-                                                    .size(10.5)
-                                                    .color(TEXT_DIMMED),
-                                            )
-                                            .truncate(),
-                                        );
-                                    }
-                                    if let Some(drag) = self.queue_drag.filter(|d| d.surface == "qda") {
-                                        if !pointer_down {
-                                            drawer_ap_reorder = Some((drag.from_idx, drag.to_idx));
-                                            self.queue_drag = None;
-                                        }
+                                        let cov_id = gt.cover.as_ref().and_then(|u| self.covers.get(u)).map(|t| t.id());
+                                        paint_queue_drag_ghost(ctx, "qda", ghost_r, 10, &gt, cov_id, None);
                                     }
                                     if let Some(t) = q_like_track {
                                         let liked = self.library.toggle_like(t);
@@ -11650,17 +11462,7 @@ impl NadaApp {
 
         if close_clicked {
             self.queue_open = false;
-        }
-        if let Some((from, to)) = drawer_reorder {
-            if reorder_queue_vec(&mut self.queue, &mut self.queue_index, from, to) {
-                self.sync_auto_advance();
-                self.save_prefs();
-            }
-        }
-        if let Some((from, to)) = drawer_ap_reorder {
-            if reorder_queue_vec(&mut self.autoplay_queue, &mut None, from, to) {
-                self.sync_auto_advance();
-            }
+            self.queue_drag = None;
         }
         for c in covers_needed {
             self.request_cover(&Some(c), ctx);

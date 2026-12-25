@@ -10911,11 +10911,15 @@ impl NadaApp {
             });
 
         let scroll_y = scroll_out.state.clamped_offset().y;
+        let max_scroll = (scroll_out.content_size.y - scroll_out.inner_rect.height()).max(0.0);
         let delta = scroll_y - self.last_scroll_y;
-        if scroll_y <= 12.0 || (self.want_video && !self.pip_open) || ctx.egui_wants_keyboard_input()
+        if scroll_y <= 24.0
+            || max_scroll <= 260.0
+            || (self.want_video && !self.pip_open)
+            || ctx.egui_wants_keyboard_input()
         {
             self.header_collapsed = false;
-        } else if delta > 6.0 && scroll_y > 48.0 {
+        } else if delta > 8.0 && scroll_y > 140.0 {
             self.header_collapsed = true;
         } else if delta < -6.0 {
             self.header_collapsed = false;

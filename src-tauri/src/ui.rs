@@ -6701,12 +6701,11 @@ impl NadaApp {
 
         let cur_idx = self.queue_index;
         let current_track = cur_idx.and_then(|i| self.queue.get(i).cloned());
-        let upcoming_start = cur_idx.map(|i| i + 1).unwrap_or(0);
+        // Show the full queue so clicking a track never hides earlier tracks.
         let upcoming: Vec<(usize, Track)> = self
             .queue
             .iter()
             .enumerate()
-            .skip(upcoming_start)
             .map(|(i, t)| (i, t.clone()))
             .collect();
         let ap_items: Vec<(usize, Track)> = if self.autoplay {
@@ -6976,9 +6975,9 @@ impl NadaApp {
 
                 ui.add_space(16.0);
 
-                // Section 2: Berikutnya
+                // Section 2: Daftar Antrean (full queue; active track stays highlighted)
                 ui.label(
-                    RichText::new(format!("Berikutnya ({} lagu)", upcoming.len()))
+                    RichText::new(format!("Daftar Antrean ({} lagu)", upcoming.len()))
                         .strong()
                         .size(13.5)
                         .color(TEXT_MAIN),
@@ -7100,12 +7099,31 @@ impl NadaApp {
                                         ghost_draw = Some((ghost_r, t.clone()));
                                     }
                                 } else {
-                                    if resp.hovered() && drag_active.is_none() {
-                                        ui.ctx().set_cursor_icon(CursorIcon::Grab);
+                                    let is_active = cur_idx == Some(*q_idx);
+                                    if is_active || (resp.hovered() && drag_active.is_none()) {
+                                        if resp.hovered() && drag_active.is_none() {
+                                            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+                                        }
+                                        let bg = if is_active {
+                                            Color32::from_rgba_unmultiplied(217, 119, 6, 28)
+                                        } else {
+                                            Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+                                        };
                                         ui.painter().rect_filled(
                                             r,
                                             CornerRadius::same(10),
-                                            Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                            bg,
+                                        );
+                                    }
+                                    if is_active {
+                                        let bar = Rect::from_min_max(
+                                            Pos2::new(r.left() + 3.0, r.top() + 11.0),
+                                            Pos2::new(r.left() + 6.0, r.bottom() - 11.0),
+                                        );
+                                        ui.painter().rect_filled(
+                                            bar,
+                                            CornerRadius::same(2),
+                                            ACCENT_GOLD,
                                         );
                                     }
                                     let mut row_ui = ui.new_child(
@@ -7150,7 +7168,11 @@ impl NadaApp {
                                                     RichText::new(&t.name)
                                                         .strong()
                                                         .size(12.5)
-                                                        .color(TEXT_MAIN),
+                                                        .color(if is_active {
+                                                            ACCENT_GOLD
+                                                        } else {
+                                                            TEXT_MAIN
+                                                        }),
                                                 )
                                                 .truncate(),
                                             );

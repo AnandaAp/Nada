@@ -820,6 +820,24 @@ fn context_menu_row(
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    if show_chevron && accent.is_some() {
+        let fill = if resp.hovered() {
+            Color32::from_rgba_unmultiplied(217, 119, 6, 44)
+        } else {
+            Color32::from_rgba_unmultiplied(217, 119, 6, 22)
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(9), fill);
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(9),
+            Stroke::new(
+                1.0,
+                Color32::from_rgba_unmultiplied(245, 158, 11, if resp.hovered() { 130 } else { 80 }),
+            ),
+            StrokeKind::Inside,
+        );
+    } else if resp.hovered() {
         let fill = if accent.is_some() {
             Color32::from_rgba_unmultiplied(217, 119, 6, 34)
         } else {
@@ -7147,33 +7165,36 @@ impl NadaApp {
                                         ui,
                                         "add_pl_x_btn",
                                         IconKind::Clear,
-                                        Vec2::splat(24.0),
-                                        GlisseVariant::Ghost,
+                                        Vec2::splat(26.0),
+                                        GlisseVariant::Glass,
                                     )
+                                    .on_hover_text("Tutup")
                                     .clicked()
                                     {
                                         self.playlist_modal = PlaylistModal::None;
                                     }
                                 });
                             });
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             Frame::new()
                                 .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 10))
-                                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
-                                .corner_radius(CornerRadius::same(10))
-                                .inner_margin(Margin::same(8))
+                                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+                                .corner_radius(CornerRadius::same(12))
+                                .inner_margin(Margin::same(10))
                                 .show(ui, |ui| {
                                     ui.set_width((ui.available_width()).max(160.0));
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 10.0;
-                                        let (cov_r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+                                        let (cov_r, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
                                         if let Some(tex) = cov_tex {
                                             paint_rounded_image(ui.painter(), cov_r, tex.id(), 8);
                                         } else {
                                             ui.painter().rect_filled(cov_r, CornerRadius::same(8), SURFACE_CARD);
+                                            paint_icon(ui, ui.painter(), cov_r.center(), 13.0, IconKind::Play, TEXT_DIMMED);
                                         }
                                         ui.vertical(|ui| {
                                             ui.spacing_mut().item_spacing.y = 1.0;
+                                            ui.set_max_width((ui.available_width() - 48.0).max(80.0));
                                             ui.add(
                                                 egui::Label::new(
                                                     RichText::new(&track.name).strong().size(13.0).color(TEXT_MAIN),
@@ -7187,53 +7208,115 @@ impl NadaApp {
                                                 .truncate(),
                                             );
                                         });
+                                        if let Some(d) = track.duration.filter(|&v| v > 0) {
+                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                ui.label(
+                                                    RichText::new(format_time(d as f64))
+                                                        .monospace()
+                                                        .size(11.0)
+                                                        .color(TEXT_DIMMED),
+                                                );
+                                            });
+                                        }
                                     });
                                 });
 
-                            ui.add_space(10.0);
-                            if glisse_icon_text_button(
-                                ui,
-                                "add_pl_new_btn",
-                                IconKind::AddPlaylist,
-                                "Buat Playlist Baru",
-                                Vec2::new(ui.available_width(), 32.0),
-                                GlisseVariant::ActiveTint(ACCENT_BRASS),
-                            )
-                            .clicked()
-                            {
-                                self.new_pl_name.clear();
-                                self.new_pl_desc.clear();
-                                self.playlist_modal = PlaylistModal::Create;
-                            }
-
-                            ui.add_space(10.0);
+                            ui.add_space(12.0);
                             if self.library.playlists.is_empty() {
+                                // ── Empty state (Stitch Panel 03): single centered icon + text + solid brass button ──
                                 Frame::new()
-                                    .fill(Color32::from_rgba_unmultiplied(16, 17, 24, 180))
-                                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14)))
-                                    .corner_radius(CornerRadius::same(10))
-                                    .inner_margin(Margin::same(14))
+                                    .fill(Color32::from_rgba_unmultiplied(16, 17, 24, 195))
+                                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
+                                    .corner_radius(CornerRadius::same(14))
+                                    .inner_margin(Margin::symmetric(18, 22))
                                     .show(ui, |ui| {
                                         ui.set_width((ui.available_width()).max(160.0));
-                                        ui.label(
-                                            RichText::new(
-                                                "Belum ada playlist lokal. Buat playlist baru untuk menyimpan lagu ini.",
+                                        ui.vertical_centered(|ui| {
+                                            let (icon_r, _) = ui.allocate_exact_size(Vec2::splat(42.0), Sense::hover());
+                                            ui.painter().circle_filled(
+                                                icon_r.center(),
+                                                21.0,
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                            );
+                                            paint_icon(
+                                                ui,
+                                                ui.painter(),
+                                                icon_r.center(),
+                                                18.0,
+                                                IconKind::AddPlaylist,
+                                                TEXT_MUTED,
+                                            );
+                                            ui.add_space(10.0);
+                                            ui.label(
+                                                RichText::new(
+                                                    "Belum ada playlist lokal. Buat playlist baru untuk menyimpan lagu ini.",
+                                                )
+                                                .size(12.0)
+                                                .color(TEXT_MUTED),
+                                            );
+                                            ui.add_space(14.0);
+                                            if glisse_icon_text_button(
+                                                ui,
+                                                "add_pl_empty_new_btn",
+                                                IconKind::AddPlaylist,
+                                                "Buat Playlist Baru",
+                                                Vec2::new(168.0, 34.0),
+                                                GlisseVariant::Filled(ACCENT_BRASS),
                                             )
-                                            .size(12.0)
-                                            .color(TEXT_MUTED),
-                                        );
+                                            .clicked()
+                                            {
+                                                self.new_pl_name.clear();
+                                                self.new_pl_desc.clear();
+                                                self.new_pl_seed_tracks = vec![track.clone()];
+                                                self.playlist_modal = PlaylistModal::Create;
+                                            }
+                                        });
                                     });
                             } else {
+                                // ── Populated state (Stitch Panel 02) ──
+                                if glisse_icon_text_button(
+                                    ui,
+                                    "add_pl_new_btn",
+                                    IconKind::AddPlaylist,
+                                    "Buat Playlist Baru",
+                                    Vec2::new(ui.available_width(), 34.0),
+                                    GlisseVariant::ActiveTint(ACCENT_BRASS),
+                                )
+                                .clicked()
+                                {
+                                    self.new_pl_name.clear();
+                                    self.new_pl_desc.clear();
+                                    self.new_pl_seed_tracks = vec![track.clone()];
+                                    self.playlist_modal = PlaylistModal::Create;
+                                }
+
+                                ui.add_space(12.0);
+                                ui.label(
+                                    RichText::new("PLAYLIST LOKAL")
+                                        .monospace()
+                                        .size(10.0)
+                                        .color(TEXT_DIMMED),
+                                );
+                                ui.add_space(6.0);
+
                                 let mut target: Option<String> = None;
                                 egui::ScrollArea::vertical()
                                     .id_salt("add_pl_list_scroll")
-                                    .max_height(210.0)
+                                    .max_height(220.0)
                                     .show(ui, |ui| {
                                         for pl in &self.library.playlists {
                                             let already_in = pl.tracks.iter().any(|t| t.id == track.id);
+                                            let pl_cov_url = pl.tracks.iter().find_map(|t| t.cover.clone());
+                                            if let Some(u) = &pl_cov_url {
+                                                self.request_cover(&Some(u.clone()), ctx);
+                                            }
+                                            let pl_cov_tex = pl_cov_url
+                                                .as_ref()
+                                                .and_then(|u| self.covers.get(u))
+                                                .map(|tx| tx.id());
                                             let row_w = ui.available_width();
                                             let (r, resp) = ui.allocate_exact_size(
-                                                Vec2::new(row_w, 42.0),
+                                                Vec2::new(row_w, 56.0),
                                                 Sense::click(),
                                             );
                                             if resp.hovered() {
@@ -7247,58 +7330,109 @@ impl NadaApp {
                                                 Color32::from_rgba_unmultiplied(255, 255, 255, 8)
                                             };
                                             let stroke_col = if already_in {
-                                                Color32::from_rgba_unmultiplied(16, 185, 129, 90)
+                                                Color32::from_rgba_unmultiplied(16, 185, 129, 100)
                                             } else {
-                                                Color32::from_rgba_unmultiplied(255, 255, 255, 16)
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 18)
                                             };
                                             let p = ui.painter();
-                                            p.rect_filled(r, CornerRadius::same(10), bg);
+                                            p.rect_filled(r, CornerRadius::same(12), bg);
                                             p.rect_stroke(
                                                 r,
-                                                CornerRadius::same(10),
+                                                CornerRadius::same(12),
                                                 Stroke::new(1.0, stroke_col),
                                                 StrokeKind::Inside,
                                             );
-                                            let mut row_ui = ui.new_child(
-                                                egui::UiBuilder::new().max_rect(r.shrink2(Vec2::new(12.0, 6.0))),
+                                            // 38×38 rounded playlist cover
+                                            let cov_r = Rect::from_min_size(
+                                                Pos2::new(r.left() + 9.0, r.top() + 9.0),
+                                                Vec2::splat(38.0),
                                             );
-                                            row_ui.horizontal_centered(|ui| {
-                                                ui.vertical(|ui| {
-                                                    ui.spacing_mut().item_spacing.y = 0.0;
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            RichText::new(&pl.name).strong().size(12.5).color(TEXT_MAIN),
-                                                        )
-                                                        .truncate(),
-                                                    );
-                                                    ui.label(
-                                                        RichText::new(format!("{} lagu", pl.tracks.len()))
-                                                            .size(10.5)
-                                                            .color(TEXT_DIMMED),
-                                                    );
-                                                });
-                                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                    if already_in {
-                                                        ui.label(
-                                                            RichText::new("Sudah ada")
-                                                                .size(11.0)
-                                                                .strong()
-                                                                .color(STATUS_JADE),
-                                                        );
+                                            if let Some(tid) = pl_cov_tex {
+                                                paint_rounded_image(p, cov_r, tid, 8);
+                                            } else {
+                                                p.rect_filled(cov_r, CornerRadius::same(8), SURFACE_CARD);
+                                                paint_icon(ui, p, cov_r.center(), 14.0, IconKind::Library, ACCENT_GOLD);
+                                            }
+                                            // Title & count
+                                            let tx_rect = Rect::from_min_max(
+                                                Pos2::new(cov_r.right() + 10.0, r.top() + 10.0),
+                                                Pos2::new(r.right() - 104.0, r.bottom() - 10.0),
+                                            );
+                                            let mut row_ui = ui.new_child(
+                                                egui::UiBuilder::new()
+                                                    .max_rect(tx_rect)
+                                                    .layout(Layout::top_down(Align::Min)),
+                                            );
+                                            row_ui.spacing_mut().item_spacing.y = 1.0;
+                                            row_ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&pl.name).strong().size(13.0).color(TEXT_MAIN),
+                                                )
+                                                .truncate(),
+                                            );
+                                            row_ui.label(
+                                                RichText::new(format!("{} lagu", pl.tracks.len()))
+                                                    .size(11.0)
+                                                    .color(TEXT_DIMMED),
+                                            );
+                                            // Right pill / circular +
+                                            if already_in {
+                                                let badge_r = Rect::from_center_size(
+                                                    Pos2::new(r.right() - 50.0, r.center().y),
+                                                    Vec2::new(82.0, 24.0),
+                                                );
+                                                p.rect_filled(
+                                                    badge_r,
+                                                    CornerRadius::same(12),
+                                                    Color32::from_rgba_unmultiplied(16, 185, 129, 34),
+                                                );
+                                                p.rect_stroke(
+                                                    badge_r,
+                                                    CornerRadius::same(12),
+                                                    Stroke::new(
+                                                        1.0,
+                                                        Color32::from_rgba_unmultiplied(16, 185, 129, 110),
+                                                    ),
+                                                    StrokeKind::Inside,
+                                                );
+                                                p.text(
+                                                    badge_r.center(),
+                                                    egui::Align2::CENTER_CENTER,
+                                                    "✓ Sudah ada",
+                                                    FontId::proportional(10.5),
+                                                    STATUS_JADE,
+                                                );
+                                            } else {
+                                                let c = Pos2::new(r.right() - 22.0, r.center().y);
+                                                p.circle_filled(
+                                                    c,
+                                                    13.0,
+                                                    if resp.hovered() {
+                                                        Color32::from_rgba_unmultiplied(217, 119, 6, 40)
                                                     } else {
-                                                        ui.label(
-                                                            RichText::new("+")
-                                                                .size(15.0)
-                                                                .strong()
-                                                                .color(ACCENT_GOLD),
-                                                        );
-                                                    }
-                                                });
-                                            });
+                                                        Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+                                                    },
+                                                );
+                                                p.circle_stroke(
+                                                    c,
+                                                    13.0,
+                                                    Stroke::new(
+                                                        1.0,
+                                                        Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+                                                    ),
+                                                );
+                                                p.text(
+                                                    c,
+                                                    egui::Align2::CENTER_CENTER,
+                                                    "+",
+                                                    FontId::proportional(14.5),
+                                                    if resp.hovered() { ACCENT_GOLD } else { TEXT_MAIN },
+                                                );
+                                            }
                                             if resp.clicked() {
                                                 target = Some(pl.id.clone());
                                             }
-                                            ui.add_space(5.0);
+                                            ui.add_space(6.0);
                                         }
                                     });
                                 if let Some(pl_id) = target {

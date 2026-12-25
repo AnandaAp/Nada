@@ -6730,6 +6730,7 @@ impl NadaApp {
         let mut like_track: Option<Track> = None;
         let mut add_pl_track: Option<Track> = None;
         let mut play_ap_idx: Option<usize> = None;
+        let mut ap_reorder_req: Option<(usize, usize)> = None;
         let mut toggle_play_now = false;
         let mut covers_needed: Vec<Option<String>> = Vec::new();
 
@@ -7351,76 +7352,173 @@ impl NadaApp {
                                         .color(TEXT_DIMMED),
                                 );
                             } else {
+                                let row_h = 46.0_f32;
+                                let drag_active = self.queue_drag.filter(|d| d.surface == "qva");
+                                let pointer_y = ctx.input(|i| i.pointer.hover_pos().map(|p| p.y));
+                                let pointer_down = ctx.input(|i| i.pointer.any_down());
+                                let first_top = ui.cursor().min.y;
+                                let mut cur_target = drag_active.map(|d| d.to_idx);
+                                let mut drop_line_y: Option<f32> = None;
+                                let mut ghost_draw: Option<(Rect, Track)> = None;
+                                let mut first_left_right: Option<(f32, f32)> = None;
+
+                                if let (Some(drag), Some(py)) = (drag_active, pointer_y) {
+                                    let ap_len = ap_items.len();
+                                    if ap_len > 0 {
+                                        let new_to = ((py - first_top) / row_h)
+                                            .floor()
+                                            .clamp(0.0, (ap_len - 1) as f32) as usize;
+                                        if let Some(d) = self.queue_drag.as_mut() {
+                                            d.to_idx = new_to;
+                                        }
+                                        cur_target = Some(new_to);
+                                        drop_line_y = Some(
+                                            first_top
+                                                + if new_to > drag.from_idx {
+                                                    (new_to + 1) as f32 * row_h
+                                                } else {
+                                                    new_to as f32 * row_h
+                                                },
+                                        );
+                                    }
+                                }
+
                                 for (ai, t) in &ap_items {
                                     covers_needed.push(t.cover.clone());
                                     let row_w = ui.available_width();
-                                    let (r, resp) = ui.allocate_exact_size(
-                                        Vec2::new(row_w, 46.0),
-                                        Sense::click(),
+                                    let (base_r, resp) = ui.allocate_exact_size(
+                                        Vec2::new(row_w, row_h),
+                                        Sense::click_and_drag(),
                                     );
-                                    if resp.hovered() {
-                                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                                        ui.painter().rect_filled(
-                                            r,
-                                            CornerRadius::same(10),
-                                            Color32::from_rgba_unmultiplied(255, 255, 255, 14),
-                                        );
+                                    if first_left_right.is_none() {
+                                        first_left_right = Some((base_r.left(), base_r.right()));
                                     }
-                                    let mut row_ui = ui.new_child(
-                                        egui::UiBuilder::new()
-                                            .max_rect(r.shrink2(Vec2::new(8.0, 4.0))),
-                                    );
-                                    row_ui.horizontal_centered(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 10.0;
-                                        let (cov_r, _) =
-                                            ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
-                                        if let Some(tex) =
-                                            t.cover.as_ref().and_then(|u| self.covers.get(u))
-                                        {
-                                            paint_rounded_image(ui.painter(), cov_r, tex.id(), 8);
-                                        } else {
-                                            ui.painter().rect_filled(
-                                                cov_r,
-                                                CornerRadius::same(8),
-                                                SURFACE_CARD,
-                                            );
-                                        }
-                                        ui.vertical(|ui| {
-                                            ui.spacing_mut().item_spacing.y = 1.0;
-                                            ui.set_max_width((row_w - 130.0).max(80.0));
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&t.name)
-                                                        .strong()
-                                                        .size(12.5)
-                                                        .color(TEXT_MAIN),
-                                                )
-                                                .truncate(),
-                                            );
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&t.artist)
-                                                        .size(11.0)
-                                                        .color(TEXT_MUTED),
-                                                )
-                                                .truncate(),
-                                            );
+                                    let is_dragged = drag_active.is_some_and(|d| d.from_idx == *ai);
+                                    if resp.drag_started() {
+                                        let grab = pointer_y
+                                            .map(|py| (py - base_r.top()).clamp(0.0, row_h))
+                                            .unwrap_or(row_h * 0.5);
+                                        self.queue_drag = Some(QueueDragState {
+                                            surface: "qva",
+                                            from_idx: *ai,
+                                            to_idx: *ai,
+                                            grab_offset_y: grab,
                                         });
-                                        if let Some(d) = t.duration.filter(|&v| v > 0) {
-                                            ui.with_layout(
-                                                Layout::right_to_left(Align::Center),
-                                                |ui| {
-                                                    ui.label(
-                                                        RichText::new(format_time(d as f64))
-                                                            .monospace()
-                                                            .size(11.0)
-                                                            .color(TEXT_DIMMED),
-                                                    );
-                                                },
+                                    }
+
+                                    let target_shift = match (drag_active, cur_target) {
+                                        (Some(drag), Some(to)) if !is_dragged => {
+                                            if drag.from_idx < to && *ai > drag.from_idx && *ai <= to {
+                                                -row_h
+                                            } else if drag.from_idx > to && *ai >= to && *ai < drag.from_idx {
+                                                row_h
+                                            } else {
+                                                0.0
+                                            }
+                                        }
+                                        _ => 0.0,
+                                    };
+                                    let anim_shift = ctx.animate_value_with_time(
+                                        ui.make_persistent_id(("qva_shift", *ai)),
+                                        target_shift,
+                                        0.14,
+                                    );
+                                    let r = base_r.translate(Vec2::new(0.0, anim_shift));
+
+                                    if is_dragged {
+                                        ui.painter().rect_filled(
+                                            base_r.shrink2(Vec2::new(2.0, 2.0)),
+                                            CornerRadius::same(10),
+                                            Color32::from_rgba_unmultiplied(217, 119, 6, 18),
+                                        );
+                                        ui.painter().rect_stroke(
+                                            base_r.shrink2(Vec2::new(2.0, 2.0)),
+                                            CornerRadius::same(10),
+                                            Stroke::new(
+                                                1.0,
+                                                Color32::from_rgba_unmultiplied(245, 158, 11, 80),
+                                            ),
+                                            StrokeKind::Inside,
+                                        );
+                                        if let (Some(drag), Some(py)) = (drag_active, pointer_y) {
+                                            let ghost_r = Rect::from_min_size(
+                                                Pos2::new(base_r.left(), py - drag.grab_offset_y),
+                                                base_r.size(),
+                                            );
+                                            ghost_draw = Some((ghost_r, t.clone()));
+                                        }
+                                    } else {
+                                        if resp.hovered() && drag_active.is_none() {
+                                            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+                                            ui.painter().rect_filled(
+                                                r,
+                                                CornerRadius::same(10),
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 14),
                                             );
                                         }
-                                    });
-                                    if resp.clicked() {
+                                        let mut row_ui = ui.new_child(
+                                            egui::UiBuilder::new()
+                                                .max_rect(r.shrink2(Vec2::new(8.0, 4.0))),
+                                        );
+                                        row_ui.horizontal_centered(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 8.0;
+                                            let (grip_r, _) =
+                                                ui.allocate_exact_size(Vec2::new(14.0, 20.0), Sense::hover());
+                                            paint_drag_grip(
+                                                ui.painter(),
+                                                grip_r.center(),
+                                                if resp.hovered() { TEXT_MUTED } else { TEXT_DIMMED },
+                                            );
+                                            let (cov_r, _) =
+                                                ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+                                            if let Some(tex) =
+                                                t.cover.as_ref().and_then(|u| self.covers.get(u))
+                                            {
+                                                paint_rounded_image(ui.painter(), cov_r, tex.id(), 8);
+                                            } else {
+                                                ui.painter().rect_filled(
+                                                    cov_r,
+                                                    CornerRadius::same(8),
+                                                    SURFACE_CARD,
+                                                );
+                                            }
+                                            ui.vertical(|ui| {
+                                                ui.spacing_mut().item_spacing.y = 1.0;
+                                                ui.set_max_width((row_w - 150.0).max(80.0));
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(&t.name)
+                                                            .strong()
+                                                            .size(12.5)
+                                                            .color(TEXT_MAIN),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(&t.artist)
+                                                            .size(11.0)
+                                                            .color(TEXT_MUTED),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                            });
+                                            if let Some(d) = t.duration.filter(|&v| v > 0) {
+                                                ui.with_layout(
+                                                    Layout::right_to_left(Align::Center),
+                                                    |ui| {
+                                                        ui.label(
+                                                            RichText::new(format_time(d as f64))
+                                                                .monospace()
+                                                                .size(11.0)
+                                                                .color(TEXT_DIMMED),
+                                                        );
+                                                    },
+                                                );
+                                            }
+                                        });
+                                    }
+                                    if resp.clicked() && drag_active.is_none() {
                                         play_ap_idx = Some(*ai);
                                     }
                                     let liked_now = self.library.is_liked(&t.id);
@@ -7461,6 +7559,84 @@ impl NadaApp {
                                             ui.close();
                                         }
                                     });
+                                }
+
+                                if let (Some(ly), Some((left, right))) = (drop_line_y, first_left_right) {
+                                    let p = ui.painter();
+                                    p.line_segment(
+                                        [Pos2::new(left + 8.0, ly), Pos2::new(right - 8.0, ly)],
+                                        Stroke::new(2.5, ACCENT_GOLD),
+                                    );
+                                    p.circle_filled(Pos2::new(left + 8.0, ly), 3.5, ACCENT_GOLD);
+                                }
+                                if let Some((ghost_r, gt)) = ghost_draw {
+                                    ctx.set_cursor_icon(CursorIcon::Grabbing);
+                                    let lifted = ghost_r.expand(2.0);
+                                    let p = ui.painter();
+                                    p.rect_filled(
+                                        lifted.translate(Vec2::new(0.0, 6.0)),
+                                        CornerRadius::same(12),
+                                        Color32::from_rgba_unmultiplied(0, 0, 0, 115),
+                                    );
+                                    p.rect_filled(
+                                        lifted,
+                                        CornerRadius::same(12),
+                                        Color32::from_rgba_unmultiplied(28, 29, 39, 240),
+                                    );
+                                    p.rect_stroke(
+                                        lifted,
+                                        CornerRadius::same(12),
+                                        Stroke::new(1.2, ACCENT_GOLD),
+                                        StrokeKind::Inside,
+                                    );
+                                    let mut g_ui = ui.new_child(
+                                        egui::UiBuilder::new().max_rect(lifted.shrink2(Vec2::new(10.0, 4.0))),
+                                    );
+                                    g_ui.horizontal_centered(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 10.0;
+                                        let (gr, _) =
+                                            ui.allocate_exact_size(Vec2::new(14.0, 20.0), Sense::hover());
+                                        paint_drag_grip(ui.painter(), gr.center(), ACCENT_GOLD);
+                                        let (cov_r, _) =
+                                            ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+                                        if let Some(tex) =
+                                            gt.cover.as_ref().and_then(|u| self.covers.get(u))
+                                        {
+                                            paint_rounded_image(ui.painter(), cov_r, tex.id(), 8);
+                                        } else {
+                                            ui.painter().rect_filled(
+                                                cov_r,
+                                                CornerRadius::same(8),
+                                                SURFACE_CARD,
+                                            );
+                                        }
+                                        ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.y = 1.0;
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&gt.name)
+                                                        .strong()
+                                                        .size(12.5)
+                                                        .color(TEXT_MAIN),
+                                                )
+                                                .truncate(),
+                                            );
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&gt.artist)
+                                                        .size(11.0)
+                                                        .color(TEXT_MUTED),
+                                                )
+                                                .truncate(),
+                                            );
+                                        });
+                                    });
+                                }
+                                if let Some(drag) = self.queue_drag.filter(|d| d.surface == "qva") {
+                                    if !pointer_down {
+                                        ap_reorder_req = Some((drag.from_idx, drag.to_idx));
+                                        self.queue_drag = None;
+                                    }
                                 }
                             }
                         });
@@ -7518,6 +7694,11 @@ impl NadaApp {
             if idx < self.queue.len() {
                 self.queue_index = Some(idx);
                 self.start_current_track(0.0, true, ctx.clone());
+            }
+        }
+        if let Some((from, to)) = ap_reorder_req {
+            if reorder_queue_vec(&mut self.autoplay_queue, &mut None, from, to) {
+                self.sync_auto_advance();
             }
         }
         if let Some(ai) = play_ap_idx {
@@ -10646,6 +10827,7 @@ impl NadaApp {
 
         let mut close_clicked = false;
         let mut drawer_reorder: Option<(usize, usize)> = None;
+        let mut drawer_ap_reorder: Option<(usize, usize)> = None;
         let mut covers_needed: Vec<String> = Vec::new();
         let mut jump_to: Option<usize> = None;
         enum QueueAction {
@@ -11063,6 +11245,38 @@ impl NadaApp {
                                 }
                                 if ap_on && !self.autoplay_queue.is_empty() {
                                     ui.add_space(6.0);
+                                    let row_h = 44.0_f32;
+                                    let row_step = 46.0_f32;
+                                    let drag_active = self.queue_drag.filter(|d| d.surface == "qda");
+                                    let pointer_y = ctx.input(|i| i.pointer.hover_pos().map(|p| p.y));
+                                    let pointer_down = ctx.input(|i| i.pointer.any_down());
+                                    let first_top = ui.cursor().min.y;
+                                    let mut cur_target = drag_active.map(|d| d.to_idx);
+                                    let mut drop_line_y: Option<f32> = None;
+                                    let mut ghost_draw: Option<(Rect, Track)> = None;
+                                    let mut first_lr: Option<(f32, f32)> = None;
+
+                                    if let (Some(drag), Some(py)) = (drag_active, pointer_y) {
+                                        let ap_len = self.autoplay_queue.len();
+                                        if ap_len > 0 {
+                                            let new_to = ((py - first_top) / row_step)
+                                                .floor()
+                                                .clamp(0.0, (ap_len - 1) as f32) as usize;
+                                            if let Some(d) = self.queue_drag.as_mut() {
+                                                d.to_idx = new_to;
+                                            }
+                                            cur_target = Some(new_to);
+                                            drop_line_y = Some(
+                                                first_top
+                                                    + if new_to > drag.from_idx {
+                                                        (new_to + 1) as f32 * row_step
+                                                    } else {
+                                                        new_to as f32 * row_step
+                                                    },
+                                            );
+                                        }
+                                    }
+
                                     let mut q_like_track: Option<Track> = None;
                                     let mut q_add_pl_track: Option<Track> = None;
                                     for (ai, at) in self.autoplay_queue.iter().enumerate() {
@@ -11073,26 +11287,95 @@ impl NadaApp {
                                                 covers_needed.push(url.clone());
                                             }
                                         }
-                                        let (r, resp) = ui.allocate_exact_size(
-                                            Vec2::new(ui.available_width(), 44.0),
-                                            Sense::click(),
+                                        let (base_r, resp) = ui.allocate_exact_size(
+                                            Vec2::new(ui.available_width(), row_h),
+                                            Sense::click_and_drag(),
                                         );
-                                        if resp.hovered() {
-                                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                                            ui.painter().rect_filled(
-                                                r,
-                                                CornerRadius::same(8),
-                                                Color32::from_rgba_unmultiplied(255, 255, 255, 14),
-                                            );
+                                        if first_lr.is_none() {
+                                            first_lr = Some((base_r.left(), base_r.right()));
                                         }
-                                        let cov_rect = Rect::from_min_size(
-                                            Pos2::new(r.left() + 9.0, r.top() + 7.0),
-                                            Vec2::splat(30.0),
+                                        let is_dragged = drag_active.is_some_and(|d| d.from_idx == ai);
+                                        if resp.drag_started() {
+                                            let grab = pointer_y
+                                                .map(|py| (py - base_r.top()).clamp(0.0, row_h))
+                                                .unwrap_or(row_h * 0.5);
+                                            self.queue_drag = Some(QueueDragState {
+                                                surface: "qda",
+                                                from_idx: ai,
+                                                to_idx: ai,
+                                                grab_offset_y: grab,
+                                            });
+                                        }
+                                        let target_shift = match (drag_active, cur_target) {
+                                            (Some(drag), Some(to)) if !is_dragged => {
+                                                if drag.from_idx < to && ai > drag.from_idx && ai <= to {
+                                                    -row_step
+                                                } else if drag.from_idx > to && ai >= to && ai < drag.from_idx {
+                                                    row_step
+                                                } else {
+                                                    0.0
+                                                }
+                                            }
+                                            _ => 0.0,
+                                        };
+                                        let anim_shift = ctx.animate_value_with_time(
+                                            ui.make_persistent_id(("qda_shift", ai)),
+                                            target_shift,
+                                            0.14,
                                         );
-                                        if let Some(url) = &at.cover {
-                                            if let Some(tex) = self.covers.get(url) {
-                                                paint_rounded_image(ui.painter(), cov_rect, tex.id(), 5);
-                                                touch_cover_lru(&mut self.cover_lru, url);
+                                        let r = base_r.translate(Vec2::new(0.0, anim_shift));
+
+                                        if is_dragged {
+                                            ui.painter().rect_filled(
+                                                base_r.shrink2(Vec2::new(1.0, 2.0)),
+                                                CornerRadius::same(8),
+                                                Color32::from_rgba_unmultiplied(217, 119, 6, 18),
+                                            );
+                                            ui.painter().rect_stroke(
+                                                base_r.shrink2(Vec2::new(1.0, 2.0)),
+                                                CornerRadius::same(8),
+                                                Stroke::new(
+                                                    1.0,
+                                                    Color32::from_rgba_unmultiplied(245, 158, 11, 80),
+                                                ),
+                                                StrokeKind::Inside,
+                                            );
+                                            if let (Some(drag), Some(py)) = (drag_active, pointer_y) {
+                                                let ghost_r = Rect::from_min_size(
+                                                    Pos2::new(base_r.left(), py - drag.grab_offset_y),
+                                                    base_r.size(),
+                                                );
+                                                ghost_draw = Some((ghost_r, at.clone()));
+                                            }
+                                        } else {
+                                            if resp.hovered() && drag_active.is_none() {
+                                                ui.ctx().set_cursor_icon(CursorIcon::Grab);
+                                                ui.painter().rect_filled(
+                                                    r,
+                                                    CornerRadius::same(8),
+                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                                );
+                                            }
+                                            paint_drag_grip(
+                                                ui.painter(),
+                                                Pos2::new(r.left() + 10.0, r.center().y),
+                                                if resp.hovered() { TEXT_MUTED } else { TEXT_DIMMED },
+                                            );
+                                            let cov_rect = Rect::from_min_size(
+                                                Pos2::new(r.left() + 20.0, r.top() + 7.0),
+                                                Vec2::splat(30.0),
+                                            );
+                                            if let Some(url) = &at.cover {
+                                                if let Some(tex) = self.covers.get(url) {
+                                                    paint_rounded_image(ui.painter(), cov_rect, tex.id(), 5);
+                                                    touch_cover_lru(&mut self.cover_lru, url);
+                                                } else {
+                                                    ui.painter().rect_filled(
+                                                        cov_rect,
+                                                        CornerRadius::same(5),
+                                                        SURFACE_CARD,
+                                                    );
+                                                }
                                             } else {
                                                 ui.painter().rect_filled(
                                                     cov_rect,
@@ -11100,38 +11383,32 @@ impl NadaApp {
                                                     SURFACE_CARD,
                                                 );
                                             }
-                                        } else {
-                                            ui.painter().rect_filled(
-                                                cov_rect,
-                                                CornerRadius::same(5),
-                                                SURFACE_CARD,
+                                            let row_rect = Rect::from_min_max(
+                                                Pos2::new(cov_rect.right() + 9.0, r.top() + 5.0),
+                                                Pos2::new(r.right() - 8.0, r.bottom() - 5.0),
+                                            );
+                                            let mut row_ui = ui.new_child(
+                                                egui::UiBuilder::new()
+                                                    .max_rect(row_rect)
+                                                    .layout(Layout::top_down(Align::Min)),
+                                            );
+                                            row_ui.set_clip_rect(row_rect.intersect(ui.clip_rect()));
+                                            row_ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&at.name).size(12.0).color(TEXT_MAIN),
+                                                )
+                                                .truncate(),
+                                            );
+                                            row_ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&at.artist)
+                                                        .size(10.5)
+                                                        .color(TEXT_DIMMED),
+                                                )
+                                                .truncate(),
                                             );
                                         }
-                                        let row_rect = Rect::from_min_max(
-                                            Pos2::new(cov_rect.right() + 9.0, r.top() + 5.0),
-                                            Pos2::new(r.right() - 8.0, r.bottom() - 5.0),
-                                        );
-                                        let mut row_ui = ui.new_child(
-                                            egui::UiBuilder::new()
-                                                .max_rect(row_rect)
-                                                .layout(Layout::top_down(Align::Min)),
-                                        );
-                                        row_ui.set_clip_rect(row_rect.intersect(ui.clip_rect()));
-                                        row_ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&at.name).size(12.0).color(TEXT_MAIN),
-                                            )
-                                            .truncate(),
-                                        );
-                                        row_ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&at.artist)
-                                                    .size(10.5)
-                                                    .color(TEXT_DIMMED),
-                                            )
-                                            .truncate(),
-                                        );
-                                        if resp.clicked() {
+                                        if resp.clicked() && drag_active.is_none() {
                                             ap_action = Some(AutoplayAction::PlayNow(ai));
                                         }
                                         let liked_now = self.library.is_liked(&at.id);
@@ -11180,6 +11457,83 @@ impl NadaApp {
                                         });
                                         ui.add_space(2.0);
                                     }
+                                    if let (Some(ly), Some((left, right))) = (drop_line_y, first_lr) {
+                                        let p = ui.painter();
+                                        p.line_segment(
+                                            [Pos2::new(left + 6.0, ly), Pos2::new(right - 6.0, ly)],
+                                            Stroke::new(2.5, ACCENT_GOLD),
+                                        );
+                                        p.circle_filled(Pos2::new(left + 6.0, ly), 3.5, ACCENT_GOLD);
+                                    }
+                                    if let Some((ghost_r, gt)) = ghost_draw {
+                                        ctx.set_cursor_icon(CursorIcon::Grabbing);
+                                        let lifted = ghost_r.expand(2.0);
+                                        let p = ui.painter();
+                                        p.rect_filled(
+                                            lifted.translate(Vec2::new(0.0, 5.0)),
+                                            CornerRadius::same(10),
+                                            Color32::from_rgba_unmultiplied(0, 0, 0, 120),
+                                        );
+                                        p.rect_filled(
+                                            lifted,
+                                            CornerRadius::same(10),
+                                            Color32::from_rgba_unmultiplied(28, 29, 39, 240),
+                                        );
+                                        p.rect_stroke(
+                                            lifted,
+                                            CornerRadius::same(10),
+                                            Stroke::new(1.2, ACCENT_GOLD),
+                                            StrokeKind::Inside,
+                                        );
+                                        paint_drag_grip(
+                                            p,
+                                            Pos2::new(lifted.left() + 10.0, lifted.center().y),
+                                            ACCENT_GOLD,
+                                        );
+                                        let cov_r = Rect::from_min_size(
+                                            Pos2::new(lifted.left() + 20.0, lifted.top() + 7.0),
+                                            Vec2::splat(30.0),
+                                        );
+                                        if let Some(tex) =
+                                            gt.cover.as_ref().and_then(|u| self.covers.get(u))
+                                        {
+                                            paint_rounded_image(p, cov_r, tex.id(), 5);
+                                        } else {
+                                            p.rect_filled(cov_r, CornerRadius::same(5), SURFACE_CARD);
+                                        }
+                                        let txt_rect = Rect::from_min_max(
+                                            Pos2::new(cov_r.right() + 9.0, lifted.top() + 5.0),
+                                            Pos2::new(lifted.right() - 8.0, lifted.bottom() - 5.0),
+                                        );
+                                        let mut g_ui = ui.new_child(
+                                            egui::UiBuilder::new()
+                                                .max_rect(txt_rect)
+                                                .layout(Layout::top_down(Align::Min)),
+                                        );
+                                        g_ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&gt.name)
+                                                    .strong()
+                                                    .size(12.0)
+                                                    .color(TEXT_MAIN),
+                                            )
+                                            .truncate(),
+                                        );
+                                        g_ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&gt.artist)
+                                                    .size(10.5)
+                                                    .color(TEXT_DIMMED),
+                                            )
+                                            .truncate(),
+                                        );
+                                    }
+                                    if let Some(drag) = self.queue_drag.filter(|d| d.surface == "qda") {
+                                        if !pointer_down {
+                                            drawer_ap_reorder = Some((drag.from_idx, drag.to_idx));
+                                            self.queue_drag = None;
+                                        }
+                                    }
                                     if let Some(t) = q_like_track {
                                         let liked = self.library.toggle_like(t);
                                         let _ = save_library(&self.library_path, &self.library);
@@ -11208,6 +11562,11 @@ impl NadaApp {
             if reorder_queue_vec(&mut self.queue, &mut self.queue_index, from, to) {
                 self.sync_auto_advance();
                 self.save_prefs();
+            }
+        }
+        if let Some((from, to)) = drawer_ap_reorder {
+            if reorder_queue_vec(&mut self.autoplay_queue, &mut None, from, to) {
+                self.sync_auto_advance();
             }
         }
         for c in covers_needed {

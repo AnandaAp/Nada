@@ -6663,10 +6663,8 @@ impl NadaApp {
     }
 
     fn render_queue_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
-        let full_w = ui.available_width();
-        let wide = full_w >= 620.0;
-        let content_w = if wide { full_w.min(920.0) } else { full_w };
-        let side_pad = ((full_w - content_w) * 0.5).max(0.0);
+        let content_w = ui.available_width();
+        let wide = content_w >= 620.0;
         let card_inner_w = (content_w - 32.0).max(160.0);
 
         let cur_idx = self.queue_index;
@@ -6703,9 +6701,6 @@ impl NadaApp {
         let mut covers_needed: Vec<Option<String>> = Vec::new();
 
         ui.horizontal(|ui| {
-            if side_pad > 0.5 {
-                ui.add_space(side_pad);
-            }
             ui.vertical(|ui| {
                 ui.set_width(content_w);
 
@@ -7331,16 +7326,11 @@ impl NadaApp {
     }
 
     fn render_settings_view(&mut self, ui: &mut Ui, _ctx: &egui::Context) {
-        let full_w = ui.available_width();
-        let wide = full_w >= 620.0;
-        let content_w = if wide { full_w.min(860.0) } else { full_w };
-        let side_pad = ((full_w - content_w) * 0.5).max(0.0);
+        let content_w = ui.available_width();
+        let wide = content_w >= 620.0;
         let card_inner_w = (content_w - 32.0).max(160.0);
 
         ui.horizontal(|ui| {
-            if side_pad > 0.5 {
-                ui.add_space(side_pad);
-            }
             ui.vertical(|ui| {
                 ui.set_width(content_w);
 

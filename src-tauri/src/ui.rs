@@ -6745,7 +6745,6 @@ impl NadaApp {
         let mut play_ap_idx: Option<usize> = None;
         let mut toggle_play_now = false;
         let mut covers_needed: Vec<Option<String>> = Vec::new();
-        let mut drawer_reorder: Option<(usize, usize)> = None;
 
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
@@ -10659,6 +10658,7 @@ impl NadaApp {
             });
 
         let mut close_clicked = false;
+        let mut drawer_reorder: Option<(usize, usize)> = None;
         let mut covers_needed: Vec<String> = Vec::new();
         let mut jump_to: Option<usize> = None;
         enum QueueAction {

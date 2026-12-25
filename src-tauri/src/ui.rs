@@ -1618,6 +1618,7 @@ pub struct NadaApp {
     toast: Option<(String, Instant)>,
     last_toast_msg: String,
     view_anim_at: Instant,
+    view_anim_dir: f32,
     prefs_path: PathBuf,
     prefs_dirty_at: Option<Instant>,
     header_height: f32,
@@ -1965,6 +1966,7 @@ impl NadaApp {
             toast: None,
             last_toast_msg: String::new(),
             view_anim_at: Instant::now(),
+            view_anim_dir: 1.0,
             prefs_path,
             prefs_dirty_at: None,
             header_height: 140.0,
@@ -2196,6 +2198,7 @@ impl NadaApp {
             self.status_text = None;
             self.header_collapsed = false;
             self.view_anim_at = Instant::now();
+            self.view_anim_dir = 1.0;
         }
     }
 
@@ -2218,6 +2221,7 @@ impl NadaApp {
         self.status_text = None;
         self.header_collapsed = false;
         self.view_anim_at = Instant::now();
+        self.view_anim_dir = -1.0;
         self.view_id = self.view_id.wrapping_add(1);
         if let Some(prev) = self.nav_history.pop() {
             self.view = prev.view;
@@ -10905,15 +10909,17 @@ impl NadaApp {
         let scroll_out = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // Top scroll clearance + smooth /impeccable fade & rise view transition
+                // Top scroll clearance + silky /impeccable quintic expo-out view transition (Compact)
                 let view_t =
-                    ((Instant::now() - self.view_anim_at).as_secs_f32() / 0.22).clamp(0.0, 1.0);
-                let view_ease = 1.0 - (1.0 - view_t).powi(3);
+                    ((Instant::now() - self.view_anim_at).as_secs_f32() / 0.38).clamp(0.0, 1.0);
+                let view_ease = 1.0 - (1.0 - view_t).powi(5);
+                let inv = 1.0 - view_ease;
                 if view_t < 1.0 {
                     ctx.request_repaint_after(Duration::from_millis(16));
                 }
-                ui.add_space(self.header_height + (1.0 - view_ease) * 12.0);
-                ui.multiply_opacity(0.2 + 0.8 * view_ease);
+                let slide_x = self.view_anim_dir * inv * 14.0;
+                ui.add_space(self.header_height + inv * 20.0);
+                ui.multiply_opacity(0.06 + 0.94 * view_ease);
                 if let Some(st) = &self.status_text {
                     Frame::new()
                         .inner_margin(Margin::symmetric(14, 4))
@@ -10921,8 +10927,15 @@ impl NadaApp {
                             ui.label(RichText::new(st).size(12.0).color(ACCENT_GOLD));
                         });
                 }
+                let left_pad = (14.0 + slide_x).max(2.0) as i8;
+                let right_pad = (14.0 - slide_x).max(2.0) as i8;
                 Frame::new()
-                    .inner_margin(Margin::symmetric(14, 10))
+                    .inner_margin(Margin {
+                        left: left_pad,
+                        right: right_pad,
+                        top: 10,
+                        bottom: 10,
+                    })
                     .show(ui, |ui| self.render_active_view(ui, &ctx));
                 // Bottom scroll clearance so the last item can scroll clear of the floating dock
                 ui.add_space(146.0);
@@ -13362,8 +13375,19 @@ impl eframe::App for NadaApp {
                                         .id_salt("exp_main_scroll")
                                         .auto_shrink([false, false])
                                         .show(ui, |ui| {
-                                            // Clearance for floating topbar
-                                            ui.add_space(60.0);
+                                            // Clearance for floating topbar + silky /impeccable quintic expo-out transition (Expanded)
+                                            let view_t = ((Instant::now() - self.view_anim_at)
+                                                .as_secs_f32()
+                                                / 0.38)
+                                                .clamp(0.0, 1.0);
+                                            let view_ease = 1.0 - (1.0 - view_t).powi(5);
+                                            let inv = 1.0 - view_ease;
+                                            if view_t < 1.0 {
+                                                ctx.request_repaint_after(Duration::from_millis(16));
+                                            }
+                                            let slide_x = self.view_anim_dir * inv * 18.0;
+                                            ui.add_space(60.0 + inv * 22.0);
+                                            ui.multiply_opacity(0.06 + 0.94 * view_ease);
                                             if let Some(st) = &self.status_text {
                                                 ui.label(
                                                     RichText::new(st)
@@ -13372,8 +13396,15 @@ impl eframe::App for NadaApp {
                                                 );
                                                 ui.add_space(4.0);
                                             }
+                                            let left_pad = (6.0 + slide_x).max(0.0) as i8;
+                                            let right_pad = (6.0 - slide_x).max(0.0) as i8;
                                             Frame::new()
-                                                .inner_margin(Margin::symmetric(6, 4))
+                                                .inner_margin(Margin {
+                                                    left: left_pad,
+                                                    right: right_pad,
+                                                    top: 4,
+                                                    bottom: 4,
+                                                })
                                                 .show(ui, |ui| self.render_active_view(ui, &ctx));
                                             // Clearance so bottom items scroll past translucent player bar
                                             ui.add_space(104.0);
@@ -13731,7 +13762,7 @@ impl eframe::App for NadaApp {
         } else {
             self.last_listen_tick = None;
         }
-        let view_anim = Instant::now().saturating_duration_since(self.view_anim_at) < Duration::from_millis(200);
+        let view_anim = Instant::now().saturating_duration_since(self.view_anim_at) < Duration::from_millis(400);
         let back_anim = self.render_back_hero(&ctx);
         let hero_anim = self
             .shared_hero

@@ -1665,6 +1665,7 @@ pub struct NadaApp {
     swipe_open_key: Option<String>,
     swipe_drag_key: Option<String>,
     swipe_drag_dx: f32,
+    swipe_menu_key: Option<String>,
     // Equalizer 5-band & Offline manager (Batch 5)
     eq: EqSettings,
     offline_dir: PathBuf,
@@ -2015,6 +2016,7 @@ impl NadaApp {
             swipe_open_key: None,
             swipe_drag_key: None,
             swipe_drag_dx: 0.0,
+            swipe_menu_key: None,
             eq: prefs.eq,
             offline_dir: offline_path,
             offline_index,
@@ -8772,93 +8774,142 @@ impl NadaApp {
                                 };
                                 let r = base_r.translate(Vec2::new(swipe_x, anim_shift));
 
-                                // WhatsApp iOS-style swipe action tiles underneath the right edge
-                                if swipe_x < -4.0 && !is_dragged {
+                                // WhatsApp iOS-style swipe action tiles smoothly clipped pixel-by-pixel inside base_r
+                                let mut swipe_more_rect: Option<Rect> = None;
+                                if swipe_x < -1.0 && !is_dragged {
                                     let revealed = (-swipe_x).clamp(0.0, 148.0);
                                     let tray_r = Rect::from_min_max(
                                         Pos2::new(base_r.right() - revealed, base_r.top() + 2.0),
                                         Pos2::new(base_r.right(), base_r.bottom() - 2.0),
                                     );
-                                    ui.painter().rect_filled(
-                                        tray_r,
-                                        CornerRadius::same(10),
-                                        Color32::from_rgb(38, 41, 56),
+                                    let more_r = Rect::from_min_max(
+                                        Pos2::new(base_r.right() - 148.0, base_r.top() + 2.0),
+                                        Pos2::new(base_r.right() - 74.0, base_r.bottom() - 2.0),
                                     );
-                                    if revealed > 56.0 {
-                                        let more_r = Rect::from_min_max(
-                                            Pos2::new(base_r.right() - 148.0, base_r.top() + 2.0),
-                                            Pos2::new(base_r.right() - 74.0, base_r.bottom() - 2.0),
-                                        );
-                                        let del_r = Rect::from_min_max(
-                                            Pos2::new(base_r.right() - 74.0, base_r.top() + 2.0),
-                                            Pos2::new(base_r.right(), base_r.bottom() - 2.0),
-                                        );
-                                        ui.painter().rect_filled(
-                                            more_r,
-                                            CornerRadius { nw: 10, sw: 10, ne: 0, se: 0 },
-                                            Color32::from_rgb(46, 50, 68),
-                                        );
-                                        ui.painter().rect_filled(
-                                            del_r,
-                                            CornerRadius { nw: 0, sw: 0, ne: 10, se: 10 },
-                                            GLASS_TERRACOTTA,
-                                        );
+                                    let del_r = Rect::from_min_max(
+                                        Pos2::new(base_r.right() - 74.0, base_r.top() + 2.0),
+                                        Pos2::new(base_r.right(), base_r.bottom() - 2.0),
+                                    );
+                                    let tray_clip = tray_r.intersect(ui.clip_rect());
+                                    let tp = ui.painter().with_clip_rect(tray_clip);
+                                    tp.rect_filled(
+                                        more_r,
+                                        CornerRadius { nw: 10, sw: 10, ne: 0, se: 0 },
+                                        Color32::from_rgb(46, 50, 68),
+                                    );
+                                    tp.rect_filled(
+                                        del_r,
+                                        CornerRadius { nw: 0, sw: 0, ne: 10, se: 10 },
+                                        GLASS_TERRACOTTA,
+                                    );
+                                    paint_icon(ui, &tp, more_r.center() - Vec2::new(0.0, 6.0), 15.0, IconKind::More, TEXT_MAIN);
+                                    tp.text(more_r.center() + Vec2::new(0.0, 10.0), egui::Align2::CENTER_CENTER, "More", FontId::proportional(10.5), TEXT_MAIN);
+                                    paint_icon(ui, &tp, del_r.center() - Vec2::new(0.0, 6.0), 14.0, IconKind::Clear, Color32::WHITE);
+                                    tp.text(del_r.center() + Vec2::new(0.0, 10.0), egui::Align2::CENTER_CENTER, "Hapus", FontId::proportional(10.5), Color32::WHITE);
+
+                                    if revealed > 100.0 {
+                                        swipe_more_rect = Some(more_r);
                                         let mut more_ui = ui.new_child(egui::UiBuilder::new().max_rect(more_r));
+                                        more_ui.set_clip_rect(tray_clip);
                                         let m_resp = more_ui.allocate_rect(more_r, Sense::click());
-                                        paint_icon(ui, ui.painter(), more_r.center() - Vec2::new(0.0, 6.0), 15.0, IconKind::More, TEXT_MAIN);
-                                        ui.painter().text(more_r.center() + Vec2::new(0.0, 10.0), egui::Align2::CENTER_CENTER, "More", FontId::proportional(10.5), TEXT_MAIN);
                                         if m_resp.hovered() {
                                             ctx.set_cursor_icon(CursorIcon::PointingHand);
                                         }
-                                        let q_liked_s = self.library.is_liked(&t.id);
-                                        let q_is_cur_s = Some(*q_idx) == self.queue_index;
-                                        let q_cov_s = t.cover.as_ref().and_then(|u| self.covers.get(u)).map(|tx| tx.id());
-                                        m_resp.context_menu(|ui| {
-                                            style_glass_context_menu(ui);
-                                            context_menu_header(ui, &t.name, &t.artist, t.duration, q_cov_s);
-                                            if !q_is_cur_s {
-                                                if context_menu_row(ui, IconKind::Play, "Putar sekarang", None, false) {
-                                                    play_queue_idx = Some(*q_idx);
-                                                    ui.close();
-                                                }
+                                        if m_resp.clicked() {
+                                            if self.swipe_menu_key.as_deref() == Some(swipe_key.as_str()) {
+                                                self.swipe_menu_key = None;
+                                            } else {
+                                                self.swipe_menu_key = Some(swipe_key.clone());
                                             }
-                                            if context_menu_row(ui, IconKind::Next, "Putar selanjutnya", None, false) {
-                                                play_next_track = Some(t.clone());
-                                                ui.close();
-                                            }
-                                            context_menu_divider(ui);
-                                            if context_menu_row(
-                                                ui,
-                                                IconKind::Favorite,
-                                                if q_liked_s { "Disukai (Hapus)" } else { "Suka lagu" },
-                                                q_liked_s.then_some(GLASS_TERRACOTTA),
-                                                false,
-                                            ) {
-                                                like_track = Some(t.clone());
-                                                ui.close();
-                                            }
-                                            if context_menu_row(
-                                                ui,
-                                                IconKind::AddPlaylist,
-                                                "Tambahkan ke playlist",
-                                                Some(ACCENT_GOLD),
-                                                true,
-                                            ) {
-                                                add_pl_track = Some(t.clone());
-                                                ui.close();
-                                            }
-                                        });
+                                        }
+
                                         let mut del_ui = ui.new_child(egui::UiBuilder::new().max_rect(del_r));
+                                        del_ui.set_clip_rect(tray_clip);
                                         let d_resp = del_ui.allocate_rect(del_r, Sense::click());
-                                        paint_icon(ui, ui.painter(), del_r.center() - Vec2::new(0.0, 6.0), 14.0, IconKind::Clear, Color32::WHITE);
-                                        ui.painter().text(del_r.center() + Vec2::new(0.0, 10.0), egui::Align2::CENTER_CENTER, "Hapus", FontId::proportional(10.5), Color32::WHITE);
                                         if d_resp.hovered() {
                                             ctx.set_cursor_icon(CursorIcon::PointingHand);
                                         }
                                         if d_resp.clicked() {
                                             remove_queue_idx = Some(*q_idx);
                                             self.swipe_open_key = None;
+                                            self.swipe_menu_key = None;
                                         }
+                                    }
+                                }
+
+                                // Left-click More popover menu (exact Stitch Glass Popover)
+                                if self.swipe_menu_key.as_deref() == Some(swipe_key.as_str()) {
+                                    if let Some(mr) = swipe_more_rect {
+                                        let q_liked_s = self.library.is_liked(&t.id);
+                                        let q_is_cur_s = Some(*q_idx) == self.queue_index;
+                                        let q_cov_s = t.cover.as_ref().and_then(|u| self.covers.get(u)).map(|tx| tx.id());
+                                        let screen = ctx.content_rect();
+                                        let pop_pos = Pos2::new(
+                                            (mr.right() - 252.0).clamp(screen.left() + 8.0, (screen.right() - 260.0).max(screen.left() + 8.0)),
+                                            (mr.bottom() + 4.0).min((screen.bottom() - 230.0).max(screen.top() + 8.0)),
+                                        );
+                                        let pop_area = egui::Area::new(Id::unique(("qv_more_pop", *q_idx)))
+                                            .order(Order::Tooltip)
+                                            .fixed_pos(pop_pos)
+                                            .show(ctx, |ui| {
+                                                let bg_idx = ui.painter().add(Shape::Noop);
+                                                let inner = Frame::new()
+                                                    .fill(Color32::TRANSPARENT)
+                                                    .corner_radius(CornerRadius::same(16))
+                                                    .inner_margin(Margin::same(10))
+                                                    .show(ui, |ui| {
+                                                        ui.set_width(240.0);
+                                                        context_menu_header(ui, &t.name, &t.artist, t.duration, q_cov_s);
+                                                        if !q_is_cur_s {
+                                                            if context_menu_row(ui, IconKind::Play, "Putar sekarang", None, false) {
+                                                                play_queue_idx = Some(*q_idx);
+                                                                self.swipe_menu_key = None;
+                                                                self.swipe_open_key = None;
+                                                            }
+                                                        }
+                                                        if context_menu_row(ui, IconKind::Next, "Putar selanjutnya", None, false) {
+                                                            play_next_track = Some(t.clone());
+                                                            self.swipe_menu_key = None;
+                                                            self.swipe_open_key = None;
+                                                        }
+                                                        context_menu_divider(ui);
+                                                        if context_menu_row(
+                                                            ui,
+                                                            IconKind::Favorite,
+                                                            if q_liked_s { "Disukai (Hapus)" } else { "Suka lagu" },
+                                                            q_liked_s.then_some(GLASS_TERRACOTTA),
+                                                            false,
+                                                        ) {
+                                                            like_track = Some(t.clone());
+                                                            self.swipe_menu_key = None;
+                                                            self.swipe_open_key = None;
+                                                        }
+                                                        if context_menu_row(
+                                                            ui,
+                                                            IconKind::AddPlaylist,
+                                                            "Tambahkan ke playlist",
+                                                            Some(ACCENT_GOLD),
+                                                            true,
+                                                        ) {
+                                                            add_pl_track = Some(t.clone());
+                                                            self.swipe_menu_key = None;
+                                                            self.swipe_open_key = None;
+                                                        }
+                                                    });
+                                                ui.painter().set(bg_idx, paint_floating_glass(inner.response.rect, 16, 244));
+                                            });
+                                        if ctx.input(|i| i.pointer.any_click())
+                                            && !pop_area.response.rect.contains(
+                                                ctx.input(|i| i.pointer.interact_pos().unwrap_or(Pos2::ZERO)),
+                                            )
+                                            && !mr.contains(
+                                                ctx.input(|i| i.pointer.interact_pos().unwrap_or(Pos2::ZERO)),
+                                            )
+                                        {
+                                            self.swipe_menu_key = None;
+                                        }
+                                    } else {
+                                        self.swipe_menu_key = None;
                                     }
                                 }
 
@@ -8872,6 +8923,11 @@ impl NadaApp {
                                         ghost_draw = Some((ghost_r, t.clone(), visual_idx + 1));
                                     }
                                 } else {
+                                    let row_clip = base_r.intersect(ui.clip_rect());
+                                    let rp = ui.painter().with_clip_rect(row_clip);
+                                    if swipe_x < -0.5 {
+                                        rp.rect_filled(r, CornerRadius::same(10), SURFACE_PANEL);
+                                    }
                                     let is_active = cur_idx == Some(*q_idx);
                                     if is_active || (resp.hovered() && drag_active.is_none()) {
                                         if resp.hovered() && drag_active.is_none() {
@@ -8882,7 +8938,7 @@ impl NadaApp {
                                         } else {
                                             Color32::from_rgba_unmultiplied(255, 255, 255, 14)
                                         };
-                                        ui.painter().rect_filled(
+                                        rp.rect_filled(
                                             r,
                                             CornerRadius::same(10),
                                             bg,
@@ -8893,7 +8949,7 @@ impl NadaApp {
                                             Pos2::new(r.left() + 3.0, r.top() + 11.0),
                                             Pos2::new(r.left() + 6.0, r.bottom() - 11.0),
                                         );
-                                        ui.painter().rect_filled(
+                                        rp.rect_filled(
                                             bar,
                                             CornerRadius::same(2),
                                             ACCENT_GOLD,
@@ -8903,7 +8959,7 @@ impl NadaApp {
                                     let mut row_ui = ui.new_child(
                                         egui::UiBuilder::new().max_rect(inner_r),
                                     );
-                                    row_ui.set_clip_rect(inner_r.intersect(ui.clip_rect()));
+                                    row_ui.set_clip_rect(inner_r.intersect(row_clip));
                                     row_ui.horizontal_centered(|ui| {
                                         ui.spacing_mut().item_spacing.x = 8.0;
                                         let (grip_r, _) =
@@ -8961,91 +9017,7 @@ impl NadaApp {
                                             );
                                         });
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            ui.spacing_mut().item_spacing.x = 6.0;
-                                            if glisse_icon_button(
-                                                ui,
-                                                ("qv_rm", *q_idx),
-                                                IconKind::Clear,
-                                                Vec2::splat(24.0),
-                                                GlisseVariant::Ghost,
-                                            )
-                                            .on_hover_text("Hapus dari antrean")
-                                            .clicked()
-                                            {
-                                                remove_queue_idx = Some(*q_idx);
-                                            }
-                                            let q_more_resp = glisse_icon_button(
-                                                ui,
-                                                ("qv_more", *q_idx),
-                                                IconKind::More,
-                                                Vec2::splat(24.0),
-                                                GlisseVariant::Ghost,
-                                            )
-                                            .on_hover_text("Opsi lainnya");
-                                            let q_liked = self.library.is_liked(&t.id);
-                                            let q_is_cur = Some(*q_idx) == self.queue_index;
-                                            let q_cov = t
-                                                .cover
-                                                .as_ref()
-                                                .and_then(|u| self.covers.get(u))
-                                                .map(|tx| tx.id());
-                                            q_more_resp.context_menu(|ui| {
-                                                style_glass_context_menu(ui);
-                                                context_menu_header(
-                                                    ui,
-                                                    &t.name,
-                                                    &t.artist,
-                                                    t.duration,
-                                                    q_cov,
-                                                );
-                                                if !q_is_cur {
-                                                    if context_menu_row(
-                                                        ui,
-                                                        IconKind::Play,
-                                                        "Putar sekarang",
-                                                        None,
-                                                        false,
-                                                    ) {
-                                                        play_queue_idx = Some(*q_idx);
-                                                        ui.close();
-                                                    }
-                                                }
-                                                if context_menu_row(
-                                                    ui,
-                                                    IconKind::Next,
-                                                    "Putar selanjutnya",
-                                                    None,
-                                                    false,
-                                                ) {
-                                                    play_next_track = Some(t.clone());
-                                                    ui.close();
-                                                }
-                                                context_menu_divider(ui);
-                                                if context_menu_row(
-                                                    ui,
-                                                    IconKind::Favorite,
-                                                    if q_liked {
-                                                        "Disukai (Hapus)"
-                                                    } else {
-                                                        "Suka lagu"
-                                                    },
-                                                    q_liked.then_some(GLASS_TERRACOTTA),
-                                                    false,
-                                                ) {
-                                                    like_track = Some(t.clone());
-                                                    ui.close();
-                                                }
-                                                if context_menu_row(
-                                                    ui,
-                                                    IconKind::AddPlaylist,
-                                                    "Tambahkan ke playlist",
-                                                    Some(ACCENT_GOLD),
-                                                    true,
-                                                ) {
-                                                    add_pl_track = Some(t.clone());
-                                                    ui.close();
-                                                }
-                                            });
+                                            ui.add_space(4.0);
                                             if let Some(d) = t.duration.filter(|&v| v > 0) {
                                                 ui.label(
                                                     RichText::new(format_time(d as f64))

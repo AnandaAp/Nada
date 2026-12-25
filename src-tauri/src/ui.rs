@@ -7639,11 +7639,11 @@ impl NadaApp {
                             });
                             ui.add_space(10.0);
 
-                            // ── Lightweight Track Context Strip (no heavy card border, no duration noise) ──
-                            Frame::new()
+                            // ── Lightweight Track Context Strip (compact 22px pill painted at exact vertical center) ──
+                            let strip_resp = Frame::new()
                                 .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 10))
-                                .corner_radius(CornerRadius::same(10))
-                                .inner_margin(Margin::symmetric(10, 8))
+                                .corner_radius(CornerRadius::same(12))
+                                .inner_margin(Margin::symmetric(10, 9))
                                 .show(ui, |ui| {
                                     ui.set_width((ui.available_width()).max(160.0));
                                     ui.horizontal(|ui| {
@@ -7652,11 +7652,11 @@ impl NadaApp {
                                         let (cov_r, _) =
                                             ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
                                         if let Some(tex) = cov_tex {
-                                            paint_rounded_image(ui.painter(), cov_r, tex.id(), 6);
+                                            paint_rounded_image(ui.painter(), cov_r, tex.id(), 7);
                                         } else {
                                             ui.painter().rect_filled(
                                                 cov_r,
-                                                CornerRadius::same(6),
+                                                CornerRadius::same(7),
                                                 SURFACE_CARD,
                                             );
                                             paint_icon(
@@ -7692,35 +7692,41 @@ impl NadaApp {
                                                 .truncate(),
                                             );
                                         });
-                                        // Only show live emerald chip when track is in >= 1 playlist
-                                        if in_count > 0 {
-                                            ui.with_layout(
-                                                Layout::right_to_left(Align::Center),
-                                                |ui| {
-                                                    Frame::new()
-                                                        .fill(Color32::from_rgba_unmultiplied(
-                                                            16, 185, 129, 30,
-                                                        ))
-                                                        .corner_radius(CornerRadius::same(12))
-                                                        .inner_margin(Margin::symmetric(8, 3))
-                                                        .show(ui, |ui| {
-                                                            ui.label(
-                                                                RichText::new(format!(
-                                                                    "Di {} playlist",
-                                                                    in_count
-                                                                ))
-                                                                .size(10.5)
-                                                                .strong()
-                                                                .color(STATUS_JADE),
-                                                            );
-                                                        });
-                                                },
-                                            );
-                                        }
                                     });
                                 });
+                            if in_count > 0 {
+                                let sr = strip_resp.response.rect;
+                                let chip_txt = format!("Di {} playlist", in_count);
+                                let chip_w = (chip_txt.len() as f32 * 5.8 + 18.0).clamp(74.0, 108.0);
+                                let chip_r = Rect::from_center_size(
+                                    Pos2::new(sr.right() - 10.0 - chip_w * 0.5, sr.center().y),
+                                    Vec2::new(chip_w, 22.0),
+                                );
+                                let p = ui.painter();
+                                p.rect_filled(
+                                    chip_r,
+                                    CornerRadius::same(11),
+                                    Color32::from_rgba_unmultiplied(16, 185, 129, 34),
+                                );
+                                p.rect_stroke(
+                                    chip_r,
+                                    CornerRadius::same(11),
+                                    Stroke::new(
+                                        1.0,
+                                        Color32::from_rgba_unmultiplied(16, 185, 129, 68),
+                                    ),
+                                    StrokeKind::Inside,
+                                );
+                                p.text(
+                                    chip_r.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    chip_txt,
+                                    FontId::proportional(10.5),
+                                    STATUS_JADE,
+                                );
+                            }
 
-                            ui.add_space(12.0);
+                            ui.add_space(16.0);
                             if self.library.playlists.is_empty() {
                                 // ── Empty state (Stitch Panel 03): centered icon + text + single solid brass CTA ──
                                 Frame::new()
@@ -7836,13 +7842,13 @@ impl NadaApp {
                                     .map(|(i, _)| i)
                                     .collect();
 
-                                // ── Section Kicker: PLAYLIST LOKAL + live count ──
+                                // ── Section Header: clean sans-serif uppercase + live count ──
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         RichText::new("PLAYLIST LOKAL")
-                                            .monospace()
-                                            .size(10.0)
-                                            .color(TEXT_DIMMED),
+                                            .strong()
+                                            .size(10.5)
+                                            .color(Color32::from_rgb(139, 139, 150)),
                                     );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         let count_txt = if q_lower.is_empty() {
@@ -7852,12 +7858,12 @@ impl NadaApp {
                                         };
                                         ui.label(
                                             RichText::new(count_txt)
-                                                .size(10.5)
+                                                .size(11.0)
                                                 .color(TEXT_DIMMED),
                                         );
                                     });
                                 });
-                                ui.add_space(6.0);
+                                ui.add_space(8.0);
 
                                 // ── Uniform 52px Multi-Select Toggle Rows (Stitch Panel 02) ──
                                 let local_covs: Vec<String> = filtered_indices
@@ -7915,7 +7921,7 @@ impl NadaApp {
                                                 .map(|tx| tx.id());
                                             let row_w = ui.available_width();
                                             let (r, resp) = ui.allocate_exact_size(
-                                                Vec2::new(row_w, 52.0),
+                                                Vec2::new(row_w, 56.0),
                                                 Sense::click(),
                                             );
                                             if resp.hovered() {
@@ -7923,64 +7929,64 @@ impl NadaApp {
                                             }
                                             let bg = if already_in {
                                                 if resp.hovered() {
-                                                    Color32::from_rgba_unmultiplied(16, 185, 129, 32)
+                                                    Color32::from_rgba_unmultiplied(16, 185, 129, 24)
                                                 } else {
-                                                    Color32::from_rgba_unmultiplied(16, 185, 129, 20)
+                                                    Color32::from_rgba_unmultiplied(16, 185, 129, 15)
                                                 }
                                             } else if resp.hovered() {
-                                                Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 16)
                                             } else {
-                                                Color32::from_rgba_unmultiplied(255, 255, 255, 8)
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 7)
                                             };
                                             let stroke_col = if already_in {
-                                                Color32::from_rgba_unmultiplied(16, 185, 129, 90)
+                                                Color32::from_rgba_unmultiplied(16, 185, 129, 72)
                                             } else if resp.hovered() {
-                                                Color32::from_rgba_unmultiplied(255, 255, 255, 36)
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 34)
                                             } else {
-                                                Color32::from_rgba_unmultiplied(255, 255, 255, 15)
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 14)
                                             };
                                             let cov_r = Rect::from_min_size(
-                                                Pos2::new(r.left() + 8.0, r.top() + 8.0),
-                                                Vec2::splat(36.0),
+                                                Pos2::new(r.left() + 10.0, r.top() + 8.0),
+                                                Vec2::splat(40.0),
                                             );
                                             {
                                                 let p = ui.painter();
-                                                p.rect_filled(r, CornerRadius::same(10), bg);
+                                                p.rect_filled(r, CornerRadius::same(12), bg);
                                                 p.rect_stroke(
                                                     r,
-                                                    CornerRadius::same(10),
+                                                    CornerRadius::same(12),
                                                     Stroke::new(1.0, stroke_col),
                                                     StrokeKind::Inside,
                                                 );
                                                 if let Some(tid) = pl_cov_tex {
-                                                    paint_rounded_image(p, cov_r, tid, 7);
+                                                    paint_rounded_image(p, cov_r, tid, 8);
                                                 } else {
                                                     p.rect_filled(
                                                         cov_r,
-                                                        CornerRadius::same(7),
+                                                        CornerRadius::same(8),
                                                         SURFACE_CARD,
                                                     );
                                                     paint_icon(
                                                         ui,
                                                         p,
                                                         cov_r.center(),
-                                                        14.0,
+                                                        15.0,
                                                         IconKind::Library,
                                                         TEXT_DIMMED,
                                                     );
                                                 }
                                             }
-                                            // Title & track count (only 44px reserved on right for 24×24 toggle!)
+                                            // Title & track count (only 46px reserved on right for 24×24 toggle!)
                                             let tx_rect = Rect::from_min_max(
-                                                Pos2::new(cov_r.right() + 10.0, r.top() + 9.0),
-                                                Pos2::new(r.right() - 44.0, r.bottom() - 9.0),
+                                                Pos2::new(cov_r.right() + 12.0, r.top() + 10.0),
+                                                Pos2::new(r.right() - 46.0, r.bottom() - 10.0),
                                             );
                                             let mut row_ui = ui.new_child(
                                                 egui::UiBuilder::new()
                                                     .max_rect(tx_rect)
                                                     .layout(Layout::top_down(Align::Min)),
                                             );
-                                            row_ui.spacing_mut().item_spacing.y = 1.0;
+                                            row_ui.spacing_mut().item_spacing.y = 2.0;
                                             row_ui.add(
                                                 egui::Label::new(
                                                     RichText::new(&pl.name)
@@ -7998,8 +8004,15 @@ impl NadaApp {
 
                                             // Unified 24×24 Circular Vector Toggle (zero Unicode glyph baseline drift!)
                                             let p = ui.painter();
-                                            let c = Pos2::new(r.right() - 22.0, r.center().y);
+                                            let c = Pos2::new(r.right() - 24.0, r.center().y);
                                             if already_in {
+                                                if resp.hovered() {
+                                                    p.circle_filled(
+                                                        c,
+                                                        15.0,
+                                                        Color32::from_rgba_unmultiplied(16, 185, 129, 36),
+                                                    );
+                                                }
                                                 p.circle_filled(c, 12.0, STATUS_JADE);
                                                 // Crisp centered geometric vector checkmark
                                                 let ck_stroke = Stroke::new(2.0, BG_STUDIO);
@@ -8113,8 +8126,8 @@ impl NadaApp {
                                     }
                                 }
 
-                                // ── Split Footer (hairline divider + Playlist Baru left + Selesai right) ──
-                                ui.add_space(10.0);
+                                // ── Split Footer (hairline divider + neutral Glass Playlist Baru left + single brass Selesai CTA right) ──
+                                ui.add_space(12.0);
                                 let div_y = ui.cursor().top();
                                 ui.painter().line_segment(
                                     [
@@ -8126,10 +8139,10 @@ impl NadaApp {
                                     ],
                                     Stroke::new(
                                         1.0,
-                                        Color32::from_rgba_unmultiplied(255, 255, 255, 20),
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 18),
                                     ),
                                 );
-                                ui.add_space(12.0);
+                                ui.add_space(14.0);
                                 ui.horizontal(|ui| {
                                     if glisse_icon_text_button(
                                         ui,
@@ -8137,7 +8150,7 @@ impl NadaApp {
                                         IconKind::AddPlaylist,
                                         "Playlist Baru",
                                         Vec2::new(124.0, 34.0),
-                                        GlisseVariant::ActiveTint(ACCENT_BRASS),
+                                        GlisseVariant::Glass,
                                     )
                                     .clicked()
                                     {

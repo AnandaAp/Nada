@@ -6745,6 +6745,7 @@ impl NadaApp {
         let mut play_ap_idx: Option<usize> = None;
         let mut toggle_play_now = false;
         let mut covers_needed: Vec<Option<String>> = Vec::new();
+        let mut drawer_reorder: Option<(usize, usize)> = None;
 
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
@@ -10719,7 +10720,6 @@ impl NadaApp {
                         ui.add_space(6.0);
 
                         let cur_idx = self.queue_index;
-                        let mut drawer_reorder: Option<(usize, usize)> = None;
                         egui::ScrollArea::vertical()
                             .id_salt("queue_scroll")
                             .max_height((drawer_rect.height() - 88.0).max(120.0))

@@ -8126,7 +8126,7 @@ impl NadaApp {
                                     }
                                 }
 
-                                // ── Split Footer (hairline divider + neutral Glass Playlist Baru left + single brass Selesai CTA right) ──
+                                // ── Single Full-Width Primary Footer CTA (STATUS_JADE #10b981, no duplicate Selesai button) ──
                                 ui.add_space(12.0);
                                 let div_y = ui.cursor().top();
                                 ui.painter().line_segment(
@@ -8143,39 +8143,23 @@ impl NadaApp {
                                     ),
                                 );
                                 ui.add_space(14.0);
-                                ui.horizontal(|ui| {
-                                    if glisse_icon_text_button(
-                                        ui,
-                                        "add_pl_new_btn",
-                                        IconKind::AddPlaylist,
-                                        "Playlist Baru",
-                                        Vec2::new(124.0, 34.0),
-                                        GlisseVariant::Glass,
-                                    )
-                                    .clicked()
-                                    {
-                                        self.new_pl_name.clear();
-                                        self.new_pl_desc.clear();
-                                        self.new_pl_cover_path = None;
-                                        self.new_pl_seed_tracks = vec![track.clone()];
-                                        self.add_pl_query.clear();
-                                        self.playlist_modal = PlaylistModal::Create;
-                                    }
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if glisse_button(
-                                            ui,
-                                            "add_pl_close_btn",
-                                            "Selesai",
-                                            Vec2::new(88.0, 34.0),
-                                            GlisseVariant::Filled(ACCENT_BRASS),
-                                        )
-                                        .clicked()
-                                        {
-                                            self.playlist_modal = PlaylistModal::None;
-                                            self.add_pl_query.clear();
-                                        }
-                                    });
-                                });
+                                if glisse_icon_text_button(
+                                    ui,
+                                    "add_pl_new_btn",
+                                    IconKind::AddPlaylist,
+                                    "Playlist Baru",
+                                    Vec2::new(ui.available_width(), 38.0),
+                                    GlisseVariant::Filled(STATUS_JADE),
+                                )
+                                .clicked()
+                                {
+                                    self.new_pl_name.clear();
+                                    self.new_pl_desc.clear();
+                                    self.new_pl_cover_path = None;
+                                    self.new_pl_seed_tracks = vec![track.clone()];
+                                    self.add_pl_query.clear();
+                                    self.playlist_modal = PlaylistModal::Create;
+                                }
                             }
                         }
                         PlaylistModal::Status {

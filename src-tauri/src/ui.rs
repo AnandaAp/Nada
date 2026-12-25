@@ -7646,7 +7646,8 @@ impl NadaApp {
                                 .inner_margin(Margin::symmetric(10, 8))
                                 .show(ui, |ui| {
                                     ui.set_width((ui.available_width()).max(160.0));
-                                    ui.horizontal_centered(|ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.set_height(36.0);
                                         ui.spacing_mut().item_spacing.x = 10.0;
                                         let (cov_r, _) =
                                             ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
@@ -7792,7 +7793,8 @@ impl NadaApp {
                                         .inner_margin(Margin::symmetric(10, 6))
                                         .show(ui, |ui| {
                                             ui.set_width((ui.available_width()).max(140.0));
-                                            ui.horizontal_centered(|ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.set_height(22.0);
                                                 let (ir, _) = ui.allocate_exact_size(
                                                     Vec2::splat(14.0),
                                                     Sense::hover(),

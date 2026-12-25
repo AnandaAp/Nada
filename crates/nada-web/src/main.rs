@@ -19,6 +19,11 @@ mod storage;
 enum ActiveView {
     Home,
     Search,
+    Library,
+    LikedTracks,
+    Playlist { id: String },
+    Queue,
+    Settings,
     Collection { title: String },
     Album { title: String },
     Artist { title: String },
@@ -168,6 +173,13 @@ fn App() -> impl IntoView {
     let (duration, set_duration) = signal(0.0_f64);
     let (volume, set_volume) = signal(initial_prefs.volume);
     let (pre_mute_volume, set_pre_mute_volume) = signal(initial_prefs.volume.max(0.2));
+    let (liked_tracks, set_liked_tracks) = signal(initial_prefs.liked_tracks.clone());
+    let (playlists, set_playlists) = signal(initial_prefs.playlists.clone());
+    let (recent_searches, set_recent_searches) = signal(initial_prefs.recent_searches.clone());
+    let (new_pl_name, set_new_pl_name) = signal(String::new());
+    let (playlist_modal_track, set_playlist_modal_track) = signal(Option::<Track>::None);
+    let (dragging_idx, set_dragging_idx) = signal(Option::<usize>::None);
+    let (drop_over_idx, set_drop_over_idx) = signal(Option::<usize>::None);
 
     let audio_ref = NodeRef::<html::Audio>::new();
     let video_ref = NodeRef::<html::Video>::new();
@@ -203,6 +215,9 @@ fn App() -> impl IntoView {
             queue: qs.queue,
             original_queue: qs.original_queue,
             queue_index: qs.queue_index,
+            liked_tracks: liked_tracks.get(),
+            playlists: playlists.get(),
+            recent_searches: recent_searches.get(),
         };
         storage::save_prefs(&prefs);
     });
@@ -509,9 +524,15 @@ fn App() -> impl IntoView {
 
     let run_search = move || {
         let q = search_query.get_untracked();
-        if q.trim().is_empty() {
+        let q_trim = q.trim().to_string();
+        if q_trim.is_empty() {
             return;
         }
+        set_recent_searches.update(|list| {
+            list.retain(|x| !x.eq_ignore_ascii_case(&q_trim));
+            list.insert(0, q_trim.clone());
+            list.truncate(6);
+        });
         let tab = search_tab.get_untracked();
         let tok = auth_token.get_untracked();
         set_view.set(ActiveView::Search);
@@ -721,6 +742,39 @@ fn App() -> impl IntoView {
                 </div>
             </Show>
 
+            <nav class="nada-nav" aria-label="Navigasi utama">
+                <button
+                    class=move || if matches!(view.get(), ActiveView::Home) { "nada-nav-btn is-active" } else { "nada-nav-btn" }
+                    on:click=move |_| set_view.set(ActiveView::Home)
+                >
+                    {icons::icon_home()}<span>"Beranda"</span>
+                </button>
+                <button
+                    class=move || if matches!(view.get(), ActiveView::Search) { "nada-nav-btn is-active" } else { "nada-nav-btn" }
+                    on:click=move |_| set_view.set(ActiveView::Search)
+                >
+                    {icons::icon_search()}<span>"Cari"</span>
+                </button>
+                <button
+                    class=move || if matches!(view.get(), ActiveView::Library | ActiveView::LikedTracks | ActiveView::Playlist { .. }) { "nada-nav-btn is-active" } else { "nada-nav-btn" }
+                    on:click=move |_| set_view.set(ActiveView::Library)
+                >
+                    {icons::icon_library()}<span>"Pustaka"</span>
+                </button>
+                <button
+                    class=move || if matches!(view.get(), ActiveView::Queue) { "nada-nav-btn is-active" } else { "nada-nav-btn" }
+                    on:click=move |_| set_view.set(ActiveView::Queue)
+                >
+                    {icons::icon_queue()}<span>"Antrean"</span>
+                </button>
+                <button
+                    class=move || if matches!(view.get(), ActiveView::Settings) { "nada-nav-btn is-active" } else { "nada-nav-btn" }
+                    on:click=move |_| set_view.set(ActiveView::Settings)
+                >
+                    {icons::icon_settings()}<span>"Pengaturan"</span>
+                </button>
+            </nav>
+
             <Show when=move || error_msg.get().is_some()>
                 <div class="status-banner" role="alert">
                     <div class="status-banner-main">
@@ -899,6 +953,31 @@ fn App() -> impl IntoView {
                                 </button>
                             </div>
                             <Show when=move || is_search>
+                                <Show when=move || !recent_searches.get().is_empty()>
+                                    <div class="recent-chips">
+                                        <span class="recent-label">"Terakhir:"</span>
+                                        {move || recent_searches.get().into_iter().map(|term| {
+                                            let t_click = term.clone();
+                                            view! {
+                                                <button
+                                                    class="chip-btn"
+                                                    on:click=move |_| {
+                                                        set_search_query.set(t_click.clone());
+                                                        run_search();
+                                                    }
+                                                >
+                                                    {term}
+                                                </button>
+                                            }
+                                        }).collect_view()}
+                                        <button
+                                            class="chip-btn"
+                                            on:click=move |_| set_recent_searches.set(Vec::new())
+                                        >
+                                            "Hapus"
+                                        </button>
+                                    </div>
+                                </Show>
                                 <div class="tabs">
                                     <button
                                         class=move || if search_tab.get() == SearchTab::Tracks { "btn btn-active" } else { "btn" }
@@ -988,25 +1067,75 @@ fn App() -> impl IntoView {
                                 } else {
                                     let all = results.get();
                                     let cur_id = queue_state.get().current_track().map(|t| t.id.clone());
+                                    let liked_list = liked_tracks.get();
                                     view! {
                                         <div class="track-list">
                                             {all.iter().enumerate().map(|(idx, track)| {
                                                 let cover = api::cover_proxy_url(track.cover.as_deref());
                                                 let all_clone = all.clone();
                                                 let active = cur_id.as_deref() == Some(track.id.as_str());
+                                                let is_liked = liked_list.iter().any(|l| l.id == track.id);
                                                 let dur_str = track.duration.map(|d| format_duration(d as f64)).unwrap_or_default();
+                                                let t_like = track.clone();
+                                                let t_queue = track.clone();
+                                                let t_pl = track.clone();
                                                 view! {
-                                                    <button
-                                                        class=if active { "track-row playing" } else { "track-row" }
-                                                        on:click=move |_| start_track_at(all_clone.clone(), idx)
-                                                    >
-                                                        <img class="track-thumb" src=cover loading="lazy" alt=track.name.clone() />
-                                                        <div class="track-meta">
-                                                            <div class="card-name">{track.name.clone()}</div>
-                                                            <div class="card-artist">{track.artist.clone()}</div>
+                                                    <div class="track-row-wrap">
+                                                        <button
+                                                            class=if active { "track-row playing" } else { "track-row" }
+                                                            on:click=move |_| start_track_at(all_clone.clone(), idx)
+                                                        >
+                                                            <img class="track-thumb" src=cover loading="lazy" alt=track.name.clone() />
+                                                            <div class="track-meta">
+                                                                <div class="card-name">{track.name.clone()}</div>
+                                                                <div class="card-artist">{track.artist.clone()}</div>
+                                                            </div>
+                                                            <span class="track-dur">{dur_str}</span>
+                                                        </button>
+                                                        <div class="track-actions">
+                                                            <button
+                                                                class=if is_liked { "icon-chip is-liked" } else { "icon-chip" }
+                                                                title=if is_liked { "Hapus suka" } else { "Suka lagu" }
+                                                                on:click=move |_| {
+                                                                    let mut now_liked = false;
+                                                                    set_liked_tracks.update(|list| {
+                                                                        if let Some(pos) = list.iter().position(|x| x.id == t_like.id) {
+                                                                            list.remove(pos);
+                                                                        } else {
+                                                                            list.insert(0, t_like.clone());
+                                                                            now_liked = true;
+                                                                        }
+                                                                    });
+                                                                    show_toast(if now_liked { "Ditambahkan ke Lagu Disukai" } else { "Dihapus dari Lagu Disukai" });
+                                                                }
+                                                            >
+                                                                {icons::icon_heart(is_liked)}
+                                                            </button>
+                                                            <button
+                                                                class="icon-chip"
+                                                                title="Tambahkan ke antrean"
+                                                                on:click=move |_| {
+                                                                    let name = t_queue.name.clone();
+                                                                    set_queue_state.update(|qs| {
+                                                                        qs.queue.push(t_queue.clone());
+                                                                        if qs.queue_index.is_none() {
+                                                                            qs.queue_index = Some(0);
+                                                                        }
+                                                                    });
+                                                                    show_toast(&format!("Ditambahkan ke antrean: {name}"));
+                                                                }
+                                                            >
+                                                                {icons::icon_add_queue()}
+                                                            </button>
+                                                            <button
+                                                                class="icon-chip"
+                                                                title="Tambahkan ke playlist"
+                                                                on:click=move |_| set_playlist_modal_track.set(Some(t_pl.clone()))
+                                                            >
+                                                                {icons::icon_add_playlist()}
+                                                            </button>
                                                         </div>
-                                                        <span class="track-dur">{dur_str}</span>
-                                                    </button>
+                                                    </div>
                                                 }
                                             }).collect_view()}
                                         </div>
@@ -1213,7 +1342,436 @@ fn App() -> impl IntoView {
                         </div>
                     }.into_any()
                 }
+                ActiveView::Library => {
+                    view! {
+                        <div>
+                            <div class="shelf-header">
+                                <h2 class="shelf-title">"Pustaka Lokal"</h2>
+                            </div>
+                            <div class="settings-group">
+                                <div class="settings-group-label">"BUAT PLAYLIST BARU"</div>
+                                <form
+                                    style="display:flex;gap:8px;"
+                                    on:submit=move |ev: ev::SubmitEvent| {
+                                        ev.prevent_default();
+                                        let name = new_pl_name.get_untracked().trim().to_string();
+                                        if name.is_empty() { return; }
+                                        let id = format!("pl_{}", js_sys::Date::now() as u64);
+                                        set_playlists.update(|pls| pls.insert(0, storage::WebPlaylist { id, name: name.clone(), tracks: Vec::new() }));
+                                        set_new_pl_name.set(String::new());
+                                        show_toast(&format!("Playlist dibuat: {name}"));
+                                    }
+                                >
+                                    <input
+                                        class="search-input"
+                                        placeholder="Nama playlist…"
+                                        prop:value=move || new_pl_name.get()
+                                        on:input=move |e| set_new_pl_name.set(event_target_value(&e))
+                                    />
+                                    <button class="btn btn-accent" type="submit">
+                                        {icons::icon_plus()}<span>"Buat"</span>
+                                    </button>
+                                </form>
+                            </div>
+                            <div class="lib-grid">
+                                <button class="lib-card" on:click=move |_| set_view.set(ActiveView::LikedTracks)>
+                                    <span style="color:var(--glass-terracotta);">{icons::icon_heart(true)}</span>
+                                    <strong>"Lagu Disukai"</strong>
+                                    <span class="settings-row-sub">{move || format!("{} lagu", liked_tracks.get().len())}</span>
+                                </button>
+                                {move || playlists.get().into_iter().map(|pl| {
+                                    let pid = pl.id.clone();
+                                    let cnt = pl.tracks.len();
+                                    view! {
+                                        <button class="lib-card" on:click=move |_| set_view.set(ActiveView::Playlist { id: pid.clone() })>
+                                            <span style="color:var(--accent-gold);">{icons::icon_library()}</span>
+                                            <strong>{pl.name}</strong>
+                                            <span class="settings-row-sub">{format!("{cnt} lagu")}</span>
+                                        </button>
+                                    }
+                                }).collect_view()}
+                            </div>
+                        </div>
+                    }.into_any()
+                }
+                ActiveView::LikedTracks => {
+                    let tracks = liked_tracks.get();
+                    view! {
+                        <div>
+                            <div class="shelf-header">
+                                <h2 class="shelf-title">"Lagu Disukai"</h2>
+                                <button class="btn" on:click=move |_| set_view.set(ActiveView::Library)>"Kembali"</button>
+                            </div>
+                            {if tracks.is_empty() {
+                                view! { <div class="queue-empty">"Belum ada lagu yang disukai."</div> }.into_any()
+                            } else {
+                                view! {
+                                    <div class="track-list">
+                                        {tracks.iter().enumerate().map(|(idx, t)| {
+                                            let list_clone = tracks.clone();
+                                            let cover = api::cover_proxy_url(t.cover.as_deref());
+                                            let tid = t.id.clone();
+                                            let dur_str = t.duration.map(|d| format_duration(d as f64)).unwrap_or_default();
+                                            view! {
+                                                <div class="track-row-wrap">
+                                                    <button class="track-row" on:click=move |_| start_track_at(list_clone.clone(), idx)>
+                                                        <img class="track-thumb" src=cover loading="lazy" alt=t.name.clone() />
+                                                        <div class="track-meta">
+                                                            <div class="card-name">{t.name.clone()}</div>
+                                                            <div class="card-artist">{t.artist.clone()}</div>
+                                                        </div>
+                                                        <span class="track-dur">{dur_str}</span>
+                                                    </button>
+                                                    <button class="icon-chip is-liked" title="Hapus" on:click=move |_| {
+                                                        set_liked_tracks.update(|l| l.retain(|x| x.id != tid));
+                                                    }>
+                                                        {icons::icon_trash()}
+                                                    </button>
+                                                </div>
+                                            }
+                                        }).collect_view()}
+                                    </div>
+                                }.into_any()
+                            }}
+                        </div>
+                    }.into_any()
+                }
+                ActiveView::Playlist { id } => {
+                    let pl_opt = playlists.get().into_iter().find(|p| p.id == id);
+                    match pl_opt {
+                        None => view! {
+                            <div>
+                                <p class="queue-empty">"Playlist tidak ditemukan."</p>
+                                <button class="btn" on:click=move |_| set_view.set(ActiveView::Library)>"Pustaka"</button>
+                            </div>
+                        }.into_any(),
+                        Some(pl) => {
+                            let pl_id_del = pl.id.clone();
+                            let pl_id_rm = pl.id.clone();
+                            let tracks = pl.tracks.clone();
+                            let all_play = tracks.clone();
+                            view! {
+                                <div>
+                                    <div class="shelf-header">
+                                        <h2 class="shelf-title">{pl.name}</h2>
+                                        <div style="display:flex;gap:8px;">
+                                            <button class="btn btn-accent" disabled=tracks.is_empty() on:click=move |_| {
+                                                if !all_play.is_empty() { start_track_at(all_play.clone(), 0); }
+                                            }>
+                                                {icons::icon_play()}<span>"Putar"</span>
+                                            </button>
+                                            <button class="btn" on:click=move |_| {
+                                                set_playlists.update(|pls| pls.retain(|p| p.id != pl_id_del));
+                                                set_view.set(ActiveView::Library);
+                                                show_toast("Playlist dihapus");
+                                            }>
+                                                {icons::icon_trash()}
+                                            </button>
+                                            <button class="btn" on:click=move |_| set_view.set(ActiveView::Library)>"Kembali"</button>
+                                        </div>
+                                    </div>
+                                    {if tracks.is_empty() {
+                                        view! { <div class="queue-empty">"Playlist ini masih kosong. Tambahkan lagu dari menu Cari."</div> }.into_any()
+                                    } else {
+                                        view! {
+                                            <div class="track-list">
+                                                {tracks.iter().enumerate().map(|(idx, t)| {
+                                                    let list_clone = tracks.clone();
+                                                    let cover = api::cover_proxy_url(t.cover.as_deref());
+                                                    let tid = t.id.clone();
+                                                    let pid_rm = pl_id_rm.clone();
+                                                    let dur_str = t.duration.map(|d| format_duration(d as f64)).unwrap_or_default();
+                                                    view! {
+                                                        <div class="track-row-wrap">
+                                                            <button class="track-row" on:click=move |_| start_track_at(list_clone.clone(), idx)>
+                                                                <img class="track-thumb" src=cover loading="lazy" alt=t.name.clone() />
+                                                                <div class="track-meta">
+                                                                    <div class="card-name">{t.name.clone()}</div>
+                                                                    <div class="card-artist">{t.artist.clone()}</div>
+                                                                </div>
+                                                                <span class="track-dur">{dur_str}</span>
+                                                            </button>
+                                                            <button class="icon-chip" title="Hapus dari playlist" on:click=move |_| {
+                                                                set_playlists.update(|pls| {
+                                                                    if let Some(p) = pls.iter_mut().find(|p| p.id == pid_rm) {
+                                                                        p.tracks.retain(|x| x.id != tid);
+                                                                    }
+                                                                });
+                                                            }>
+                                                                {icons::icon_trash()}
+                                                            </button>
+                                                        </div>
+                                                    }
+                                                }).collect_view()}
+                                            </div>
+                                        }.into_any()
+                                    }}
+                                </div>
+                            }.into_any()
+                        }
+                    }
+                }
+                ActiveView::Queue => {
+                    view! {
+                        <div>
+                            <div class="shelf-header">
+                                <div>
+                                    <h2 class="shelf-title">"Antrean"</h2>
+                                    <div class="queue-count">{move || format!("{} lagu · seret untuk mengatur urutan", queue_state.get().queue.len())}</div>
+                                </div>
+                                <div style="display:flex;gap:8px;">
+                                    <button class="btn" on:click=move |_| {
+                                        set_queue_state.update(|qs| {
+                                            qs.queue.clear();
+                                            qs.original_queue.clear();
+                                            qs.queue_index = None;
+                                        });
+                                        show_toast("Antrean dibersihkan");
+                                    }>
+                                        "Bersihkan"
+                                    </button>
+                                </div>
+                            </div>
+                            {move || {
+                                let qs = queue_state.get();
+                                if qs.queue.is_empty() {
+                                    view! { <div class="queue-empty">"Antrean masih kosong."</div> }.into_any()
+                                } else {
+                                    view! {
+                                        <div class="queue-page-list">
+                                            {qs.queue.into_iter().enumerate().map(|(idx, t)| {
+                                                let active = qs.queue_index == Some(idx);
+                                                let cover = api::cover_proxy_url(t.cover.as_deref());
+                                                let dur_str = t.duration.map(|d| format_duration(d as f64)).unwrap_or_default();
+                                                view! {
+                                                    <div
+                                                        draggable="true"
+                                                        class=move || {
+                                                            let mut c = String::from("queue-page-row");
+                                                            if active { c.push_str(" playing"); }
+                                                            if dragging_idx.get() == Some(idx) { c.push_str(" is-dragging"); }
+                                                            if drop_over_idx.get() == Some(idx) && dragging_idx.get() != Some(idx) { c.push_str(" is-drop-target"); }
+                                                            c
+                                                        }
+                                                        on:dragstart=move |_| set_dragging_idx.set(Some(idx))
+                                                        on:dragend=move |_| {
+                                                            set_dragging_idx.set(None);
+                                                            set_drop_over_idx.set(None);
+                                                        }
+                                                        on:dragover=move |ev: ev::DragEvent| {
+                                                            ev.prevent_default();
+                                                            set_drop_over_idx.set(Some(idx));
+                                                        }
+                                                        on:drop=move |ev: ev::DragEvent| {
+                                                            ev.prevent_default();
+                                                            if let Some(from) = dragging_idx.get_untracked() {
+                                                                if from != idx {
+                                                                    set_queue_state.update(|q| {
+                                                                        if from < q.queue.len() && idx < q.queue.len() {
+                                                                            let cur_id = q.queue_index.and_then(|i| q.queue.get(i)).map(|x| x.id.clone());
+                                                                            let moved = q.queue.remove(from);
+                                                                            q.queue.insert(idx, moved);
+                                                                            if let Some(cid) = cur_id {
+                                                                                q.queue_index = q.queue.iter().position(|x| x.id == cid);
+                                                                            }
+                                                                        }
+                                                                    });
+                                                                }
+                                                            }
+                                                            set_dragging_idx.set(None);
+                                                            set_drop_over_idx.set(None);
+                                                        }
+                                                    >
+                                                        <span class="queue-grip">{icons::icon_grip()}</span>
+                                                        <span class="queue-num">{format!("{:02}", idx + 1)}</span>
+                                                        <button class="queue-row-main" on:click=move |_| play_index(idx)>
+                                                            <img class="queue-thumb" src=cover loading="lazy" alt=t.name.clone() />
+                                                            <div class="track-meta">
+                                                                <div class="queue-item-title">{t.name}</div>
+                                                                <div class="queue-item-artist">{t.artist}</div>
+                                                            </div>
+                                                        </button>
+                                                        <span class="track-dur">{dur_str}</span>
+                                                        <button class="icon-chip" title="Hapus" on:click=move |_| {
+                                                            set_queue_state.update(|q| {
+                                                                if idx < q.queue.len() {
+                                                                    q.queue.remove(idx);
+                                                                    if q.queue.is_empty() {
+                                                                        q.queue_index = None;
+                                                                    } else if let Some(ci) = q.queue_index {
+                                                                        if ci == idx { q.queue_index = Some(ci.min(q.queue.len() - 1)); }
+                                                                        else if ci > idx { q.queue_index = Some(ci - 1); }
+                                                                    }
+                                                                }
+                                                            });
+                                                        }>
+                                                            {icons::icon_trash()}
+                                                        </button>
+                                                    </div>
+                                                }
+                                            }).collect_view()}
+                                        </div>
+                                    }.into_any()
+                                }
+                            }}
+                        </div>
+                    }.into_any()
+                }
+                ActiveView::Settings => {
+                    view! {
+                        <div>
+                            <div class="shelf-header">
+                                <h2 class="shelf-title">"Pengaturan"</h2>
+                            </div>
+                            <div class="settings-group">
+                                <div class="settings-group-label">"AUDIO & PEMUTARAN"</div>
+                                <div>
+                                    <div class="settings-row-title">"Kualitas Video Bawaan"</div>
+                                    <div class="settings-row-sub">"Resolusi stream video untuk pemutaran web (otomatis atau tetap)."</div>
+                                    <div class="seg-pills">
+                                        {[
+                                            (VideoQualityPref::Auto, "Auto"),
+                                            (VideoQualityPref::P1080, "1080p"),
+                                            (VideoQualityPref::P720, "720p"),
+                                            (VideoQualityPref::P480, "480p"),
+                                            (VideoQualityPref::P360, "360p"),
+                                        ].into_iter().map(|(q, lbl)| {
+                                            view! {
+                                                <button
+                                                    class=move || if video_quality.get() == q { "seg-pill is-active" } else { "seg-pill" }
+                                                    on:click=move |_| {
+                                                        set_video_quality.set(q);
+                                                        show_toast(&format!("Kualitas video: {lbl}"));
+                                                    }
+                                                >
+                                                    {lbl}
+                                                </button>
+                                            }
+                                        }).collect_view()}
+                                    </div>
+                                </div>
+                                <div class="settings-row" style="margin-top:10px;">
+                                    <div>
+                                        <div class="settings-row-title">"Putar otomatis (Autoplay)"</div>
+                                        <div class="settings-row-sub">"Lanjutkan ke rekomendasi radio saat antrean habis."</div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        class=move || if queue_state.get().autoplay { "toggle-switch is-on" } else { "toggle-switch" }
+                                        on:click=move |_| {
+                                            set_queue_state.update(|q| q.autoplay = !q.autoplay);
+                                        }
+                                    >
+                                        <span class="toggle-knob"></span>
+                                    </button>
+                                </div>
+                                <div class="settings-row">
+                                    <div>
+                                        <div class="settings-row-title">"Mode Video"</div>
+                                        <div class="settings-row-sub">"Tampilkan panggung video saat tersedia."</div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        class=move || if want_video.get() { "toggle-switch is-on" } else { "toggle-switch" }
+                                        on:click=move |_| set_want_video.update(|v| *v = !*v)
+                                    >
+                                        <span class="toggle-knob"></span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="settings-group">
+                                <div class="settings-group-label">"AUTENTIKASI SERVER"</div>
+                                <div class="settings-row">
+                                    <input
+                                        class="search-input"
+                                        type="password"
+                                        placeholder="NADA_AUTH_TOKEN (opsional)"
+                                        prop:value=move || auth_token.get()
+                                        on:input=move |e| set_auth_token.set(event_target_value(&e))
+                                    />
+                                    <button class="btn btn-accent" on:click=move |_| {
+                                        api::save_auth_token(&auth_token.get_untracked());
+                                        show_toast("Token tersimpan");
+                                    }>
+                                        "Simpan"
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="settings-group">
+                                <div class="settings-group-label">"TENTANG"</div>
+                                <div class="settings-row-title">"Nada Web-UI v0.4.0-beta01"</div>
+                                <div class="settings-row-sub">"100% Rust WASM (Leptos) · iLaras v2.0 + Glisse Liquid Glass"</div>
+                            </div>
+                        </div>
+                    }.into_any()
+                }
             }}
+
+            <Show when=move || playlist_modal_track.get().is_some()>
+                <div class="modal-backdrop" on:click=move |_| set_playlist_modal_track.set(None)>
+                    <div class="modal-card" on:click=|ev: ev::MouseEvent| ev.stop_propagation()>
+                        <div class="modal-title">"Tambahkan ke Playlist"</div>
+                        <div class="modal-sub">{move || playlist_modal_track.get().map(|t| t.name).unwrap_or_default()}</div>
+                        <div class="modal-list">
+                            {move || {
+                                let pls = playlists.get();
+                                if pls.is_empty() {
+                                    view! { <div class="queue-empty">"Belum ada playlist. Buat baru di bawah."</div> }.into_any()
+                                } else {
+                                    pls.into_iter().map(|pl| {
+                                        let pid = pl.id.clone();
+                                        let pname = pl.name.clone();
+                                        view! {
+                                            <button class="btn" style="justify-content:space-between;" on:click=move |_| {
+                                                if let Some(t) = playlist_modal_track.get_untracked() {
+                                                    set_playlists.update(|list| {
+                                                        if let Some(p) = list.iter_mut().find(|p| p.id == pid) {
+                                                            if !p.tracks.iter().any(|x| x.id == t.id) {
+                                                                p.tracks.push(t);
+                                                            }
+                                                        }
+                                                    });
+                                                    show_toast(&format!("Ditambahkan ke {pname}"));
+                                                }
+                                                set_playlist_modal_track.set(None);
+                                            }>
+                                                <span>{pl.name}</span>
+                                                <span class="settings-row-sub">{format!("{} lagu", pl.tracks.len())}</span>
+                                            </button>
+                                        }
+                                    }).collect_view().into_any()
+                                }
+                            }}
+                        </div>
+                        <form
+                            style="display:flex;gap:8px;margin-bottom:10px;"
+                            on:submit=move |ev: ev::SubmitEvent| {
+                                ev.prevent_default();
+                                let name = new_pl_name.get_untracked().trim().to_string();
+                                if name.is_empty() { return; }
+                                if let Some(t) = playlist_modal_track.get_untracked() {
+                                    let id = format!("pl_{}", js_sys::Date::now() as u64);
+                                    set_playlists.update(|pls| pls.insert(0, storage::WebPlaylist { id, name: name.clone(), tracks: vec![t] }));
+                                    set_new_pl_name.set(String::new());
+                                    set_playlist_modal_track.set(None);
+                                    show_toast(&format!("Playlist dibuat: {name}"));
+                                }
+                            }
+                        >
+                            <input
+                                class="search-input"
+                                placeholder="Playlist baru…"
+                                prop:value=move || new_pl_name.get()
+                                on:input=move |e| set_new_pl_name.set(event_target_value(&e))
+                            />
+                            <button class="btn btn-accent" type="submit">{icons::icon_plus()}</button>
+                        </form>
+                        <button class="btn" style="width:100%;" on:click=move |_| set_playlist_modal_track.set(None)>"Tutup"</button>
+                    </div>
+                </div>
+            </Show>
 
             <Show when=move || queue_open.get()>
                 <div class="queue-backdrop" on:click=move |_| set_queue_open.set(false)></div>

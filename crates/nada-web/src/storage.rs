@@ -3,6 +3,13 @@ use serde::{Deserialize, Serialize};
 
 const PREFS_KEY: &str = "nada_web_prefs_v1";
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct WebPlaylist {
+    pub id: String,
+    pub name: String,
+    pub tracks: Vec<Track>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct WebPrefs {
@@ -15,6 +22,9 @@ pub struct WebPrefs {
     pub queue: Vec<Track>,
     pub original_queue: Vec<Track>,
     pub queue_index: Option<usize>,
+    pub liked_tracks: Vec<Track>,
+    pub playlists: Vec<WebPlaylist>,
+    pub recent_searches: Vec<String>,
 }
 
 impl Default for WebPrefs {
@@ -29,6 +39,9 @@ impl Default for WebPrefs {
             queue: Vec::new(),
             original_queue: Vec::new(),
             queue_index: None,
+            liked_tracks: Vec::new(),
+            playlists: Vec::new(),
+            recent_searches: Vec::new(),
         }
     }
 }

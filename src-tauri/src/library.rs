@@ -138,6 +138,15 @@ impl LocalLibrary {
             false
         }
     }
+
+    pub fn remove_track_by_id(&mut self, pl_id: &str, track_id: &str) -> bool {
+        let Some(pl) = self.playlists.iter_mut().find(|p| p.id == pl_id) else {
+            return false;
+        };
+        let before = pl.tracks.len();
+        pl.tracks.retain(|t| t.id != track_id);
+        pl.tracks.len() < before
+    }
 }
 
 fn make_playlist_id(seq: usize) -> String {

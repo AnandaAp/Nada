@@ -8726,6 +8726,8 @@ impl NadaApp {
             if let Some(top) = self.results.first().cloned() {
                 self.request_cover(&top.cover, ctx);
                 let mut play_top = false;
+                let mut top_enqueue = false;
+                let mut top_add_pl = false;
                 Frame::new()
                     .fill(SURFACE_PANEL)
                     .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(245, 158, 11, 55)))
@@ -8749,6 +8751,7 @@ impl NadaApp {
                             }
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.set_max_width((ui.available_width() - 180.0).max(90.0));
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new(&top.name).strong().size(14.5).color(TEXT_MAIN),
@@ -8766,6 +8769,7 @@ impl NadaApp {
                                 );
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
                                 if glisse_icon_text_button(
                                     ui,
                                     "search_top_play_btn",
@@ -8778,12 +8782,42 @@ impl NadaApp {
                                 {
                                     play_top = true;
                                 }
+                                if glisse_icon_button(
+                                    ui,
+                                    "search_top_add_pl_btn",
+                                    IconKind::AddPlaylist,
+                                    Vec2::splat(30.0),
+                                    GlisseVariant::Glass,
+                                )
+                                .on_hover_text("Tambahkan ke playlist")
+                                .clicked()
+                                {
+                                    top_add_pl = true;
+                                }
+                                if glisse_icon_button(
+                                    ui,
+                                    "search_top_add_queue_btn",
+                                    IconKind::AddQueue,
+                                    Vec2::splat(30.0),
+                                    GlisseVariant::Glass,
+                                )
+                                .on_hover_text("Tambahkan ke antrean")
+                                .clicked()
+                                {
+                                    top_enqueue = true;
+                                }
                             });
                         });
                     });
                 if play_top {
                     let list = self.results.clone();
                     self.play_single_from_list(list, 0, self.search_tab == SearchTab::Videos, ctx);
+                }
+                if top_enqueue {
+                    self.enqueue_track(top.clone(), false, ctx);
+                }
+                if top_add_pl {
+                    self.playlist_modal = PlaylistModal::AddTrack { track: top.clone() };
                 }
                 ui.add_space(10.0);
             }
@@ -10685,9 +10719,46 @@ impl NadaApp {
                 TEXT_DIMMED,
             );
 
+            // Quick-action buttons: Tambahkan ke antrean & Tambahkan ke playlist
+            let mut action_clicked = false;
+            let actions_rect = Rect::from_min_max(
+                Pos2::new(rect.right() - 114.0, rect.top() + 12.0),
+                Pos2::new(rect.right() - 54.0, rect.bottom() - 12.0),
+            );
+            let mut act_ui = ui.new_child(egui::UiBuilder::new().max_rect(actions_rect));
+            act_ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if glisse_icon_button(
+                    ui,
+                    ("tl_add_q", idx),
+                    IconKind::AddQueue,
+                    Vec2::splat(26.0),
+                    GlisseVariant::Ghost,
+                )
+                .on_hover_text("Tambahkan ke antrean")
+                .clicked()
+                {
+                    ctx_action = Some(TrackListAction::AddToQueue(idx));
+                    action_clicked = true;
+                }
+                if glisse_icon_button(
+                    ui,
+                    ("tl_add_pl", idx),
+                    IconKind::AddPlaylist,
+                    Vec2::splat(26.0),
+                    GlisseVariant::Ghost,
+                )
+                .on_hover_text("Tambahkan ke playlist")
+                .clicked()
+                {
+                    ctx_action = Some(TrackListAction::AddToPlaylist(idx));
+                    action_clicked = true;
+                }
+            });
+
             let text_rect = Rect::from_min_max(
                 Pos2::new(cov_rect.right() + 10.0, rect.top() + 9.0),
-                Pos2::new(rect.right() - 52.0, rect.bottom() - 7.0),
+                Pos2::new(rect.right() - 122.0, rect.bottom() - 7.0),
             );
             let mut text_ui = ui.new_child(
                 egui::UiBuilder::new()
@@ -10705,7 +10776,7 @@ impl NadaApp {
                     .truncate(),
             );
 
-            if resp.clicked() {
+            if resp.clicked() && !action_clicked {
                 clicked_idx = Some(idx);
             }
             let liked_now = self.library.is_liked(&track.id);

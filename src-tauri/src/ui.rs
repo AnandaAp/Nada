@@ -1666,6 +1666,7 @@ pub struct NadaApp {
     swipe_drag_key: Option<String>,
     swipe_drag_dx: f32,
     swipe_menu_key: Option<String>,
+    swipe_offsets: HashMap<String, f32>,
     // Equalizer 5-band & Offline manager (Batch 5)
     eq: EqSettings,
     offline_dir: PathBuf,
@@ -2017,6 +2018,7 @@ impl NadaApp {
             swipe_drag_key: None,
             swipe_drag_dx: 0.0,
             swipe_menu_key: None,
+            swipe_offsets: HashMap::new(),
             eq: prefs.eq,
             offline_dir: offline_path,
             offline_index,
@@ -8727,13 +8729,26 @@ impl NadaApp {
                                     0.0
                                 };
                                 let swipe_x = if is_swiping_this {
+                                    self.swipe_offsets.insert(swipe_key.clone(), target_swipe_x);
                                     target_swipe_x
                                 } else {
-                                    ctx.animate_value_with_time(
-                                        ui.make_persistent_id(("qv_swipe_x", *q_idx)),
-                                        target_swipe_x,
-                                        0.18,
-                                    )
+                                    let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
+                                    let cur = *self.swipe_offsets.get(&swipe_key).unwrap_or(&0.0);
+                                    let diff = target_swipe_x - cur;
+                                    if diff.abs() > 0.35 {
+                                        let alpha = 1.0 - (-18.0 * dt).exp();
+                                        let next = cur + diff * alpha;
+                                        self.swipe_offsets.insert(swipe_key.clone(), next);
+                                        ctx.request_repaint();
+                                        next
+                                    } else {
+                                        if target_swipe_x == 0.0 {
+                                            self.swipe_offsets.remove(&swipe_key);
+                                        } else {
+                                            self.swipe_offsets.insert(swipe_key.clone(), target_swipe_x);
+                                        }
+                                        target_swipe_x
+                                    }
                                 };
 
                                 // Smooth neighbor displacement animation during drag; zero immediately when idle

@@ -7300,6 +7300,7 @@ impl NadaApp {
                                 ui.add_space(6.0);
 
                                 let mut target: Option<String> = None;
+                                let mut covers_to_fetch: Vec<String> = Vec::new();
                                 egui::ScrollArea::vertical()
                                     .id_salt("add_pl_list_scroll")
                                     .max_height(220.0)
@@ -7308,7 +7309,9 @@ impl NadaApp {
                                             let already_in = pl.tracks.iter().any(|t| t.id == track.id);
                                             let pl_cov_url = pl.tracks.iter().find_map(|t| t.cover.clone());
                                             if let Some(u) = &pl_cov_url {
-                                                self.request_cover(&Some(u.clone()), ctx);
+                                                if !self.covers.contains_key(u) && !self.pending_covers.contains(u) {
+                                                    covers_to_fetch.push(u.clone());
+                                                }
                                             }
                                             let pl_cov_tex = pl_cov_url
                                                 .as_ref()
@@ -7334,24 +7337,25 @@ impl NadaApp {
                                             } else {
                                                 Color32::from_rgba_unmultiplied(255, 255, 255, 18)
                                             };
-                                            let p = ui.painter();
-                                            p.rect_filled(r, CornerRadius::same(12), bg);
-                                            p.rect_stroke(
-                                                r,
-                                                CornerRadius::same(12),
-                                                Stroke::new(1.0, stroke_col),
-                                                StrokeKind::Inside,
-                                            );
-                                            // 38×38 rounded playlist cover
                                             let cov_r = Rect::from_min_size(
                                                 Pos2::new(r.left() + 9.0, r.top() + 9.0),
                                                 Vec2::splat(38.0),
                                             );
-                                            if let Some(tid) = pl_cov_tex {
-                                                paint_rounded_image(p, cov_r, tid, 8);
-                                            } else {
-                                                p.rect_filled(cov_r, CornerRadius::same(8), SURFACE_CARD);
-                                                paint_icon(ui, p, cov_r.center(), 14.0, IconKind::Library, ACCENT_GOLD);
+                                            {
+                                                let p = ui.painter();
+                                                p.rect_filled(r, CornerRadius::same(12), bg);
+                                                p.rect_stroke(
+                                                    r,
+                                                    CornerRadius::same(12),
+                                                    Stroke::new(1.0, stroke_col),
+                                                    StrokeKind::Inside,
+                                                );
+                                                if let Some(tid) = pl_cov_tex {
+                                                    paint_rounded_image(p, cov_r, tid, 8);
+                                                } else {
+                                                    p.rect_filled(cov_r, CornerRadius::same(8), SURFACE_CARD);
+                                                    paint_icon(ui, p, cov_r.center(), 14.0, IconKind::Library, ACCENT_GOLD);
+                                                }
                                             }
                                             // Title & count
                                             let tx_rect = Rect::from_min_max(
@@ -7376,6 +7380,7 @@ impl NadaApp {
                                                     .color(TEXT_DIMMED),
                                             );
                                             // Right pill / circular +
+                                            let p = ui.painter();
                                             if already_in {
                                                 let badge_r = Rect::from_center_size(
                                                     Pos2::new(r.right() - 50.0, r.center().y),
@@ -7435,6 +7440,9 @@ impl NadaApp {
                                             ui.add_space(6.0);
                                         }
                                     });
+                                for u in covers_to_fetch {
+                                    self.request_cover(&Some(u), ctx);
+                                }
                                 if let Some(pl_id) = target {
                                     match self.library.add_track_to_playlist(&pl_id, track) {
                                         Ok(true) => {

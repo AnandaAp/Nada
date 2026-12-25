@@ -103,7 +103,7 @@ fn image_fade_alpha(ctx: &egui::Context, tex_id: egui::TextureId) -> f32 {
     let first = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(key, || now));
     let t = ((now - first) / 0.28).clamp(0.0, 1.0) as f32;
     if t < 1.0 {
-        ctx.request_repaint_after(Duration::from_millis(16));
+        ctx.request_repaint();
     }
     1.0 - (1.0 - t).powi(3)
 }
@@ -266,7 +266,7 @@ fn paint_video_skeleton(
         );
     }
 
-    ctx.request_repaint_after(Duration::from_millis(16));
+    ctx.request_repaint();
 }
 
 /// Pack "Segarkan" circular arrow; `rot` (radians) spins the whole glyph for hover/click motion.
@@ -926,7 +926,7 @@ pub fn glisse_icon_button(
                 if let Some(t0) = ui.ctx().data(|d| d.get_temp::<f64>(spin_id)) {
                     let p = ((now - t0) / 0.6).clamp(0.0, 1.0) as f32;
                     if p < 1.0 {
-                        ui.ctx().request_repaint_after(Duration::from_millis(16));
+                        ui.ctx().request_repaint();
                     }
                     spin = (1.0 - (1.0 - p).powi(3)) * std::f32::consts::TAU;
                 }
@@ -3975,7 +3975,7 @@ impl NadaApp {
                         if hud_want_visible { 0.16 } else { 0.24 },
                     );
                     if hud_t > 0.0 && hud_t < 1.0 {
-                        pip_ctx.request_repaint_after(Duration::from_millis(16));
+                        pip_ctx.request_repaint();
                     }
 
                     // Overlay PiP controls in a centered floating pill with Play/Pause at the center
@@ -4282,7 +4282,7 @@ impl NadaApp {
                     if (hud_t > 0.0 && hud_t < 1.0)
                         || (hud_want_visible && is_playing && !pointer_in_hud)
                     {
-                        fs_ctx.request_repaint_after(Duration::from_millis(16));
+                        fs_ctx.request_repaint();
                     }
 
                     if hud_t > 0.01 {
@@ -10915,7 +10915,7 @@ impl NadaApp {
                 let view_ease = 1.0 - (1.0 - view_t).powi(5);
                 let inv = 1.0 - view_ease;
                 if view_t < 1.0 {
-                    ctx.request_repaint_after(Duration::from_millis(16));
+                    ctx.request_repaint();
                 }
                 let slide_x = self.view_anim_dir * inv * 14.0;
                 ui.add_space(self.header_height + inv * 20.0);
@@ -13383,7 +13383,7 @@ impl eframe::App for NadaApp {
                                             let view_ease = 1.0 - (1.0 - view_t).powi(5);
                                             let inv = 1.0 - view_ease;
                                             if view_t < 1.0 {
-                                                ctx.request_repaint_after(Duration::from_millis(16));
+                                                ctx.request_repaint();
                                             }
                                             let slide_x = self.view_anim_dir * inv * 18.0;
                                             ui.add_space(60.0 + inv * 22.0);
@@ -13840,9 +13840,10 @@ impl eframe::App for NadaApp {
                 || hero_anim
                 || back_anim
             {
-                ctx.request_repaint_after(Duration::from_millis(16));
+                // Native monitor VSync cadence (60 / 120 / 144 / 165 / 240 Hz) — zero hardcoded 60fps cap
+                ctx.request_repaint();
             } else if snap.loading {
-                ctx.request_repaint_after(Duration::from_millis(33));
+                ctx.request_repaint();
             } else if snap.playing && !snap.video_active {
                 ctx.request_repaint_after(Duration::from_millis(250));
             } else {

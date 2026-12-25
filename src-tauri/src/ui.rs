@@ -8681,17 +8681,26 @@ impl NadaApp {
 
                                 let is_dragged = drag_active.is_some_and(|d| d.from_idx == *q_idx);
                                 let swipe_key = format!("qv:{}", *q_idx);
-                                let is_swiping_this = self.swipe_drag_key.as_deref() == Some(swipe_key.as_str());
-                                let is_swipe_open = self.swipe_open_key.as_deref() == Some(swipe_key.as_str());
                                 if resp.drag_started_by(PointerButton::Primary) {
                                     let px = ctx.input(|i| i.pointer.press_origin().map(|p| p.x)).unwrap_or(base_r.left());
                                     let delta = resp.drag_delta();
                                     let horizontal = delta.x.abs() > delta.y.abs() * 1.15 && px > base_r.left() + 34.0;
                                     if horizontal {
+                                        if self.swipe_open_key.as_deref() != Some(swipe_key.as_str()) {
+                                            self.swipe_open_key = None;
+                                            self.swipe_menu_key = None;
+                                        }
+                                        let start_x = *self.swipe_offsets.get(&swipe_key).unwrap_or(&0.0);
+                                        let next_dx = start_x + delta.x;
                                         self.swipe_drag_key = Some(swipe_key.clone());
-                                        self.swipe_drag_dx = if is_swipe_open { -148.0 } else { 0.0 };
+                                        self.swipe_drag_dx = if next_dx < -148.0 {
+                                            -148.0 + (next_dx + 148.0) * 0.25
+                                        } else {
+                                            next_dx.min(18.0)
+                                        };
                                     } else {
                                         self.swipe_open_key = None;
+                                        self.swipe_menu_key = None;
                                         let grab = pointer_y
                                             .map(|py| (py - base_r.top()).clamp(0.0, row_h))
                                             .unwrap_or(row_h * 0.5);
@@ -8702,8 +8711,7 @@ impl NadaApp {
                                             grab_offset_y: grab,
                                         });
                                     }
-                                }
-                                if is_swiping_this && resp.dragged() {
+                                } else if self.swipe_drag_key.as_deref() == Some(swipe_key.as_str()) && resp.dragged() {
                                     self.swipe_drag_dx += resp.drag_delta().x;
                                     self.swipe_drag_dx = if self.swipe_drag_dx < -148.0 {
                                         -148.0 + (self.swipe_drag_dx + 148.0) * 0.25
@@ -8712,23 +8720,31 @@ impl NadaApp {
                                     };
                                     ctx.request_repaint();
                                 }
-                                if is_swiping_this && resp.drag_stopped() {
-                                    if self.swipe_drag_dx < -56.0 {
+                                if self.swipe_drag_key.as_deref() == Some(swipe_key.as_str()) && resp.drag_stopped() {
+                                    // Preserve exact release position before clearing drag state so spring settles smoothly from here
+                                    let release_x = self.swipe_drag_dx;
+                                    self.swipe_offsets.insert(swipe_key.clone(), release_x);
+                                    if release_x < -56.0 {
                                         self.swipe_open_key = Some(swipe_key.clone());
                                     } else {
                                         self.swipe_open_key = None;
+                                        self.swipe_menu_key = None;
                                     }
                                     self.swipe_drag_key = None;
                                     self.swipe_drag_dx = 0.0;
+                                    ctx.request_repaint();
                                 }
-                                let target_swipe_x = if is_swiping_this {
+                                // Recompute post-event state so release frame never sees stale is_swiping=true with dx=0.0
+                                let is_swiping_now = self.swipe_drag_key.as_deref() == Some(swipe_key.as_str());
+                                let is_open_now = self.swipe_open_key.as_deref() == Some(swipe_key.as_str());
+                                let target_swipe_x = if is_swiping_now {
                                     self.swipe_drag_dx
-                                } else if is_swipe_open {
+                                } else if is_open_now {
                                     -148.0
                                 } else {
                                     0.0
                                 };
-                                let swipe_x = if is_swiping_this {
+                                let swipe_x = if is_swiping_now {
                                     self.swipe_offsets.insert(swipe_key.clone(), target_swipe_x);
                                     target_swipe_x
                                 } else {
@@ -8736,7 +8752,7 @@ impl NadaApp {
                                     let cur = *self.swipe_offsets.get(&swipe_key).unwrap_or(&0.0);
                                     let diff = target_swipe_x - cur;
                                     if diff.abs() > 0.35 {
-                                        let alpha = 1.0 - (-18.0 * dt).exp();
+                                        let alpha = 1.0 - (-20.0 * dt).exp();
                                         let next = cur + diff * alpha;
                                         self.swipe_offsets.insert(swipe_key.clone(), next);
                                         ctx.request_repaint();
@@ -9046,8 +9062,9 @@ impl NadaApp {
                                 }
 
                                 if resp.clicked() && drag_active.is_none() {
-                                    if is_swipe_open {
+                                    if is_open_now {
                                         self.swipe_open_key = None;
+                                        self.swipe_menu_key = None;
                                     } else {
                                         play_queue_idx = Some(*q_idx);
                                     }

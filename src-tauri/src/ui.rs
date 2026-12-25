@@ -7809,7 +7809,7 @@ impl NadaApp {
                                                     egui::TextEdit::singleline(
                                                         &mut self.add_pl_query,
                                                     )
-                                                    .frame(false)
+                                                    .frame(Frame::NONE)
                                                     .margin(Vec2::ZERO)
                                                     .desired_width(ui.available_width())
                                                     .hint_text("Cari playlist...")

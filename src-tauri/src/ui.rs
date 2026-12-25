@@ -1140,7 +1140,15 @@ enum PlaylistModal {
     None,
     Create,
     AddTrack { track: Track },
-    Status { ok: bool, title: String, body: String },
+    Status {
+        ok: bool,
+        title: String,
+        body: String,
+        playlist_id: Option<String>,
+        playlist_name: Option<String>,
+        track_count: usize,
+        cover_url: Option<String>,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -1629,6 +1637,7 @@ pub struct NadaApp {
     playlist_modal: PlaylistModal,
     new_pl_name: String,
     new_pl_desc: String,
+    new_pl_seed_tracks: Vec<Track>,
     // Equalizer 5-band & Offline manager (Batch 5)
     eq: EqSettings,
     offline_dir: PathBuf,
@@ -1970,6 +1979,7 @@ impl NadaApp {
             playlist_modal: PlaylistModal::None,
             new_pl_name: String::new(),
             new_pl_desc: String::new(),
+            new_pl_seed_tracks: Vec::new(),
             eq: prefs.eq,
             offline_dir: offline_path,
             offline_index,
@@ -6384,103 +6394,312 @@ impl NadaApp {
             return;
         };
         let mut play_idx: Option<usize> = None;
+        let mut play_shuffled = false;
+        let mut enqueue_all = false;
         let mut remove_idx: Option<usize> = None;
         let mut delete_pl = false;
 
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(10.0, 6.0);
-            ui.vertical(|ui| {
-                ui.label(RichText::new("PLAYLIST LOKAL").monospace().size(10.0).color(STATUS_JADE));
-                ui.label(RichText::new(&pl.name).strong().size(19.0).color(TEXT_MAIN));
-                let meta = if pl.description.is_empty() {
-                    format!("{} lagu", pl.tracks.len())
-                } else {
-                    format!("{} · {} lagu", pl.description, pl.tracks.len())
+        let total_secs: u64 = pl
+            .tracks
+            .iter()
+            .filter_map(|t| t.duration.map(|d| d as u64))
+            .sum();
+        let hero_cover_url = pl.tracks.iter().find_map(|t| t.cover.clone());
+        if let Some(u) = &hero_cover_url {
+            self.request_cover(&Some(u.clone()), ctx);
+        }
+        let hero_tex_id = hero_cover_url
+            .as_ref()
+            .and_then(|u| self.covers.get(u))
+            .map(|t| t.id());
+        let cur_track_id = self.current_track().map(|t| t.id.clone());
+
+        // ── Wide Playlist Hero Header (Stitch ExpandedPlaylist.html) ──
+        let hero_w = ui.available_width().max(260.0);
+        let compact_hero = hero_w < 540.0;
+        let hero_bg_idx = ui.painter().add(Shape::Noop);
+        let hero_inner = Frame::new()
+            .fill(SURFACE_PANEL)
+            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20)))
+            .corner_radius(CornerRadius::same(16))
+            .inner_margin(Margin::same(18))
+            .show(ui, |ui| {
+                ui.set_width((hero_w - 36.0).max(200.0));
+                let draw_cover = |ui: &mut Ui, size: f32| {
+                    let (cr, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+                    if let Some(tid) = hero_tex_id {
+                        paint_rounded_image(ui.painter(), cr, tid, 12);
+                    } else {
+                        ui.painter().rect_filled(cr, CornerRadius::same(12), SURFACE_CARD);
+                        paint_icon(ui, ui.painter(), cr.center(), size * 0.32, IconKind::Library, ACCENT_GOLD);
+                    }
+                    ui.painter().rect_stroke(
+                        cr,
+                        CornerRadius::same(12),
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 26)),
+                        StrokeKind::Inside,
+                    );
                 };
-                ui.label(RichText::new(meta).size(11.5).color(TEXT_MUTED));
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if glisse_button(
-                    ui,
-                    "pl_delete_btn",
-                    "Hapus",
-                    Vec2::new(68.0, 30.0),
-                    GlisseVariant::Glass,
-                )
-                .clicked()
-                {
-                    delete_pl = true;
+                let draw_meta = |ui: &mut Ui, play_idx: &mut Option<usize>, play_shuffled: &mut bool, enqueue_all: &mut bool, delete_pl: &mut bool| {
+                    let dur_label = if total_secs >= 3600 {
+                        format!("{} jam {} mnt", total_secs / 3600, (total_secs % 3600) / 60)
+                    } else if total_secs >= 60 {
+                        format!("{} mnt", total_secs / 60)
+                    } else {
+                        String::new()
+                    };
+                    let eyebrow = if dur_label.is_empty() {
+                        format!("PLAYLIST LOKAL · {} LAGU", pl.tracks.len())
+                    } else {
+                        format!("PLAYLIST LOKAL · {} LAGU · {}", pl.tracks.len(), dur_label.to_uppercase())
+                    };
+                    ui.label(RichText::new(eyebrow).monospace().size(10.0).color(ACCENT_GOLD));
+                    ui.add_space(2.0);
+                    ui.label(RichText::new(&pl.name).strong().size(if compact_hero { 20.0 } else { 26.0 }).color(TEXT_MAIN));
+                    if !pl.description.is_empty() {
+                        ui.add_space(2.0);
+                        ui.label(RichText::new(&pl.description).size(12.0).color(TEXT_MUTED));
+                    }
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        Frame::new()
+                            .fill(SURFACE_CARD)
+                            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(Margin::symmetric(8, 2))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Lokal").size(10.5).color(STATUS_JADE));
+                            });
+                        ui.label(
+                            RichText::new(format!("{} lagu tersimpan di perangkat", pl.tracks.len()))
+                                .size(11.0)
+                                .color(TEXT_DIMMED),
+                        );
+                    });
+                    ui.add_space(10.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                        if !pl.tracks.is_empty() {
+                            if glisse_icon_text_button(
+                                ui,
+                                "pl_play_all_btn",
+                                IconKind::Play,
+                                "Putar Semua",
+                                Vec2::new(118.0, 32.0),
+                                GlisseVariant::Filled(ACCENT_BRASS),
+                            )
+                            .clicked()
+                            {
+                                *play_idx = Some(0);
+                            }
+                            if glisse_icon_text_button(
+                                ui,
+                                "pl_shuffle_btn",
+                                IconKind::Shuffle,
+                                "Acak",
+                                Vec2::new(78.0, 32.0),
+                                GlisseVariant::Glass,
+                            )
+                            .clicked()
+                            {
+                                *play_shuffled = true;
+                            }
+                            if glisse_icon_text_button(
+                                ui,
+                                "pl_enqueue_all_btn",
+                                IconKind::AddQueue,
+                                "Tambah ke Antrean",
+                                Vec2::new(150.0, 32.0),
+                                GlisseVariant::Glass,
+                            )
+                            .clicked()
+                            {
+                                *enqueue_all = true;
+                            }
+                        }
+                        if glisse_button(
+                            ui,
+                            "pl_delete_btn",
+                            "Hapus Playlist",
+                            Vec2::new(108.0, 32.0),
+                            GlisseVariant::Ghost,
+                        )
+                        .clicked()
+                        {
+                            *delete_pl = true;
+                        }
+                    });
+                };
+
+                if compact_hero {
+                    ui.vertical(|ui| {
+                        draw_cover(ui, 92.0);
+                        ui.add_space(10.0);
+                        draw_meta(ui, &mut play_idx, &mut play_shuffled, &mut enqueue_all, &mut delete_pl);
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 18.0;
+                        draw_cover(ui, 132.0);
+                        ui.vertical(|ui| {
+                            draw_meta(ui, &mut play_idx, &mut play_shuffled, &mut enqueue_all, &mut delete_pl);
+                        });
+                    });
                 }
-                if !pl.tracks.is_empty()
-                    && glisse_icon_text_button(
-                        ui,
-                        "pl_play_all_btn",
-                        IconKind::Play,
-                        "Putar",
-                        Vec2::new(82.0, 30.0),
-                        GlisseVariant::Filled(ACCENT_BRASS),
-                    )
-                    .clicked()
-                {
-                    play_idx = Some(0);
-                }
             });
-        });
-        ui.add_space(10.0);
+
+        // Subtle ambient cover tint behind hero card
+        if let Some(tid) = hero_tex_id {
+            let mut mesh = egui::Mesh::with_texture(tid);
+            mesh.add_rect_with_uv(
+                hero_inner.response.rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+            );
+            ui.painter().set(hero_bg_idx, Shape::mesh(mesh));
+        }
+
+        ui.add_space(14.0);
 
         if pl.tracks.is_empty() {
-            ui.label(
-                RichText::new("Playlist ini masih kosong. Tambahkan lagu dari bilah pemutar menggunakan ikon (+).")
-                    .size(12.0)
-                    .color(TEXT_DIMMED),
-            );
-        } else {
             Frame::new()
                 .fill(SURFACE_PANEL)
                 .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(10))
+                .corner_radius(CornerRadius::same(14))
+                .inner_margin(Margin::same(22))
                 .show(ui, |ui| {
-                    for (idx, t) in pl.tracks.iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            let resp = ui.add(
-                                egui::Label::new(
-                                    RichText::new(&t.name).strong().size(13.0).color(TEXT_MAIN),
-                                )
-                                .truncate()
-                                .sense(Sense::click()),
-                            );
-                            if resp.hovered() {
-                                ctx.set_cursor_icon(CursorIcon::PointingHand);
-                            }
-                            if resp.clicked() {
-                                play_idx = Some(idx);
-                            }
-                            ui.label(
-                                RichText::new(format!("— {}", t.artist))
-                                    .size(11.5)
-                                    .color(TEXT_MUTED),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if glisse_icon_button(
-                                    ui,
-                                    ("pl_rm_track", idx),
-                                    IconKind::Clear,
-                                    Vec2::new(24.0, 24.0),
-                                    GlisseVariant::Ghost,
-                                )
-                                .on_hover_text("Hapus dari playlist")
-                                .clicked()
-                                {
-                                    remove_idx = Some(idx);
-                                }
-                            });
-                        });
-                        if idx + 1 < pl.tracks.len() {
-                            ui.separator();
-                        }
-                    }
+                    ui.set_width((ui.available_width()).max(200.0));
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new("Playlist ini masih kosong").strong().size(14.0).color(TEXT_MAIN));
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Tambahkan lagu dari halaman Beranda, Cari, atau klik kanan item.")
+                                .size(12.0)
+                                .color(TEXT_MUTED),
+                        );
+                    });
                 });
+        } else {
+            // ── Full-Width Playlist Tracklist Table ──
+            let table_w = ui.available_width().max(260.0);
+            ui.horizontal(|ui| {
+                ui.set_width(table_w);
+                ui.add_space(10.0);
+                ui.label(RichText::new("#").monospace().size(10.0).color(TEXT_DIMMED));
+                ui.add_space(20.0);
+                ui.label(RichText::new("JUDUL").monospace().size(10.0).color(TEXT_DIMMED));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_space(34.0);
+                    ui.label(RichText::new("DURASI").monospace().size(10.0).color(TEXT_DIMMED));
+                });
+            });
+            ui.add_space(4.0);
+            ui.separator();
+            ui.add_space(6.0);
+
+            for (idx, t) in pl.tracks.iter().enumerate() {
+                if let Some(u) = &t.cover {
+                    self.request_cover(&Some(u.clone()), ctx);
+                }
+                let is_active = cur_track_id.as_deref() == Some(t.id.as_str());
+                let (row_rect, row_resp) =
+                    ui.allocate_exact_size(Vec2::new(table_w, 54.0), Sense::click());
+                if row_resp.hovered() {
+                    ctx.set_cursor_icon(CursorIcon::PointingHand);
+                }
+                let bg = if is_active {
+                    Color32::from_rgba_unmultiplied(217, 119, 6, 26)
+                } else if row_resp.hovered() {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+                } else {
+                    Color32::TRANSPARENT
+                };
+                let p = ui.painter();
+                p.rect_filled(row_rect, CornerRadius::same(10), bg);
+                if is_active {
+                    p.rect_stroke(
+                        row_rect,
+                        CornerRadius::same(10),
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(245, 158, 11, 90)),
+                        StrokeKind::Inside,
+                    );
+                }
+                // # index
+                p.text(
+                    Pos2::new(row_rect.left() + 18.0, row_rect.center().y),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{:02}", idx + 1),
+                    FontId::monospace(11.0),
+                    if is_active { ACCENT_GOLD } else { TEXT_DIMMED },
+                );
+                // 40×40 cover
+                let cov_rect = Rect::from_min_size(
+                    Pos2::new(row_rect.left() + 36.0, row_rect.top() + 7.0),
+                    Vec2::splat(40.0),
+                );
+                if let Some(tid) = t.cover.as_ref().and_then(|u| self.covers.get(u)).map(|tx| tx.id()) {
+                    paint_rounded_image(p, cov_rect, tid, 8);
+                } else {
+                    p.rect_filled(cov_rect, CornerRadius::same(8), SURFACE_CARD);
+                    paint_icon(ui, p, cov_rect.center(), 13.0, IconKind::Play, TEXT_DIMMED);
+                }
+                // Duration right
+                let dur_str = t.duration.map(|d| format_time(d as f64)).unwrap_or_default();
+                p.text(
+                    Pos2::new(row_rect.right() - 40.0, row_rect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    dur_str,
+                    FontId::monospace(11.0),
+                    if is_active { ACCENT_GOLD } else { TEXT_MUTED },
+                );
+                // Title & artist
+                let text_rect = Rect::from_min_max(
+                    Pos2::new(cov_rect.right() + 12.0, row_rect.top() + 8.0),
+                    Pos2::new(row_rect.right() - 96.0, row_rect.bottom() - 8.0),
+                );
+                let mut t_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(text_rect)
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                t_ui.add(
+                    egui::Label::new(
+                        RichText::new(&t.name)
+                            .strong()
+                            .size(13.0)
+                            .color(if is_active { ACCENT_GOLD } else { TEXT_MAIN }),
+                    )
+                    .truncate(),
+                );
+                t_ui.add(
+                    egui::Label::new(RichText::new(&t.artist).size(11.5).color(TEXT_MUTED))
+                        .truncate(),
+                );
+                // Remove × button
+                let rm_rect = Rect::from_center_size(
+                    Pos2::new(row_rect.right() - 18.0, row_rect.center().y),
+                    Vec2::splat(24.0),
+                );
+                let mut rm_ui = ui.new_child(egui::UiBuilder::new().max_rect(rm_rect));
+                let mut rm_clicked = false;
+                if glisse_icon_button(
+                    &mut rm_ui,
+                    ("pl_rm_track", idx),
+                    IconKind::Clear,
+                    Vec2::splat(24.0),
+                    GlisseVariant::Ghost,
+                )
+                .on_hover_text("Hapus dari playlist")
+                .clicked()
+                {
+                    rm_clicked = true;
+                    remove_idx = Some(idx);
+                }
+                if row_resp.clicked() && !rm_clicked {
+                    play_idx = Some(idx);
+                }
+                ui.add_space(2.0);
+            }
         }
 
         if delete_pl {
@@ -6488,6 +6707,28 @@ impl NadaApp {
             let _ = save_library(&self.library_path, &self.library);
             self.view = ActiveView::Library;
             self.show_toast("Playlist dihapus");
+        } else if enqueue_all {
+            let count = pl.tracks.len();
+            self.queue.extend(pl.tracks);
+            self.original_queue = self.queue.clone();
+            if self.queue_index.is_none() && !self.queue.is_empty() {
+                self.queue_index = Some(0);
+            }
+            self.save_prefs();
+            self.sync_auto_advance();
+            self.show_toast(format!("{count} lagu ditambahkan ke antrean"));
+        } else if play_shuffled {
+            let mut list = pl.tracks;
+            let seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos() as usize)
+                .unwrap_or(17);
+            for i in (1..list.len()).rev() {
+                let j = (seed.wrapping_mul(i + 31) ^ i) % (i + 1);
+                list.swap(i, j);
+            }
+            self.set_queue(list, 0);
+            self.start_current_track(0.0, true, ctx.clone());
         } else if let Some(i) = remove_idx {
             self.library.remove_track_from_playlist(pl_id, i);
             let _ = save_library(&self.library_path, &self.library);
@@ -6517,7 +6758,10 @@ impl NadaApp {
                 }
             });
 
-        let modal_w = (screen.width() - 32.0).clamp(280.0, 400.0);
+        let modal_w = match self.playlist_modal {
+            PlaylistModal::Create => (screen.width() - 32.0).clamp(320.0, 520.0),
+            _ => (screen.width() - 32.0).clamp(290.0, 420.0),
+        };
         let state = self.playlist_modal.clone();
         egui::Area::new(Id::unique("nada_pl_modal_card"))
             .order(Order::Tooltip)
@@ -6528,55 +6772,299 @@ impl NadaApp {
                 let bg_idx = ui.painter().add(Shape::Noop);
                 let inner = Frame::new()
                     .fill(Color32::TRANSPARENT)
-                    .corner_radius(CornerRadius::same(16))
-                    .inner_margin(Margin::same(18))
+                    .corner_radius(CornerRadius::same(18))
+                    .inner_margin(Margin::same(20))
                     .show(ui, |ui| match state {
                         PlaylistModal::None => {}
                         PlaylistModal::Create => {
-                            ui.label(RichText::new("PLAYLIST LOKAL").monospace().size(9.5).color(ACCENT_GOLD));
-                            ui.label(RichText::new("Buat Playlist Baru").strong().size(16.0).color(TEXT_MAIN));
-                            ui.add_space(10.0);
-                            ui.label(RichText::new("Nama Playlist").size(11.5).strong().color(TEXT_MAIN));
-                            ui.add_space(4.0);
-                            Frame::new()
-                                .fill(SURFACE_PANEL)
-                                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22)))
-                                .corner_radius(CornerRadius::same(10))
-                                .inner_margin(Margin::symmetric(10, 6))
-                                .show(ui, |ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.new_pl_name)
-                                            .hint_text("Misal: Senja di Jakarta")
-                                            .frame(Frame::NONE)
-                                            .desired_width(ui.available_width())
-                                            .text_color(TEXT_MAIN),
+                            // ── Header with eyebrow + circular close button (Stitch ExpandedCreatePlaylist.html) ──
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 1.0;
+                                    ui.label(
+                                        RichText::new("PUSTAKA NADA")
+                                            .monospace()
+                                            .size(9.5)
+                                            .color(ACCENT_GOLD),
+                                    );
+                                    ui.label(
+                                        RichText::new("Buat Playlist Baru")
+                                            .strong()
+                                            .size(18.0)
+                                            .color(TEXT_MAIN),
                                     );
                                 });
-                            ui.add_space(8.0);
-                            ui.label(RichText::new("Deskripsi (Opsional)").size(11.5).strong().color(TEXT_MAIN));
-                            ui.add_space(4.0);
-                            Frame::new()
-                                .fill(SURFACE_PANEL)
-                                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
-                                .corner_radius(CornerRadius::same(10))
-                                .inner_margin(Margin::symmetric(10, 6))
-                                .show(ui, |ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.new_pl_desc)
-                                            .hint_text("Catatan singkat")
-                                            .frame(Frame::NONE)
-                                            .desired_width(ui.available_width())
-                                            .text_color(TEXT_MAIN),
-                                    );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if glisse_icon_button(
+                                        ui,
+                                        "pl_create_x_btn",
+                                        IconKind::Clear,
+                                        Vec2::splat(28.0),
+                                        GlisseVariant::Glass,
+                                    )
+                                    .on_hover_text("Tutup")
+                                    .clicked()
+                                    {
+                                        self.playlist_modal = PlaylistModal::None;
+                                    }
                                 });
-                            ui.add_space(14.0);
+                            });
+                            context_menu_divider(ui);
+                            ui.add_space(6.0);
+
+                            // ── Cover Preview Tile + Name/Description Form ──
+                            let seed_cov_url = self
+                                .new_pl_seed_tracks
+                                .iter()
+                                .find_map(|t| t.cover.clone());
+                            let seed_tex_id = seed_cov_url
+                                .as_ref()
+                                .and_then(|u| self.covers.get(u))
+                                .map(|tx| tx.id());
+                            let wide_modal = modal_w >= 430.0;
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 14.0;
+                                let cov_sz = if wide_modal { 92.0 } else { 72.0 };
+                                let (cov_r, _) =
+                                    ui.allocate_exact_size(Vec2::splat(cov_sz), Sense::hover());
+                                if let Some(tid) = seed_tex_id {
+                                    paint_rounded_image(ui.painter(), cov_r, tid, 12);
+                                } else {
+                                    ui.painter().rect_filled(
+                                        cov_r,
+                                        CornerRadius::same(12),
+                                        SURFACE_PANEL,
+                                    );
+                                    paint_icon(
+                                        ui,
+                                        ui.painter(),
+                                        cov_r.center(),
+                                        24.0,
+                                        IconKind::Library,
+                                        ACCENT_GOLD,
+                                    );
+                                }
+                                ui.painter().rect_stroke(
+                                    cov_r,
+                                    CornerRadius::same(12),
+                                    Stroke::new(
+                                        1.0,
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+                                    ),
+                                    StrokeKind::Inside,
+                                );
+
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 4.0;
+                                    ui.label(
+                                        RichText::new("Nama Playlist")
+                                            .size(11.5)
+                                            .strong()
+                                            .color(TEXT_MAIN),
+                                    );
+                                    Frame::new()
+                                        .fill(SURFACE_PANEL)
+                                        .stroke(Stroke::new(
+                                            1.0,
+                                            if self.new_pl_name.trim().is_empty() {
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 26)
+                                            } else {
+                                                ACCENT_GOLD
+                                            },
+                                        ))
+                                        .corner_radius(CornerRadius::same(10))
+                                        .inner_margin(Margin::symmetric(10, 7))
+                                        .show(ui, |ui| {
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut self.new_pl_name)
+                                                    .hint_text("Contoh: Senja di Jakarta")
+                                                    .frame(Frame::NONE)
+                                                    .desired_width(ui.available_width())
+                                                    .text_color(TEXT_MAIN),
+                                            );
+                                        });
+                                    ui.add_space(2.0);
+                                    ui.label(
+                                        RichText::new("Deskripsi (opsional)")
+                                            .size(11.0)
+                                            .color(TEXT_MUTED),
+                                    );
+                                    Frame::new()
+                                        .fill(SURFACE_PANEL)
+                                        .stroke(Stroke::new(
+                                            1.0,
+                                            Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+                                        ))
+                                        .corner_radius(CornerRadius::same(10))
+                                        .inner_margin(Margin::symmetric(10, 6))
+                                        .show(ui, |ui| {
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut self.new_pl_desc)
+                                                    .hint_text("Suasana atau tema playlist…")
+                                                    .frame(Frame::NONE)
+                                                    .desired_width(ui.available_width())
+                                                    .text_color(TEXT_MAIN),
+                                            );
+                                        });
+                                });
+                            });
+
+                            // ── Tambahkan Lagu Cepat (Seed tracks from queue / liked / home) ──
+                            let mut quick_pool: Vec<Track> = Vec::new();
+                            for t in self.queue.iter().chain(self.library.liked_tracks.iter()) {
+                                if !quick_pool.iter().any(|x| x.id == t.id) {
+                                    quick_pool.push(t.clone());
+                                }
+                                if quick_pool.len() >= 4 {
+                                    break;
+                                }
+                            }
+                            if !quick_pool.is_empty() {
+                                ui.add_space(12.0);
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new("Tambahkan Lagu Cepat")
+                                            .size(11.5)
+                                            .strong()
+                                            .color(TEXT_MUTED),
+                                    );
+                                    if !self.new_pl_seed_tracks.is_empty() {
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{} dipilih",
+                                                    self.new_pl_seed_tracks.len()
+                                                ))
+                                                .size(10.5)
+                                                .color(STATUS_JADE),
+                                            );
+                                        });
+                                    }
+                                });
+                                ui.add_space(4.0);
+                                Frame::new()
+                                    .fill(SURFACE_PANEL)
+                                    .stroke(Stroke::new(
+                                        1.0,
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+                                    ))
+                                    .corner_radius(CornerRadius::same(12))
+                                    .inner_margin(Margin::same(6))
+                                    .show(ui, |ui| {
+                                        for (qi, qt) in quick_pool.iter().enumerate() {
+                                            let selected = self
+                                                .new_pl_seed_tracks
+                                                .iter()
+                                                .any(|x| x.id == qt.id);
+                                            if let Some(u) = &qt.cover {
+                                                self.request_cover(&Some(u.clone()), ctx);
+                                            }
+                                            let q_cov = qt
+                                                .cover
+                                                .as_ref()
+                                                .and_then(|u| self.covers.get(u))
+                                                .map(|tx| tx.id());
+                                            let (rr, _) = ui.allocate_exact_size(
+                                                Vec2::new(ui.available_width(), 44.0),
+                                                Sense::hover(),
+                                            );
+                                            let p = ui.painter();
+                                            let c_rect = Rect::from_min_size(
+                                                Pos2::new(rr.left() + 6.0, rr.top() + 4.0),
+                                                Vec2::splat(36.0),
+                                            );
+                                            if let Some(tid) = q_cov {
+                                                paint_rounded_image(p, c_rect, tid, 7);
+                                            } else {
+                                                p.rect_filled(
+                                                    c_rect,
+                                                    CornerRadius::same(7),
+                                                    SURFACE_CARD,
+                                                );
+                                            }
+                                            let tx_rect = Rect::from_min_max(
+                                                Pos2::new(c_rect.right() + 10.0, rr.top() + 5.0),
+                                                Pos2::new(rr.right() - 42.0, rr.bottom() - 5.0),
+                                            );
+                                            let mut tui = ui.new_child(
+                                                egui::UiBuilder::new()
+                                                    .max_rect(tx_rect)
+                                                    .layout(Layout::top_down(Align::Min)),
+                                            );
+                                            tui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&qt.name)
+                                                        .strong()
+                                                        .size(12.0)
+                                                        .color(TEXT_MAIN),
+                                                )
+                                                .truncate(),
+                                            );
+                                            tui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&qt.artist)
+                                                        .size(10.5)
+                                                        .color(TEXT_MUTED),
+                                                )
+                                                .truncate(),
+                                            );
+                                            let btn_r = Rect::from_center_size(
+                                                Pos2::new(rr.right() - 18.0, rr.center().y),
+                                                Vec2::splat(26.0),
+                                            );
+                                            let mut bui = ui
+                                                .new_child(egui::UiBuilder::new().max_rect(btn_r));
+                                            let (br, bresp) = bui.allocate_exact_size(
+                                                Vec2::splat(26.0),
+                                                Sense::click(),
+                                            );
+                                            if bresp.hovered() {
+                                                ctx.set_cursor_icon(CursorIcon::PointingHand);
+                                            }
+                                            bui.painter().circle_filled(
+                                                br.center(),
+                                                12.5,
+                                                if selected {
+                                                    ACCENT_BRASS
+                                                } else if bresp.hovered() {
+                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 24)
+                                                } else {
+                                                    SURFACE_CARD
+                                                },
+                                            );
+                                            bui.painter().text(
+                                                br.center(),
+                                                egui::Align2::CENTER_CENTER,
+                                                if selected { "✓" } else { "+" },
+                                                FontId::proportional(13.0),
+                                                if selected { BG_STUDIO } else { TEXT_MUTED },
+                                            );
+                                            if bresp.clicked() {
+                                                if selected {
+                                                    self.new_pl_seed_tracks
+                                                        .retain(|x| x.id != qt.id);
+                                                } else {
+                                                    self.new_pl_seed_tracks.push(qt.clone());
+                                                }
+                                            }
+                                            if qi + 1 < quick_pool.len() {
+                                                ui.separator();
+                                            }
+                                        }
+                                    });
+                            }
+
+                            ui.add_space(12.0);
+                            context_menu_divider(ui);
+                            ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if glisse_button(
+                                    if glisse_icon_text_button(
                                         ui,
                                         "pl_create_save_btn",
-                                        "Buat",
-                                        Vec2::new(78.0, 30.0),
+                                        IconKind::AddPlaylist,
+                                        "Buat Playlist",
+                                        Vec2::new(124.0, 34.0),
                                         GlisseVariant::Filled(ACCENT_BRASS),
                                     )
                                     .clicked()
@@ -6585,33 +7073,60 @@ impl NadaApp {
                                             .library
                                             .create_playlist(&self.new_pl_name, &self.new_pl_desc)
                                         {
-                                            Ok(_) => {
-                                                let _ = save_library(&self.library_path, &self.library);
+                                            Ok(new_id) => {
+                                                let seeds =
+                                                    std::mem::take(&mut self.new_pl_seed_tracks);
+                                                let cov = seeds
+                                                    .iter()
+                                                    .find_map(|t| t.cover.clone());
+                                                let count = seeds.len();
+                                                for s in seeds {
+                                                    let _ = self
+                                                        .library
+                                                        .add_track_to_playlist(&new_id, s);
+                                                }
+                                                let _ = save_library(
+                                                    &self.library_path,
+                                                    &self.library,
+                                                );
+                                                let created_name =
+                                                    self.new_pl_name.trim().to_string();
                                                 self.playlist_modal = PlaylistModal::Status {
                                                     ok: true,
-                                                    title: "Playlist dibuat".to_string(),
-                                                    body: format!("Playlist \"{}\" siap diisi lagu.", self.new_pl_name.trim()),
+                                                    title: "Playlist Berhasil Dibuat".to_string(),
+                                                    body: format!(
+                                                        "Playlist \"{created_name}\" sudah ditambahkan ke Pustaka Anda dan siap diputar."
+                                                    ),
+                                                    playlist_id: Some(new_id),
+                                                    playlist_name: Some(created_name),
+                                                    track_count: count,
+                                                    cover_url: cov,
                                                 };
                                             }
                                             Err(err) => {
                                                 self.playlist_modal = PlaylistModal::Status {
                                                     ok: false,
-                                                    title: "Gagal membuat playlist".to_string(),
+                                                    title: "Gagal Membuat Playlist".to_string(),
                                                     body: err,
+                                                    playlist_id: None,
+                                                    playlist_name: None,
+                                                    track_count: 0,
+                                                    cover_url: None,
                                                 };
                                             }
                                         }
                                     }
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     if glisse_button(
                                         ui,
                                         "pl_create_cancel_btn",
                                         "Batal",
-                                        Vec2::new(72.0, 30.0),
+                                        Vec2::new(76.0, 34.0),
                                         GlisseVariant::Glass,
                                     )
                                     .clicked()
                                     {
+                                        self.new_pl_seed_tracks.clear();
                                         self.playlist_modal = PlaylistModal::None;
                                     }
                                 });
@@ -6800,6 +7315,10 @@ impl NadaApp {
                                                 ok: false,
                                                 title: "Gagal menambahkan".to_string(),
                                                 body: e,
+                                                playlist_id: None,
+                                                playlist_name: None,
+                                                track_count: 0,
+                                                cover_url: None,
                                             };
                                         }
                                     }
@@ -6820,25 +7339,51 @@ impl NadaApp {
                                 }
                             });
                         }
-                        PlaylistModal::Status { ok, title, body } => {
-                            let (eyebrow, col) = if ok {
-                                ("BERHASIL", STATUS_JADE)
+                        PlaylistModal::Status {
+                            ok,
+                            title,
+                            body,
+                            playlist_id,
+                            playlist_name,
+                            track_count,
+                            cover_url,
+                        } => {
+                            let (eyebrow, col, glyph) = if ok {
+                                ("BERHASIL DISIMPAN", STATUS_JADE, "✓")
                             } else {
-                                ("GAGAL", GLASS_TERRACOTTA)
+                                ("GAGAL MENYIMPAN", GLASS_TERRACOTTA, "!")
                             };
-                            ui.label(RichText::new(eyebrow).monospace().size(9.5).color(col));
-                            ui.label(RichText::new(title).strong().size(16.0).color(TEXT_MAIN));
-                            ui.add_space(4.0);
-                            ui.label(RichText::new(body).size(12.0).color(TEXT_MUTED));
-                            ui.add_space(14.0);
                             ui.horizontal(|ui| {
+                                let (badge_r, _) =
+                                    ui.allocate_exact_size(Vec2::splat(42.0), Sense::hover());
+                                let p = ui.painter();
+                                p.circle_filled(
+                                    badge_r.center(),
+                                    21.0,
+                                    Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 36),
+                                );
+                                p.circle_stroke(
+                                    badge_r.center(),
+                                    21.0,
+                                    Stroke::new(
+                                        1.2,
+                                        Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 120),
+                                    ),
+                                );
+                                p.text(
+                                    badge_r.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    glyph,
+                                    FontId::proportional(19.0),
+                                    col,
+                                );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if glisse_button(
+                                    if glisse_icon_button(
                                         ui,
-                                        "pl_status_ok_btn",
-                                        "Tutup",
-                                        Vec2::new(78.0, 30.0),
-                                        GlisseVariant::Filled(if ok { ACCENT_BRASS } else { GLASS_TERRACOTTA }),
+                                        "pl_status_x_btn",
+                                        IconKind::Clear,
+                                        Vec2::splat(26.0),
+                                        GlisseVariant::Glass,
                                     )
                                     .clicked()
                                     {
@@ -6846,10 +7391,155 @@ impl NadaApp {
                                     }
                                 });
                             });
+                            ui.add_space(10.0);
+                            ui.label(RichText::new(eyebrow).monospace().size(9.5).color(col));
+                            ui.label(RichText::new(title).strong().size(17.0).color(TEXT_MAIN));
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(body).size(12.0).color(TEXT_MUTED));
+                            ui.add_space(12.0);
+                            if ok {
+                                if let Some(pname) = playlist_name {
+                                    let cov_tex = cover_url
+                                        .as_ref()
+                                        .and_then(|u| self.covers.get(u))
+                                        .map(|tx| tx.id());
+                                    Frame::new()
+                                        .fill(SURFACE_PANEL)
+                                        .stroke(Stroke::new(
+                                            1.0,
+                                            Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+                                        ))
+                                        .corner_radius(CornerRadius::same(12))
+                                        .inner_margin(Margin::same(10))
+                                        .show(ui, |ui| {
+                                            ui.set_width((ui.available_width()).max(160.0));
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 10.0;
+                                                let (cr, _) = ui.allocate_exact_size(
+                                                    Vec2::splat(40.0),
+                                                    Sense::hover(),
+                                                );
+                                                if let Some(tid) = cov_tex {
+                                                    paint_rounded_image(ui.painter(), cr, tid, 8);
+                                                } else {
+                                                    ui.painter().rect_filled(
+                                                        cr,
+                                                        CornerRadius::same(8),
+                                                        SURFACE_CARD,
+                                                    );
+                                                    paint_icon(
+                                                        ui,
+                                                        ui.painter(),
+                                                        cr.center(),
+                                                        14.0,
+                                                        IconKind::Library,
+                                                        ACCENT_GOLD,
+                                                    );
+                                                }
+                                                ui.vertical(|ui| {
+                                                    ui.spacing_mut().item_spacing.y = 1.0;
+                                                    ui.label(
+                                                        RichText::new(pname)
+                                                            .strong()
+                                                            .size(12.5)
+                                                            .color(TEXT_MAIN),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "{track_count} lagu · Lokal"
+                                                        ))
+                                                        .size(11.0)
+                                                        .color(TEXT_DIMMED),
+                                                    );
+                                                });
+                                            });
+                                        });
+                                }
+                            } else {
+                                Frame::new()
+                                    .fill(Color32::from_rgba_unmultiplied(214, 90, 56, 26))
+                                    .stroke(Stroke::new(
+                                        1.0,
+                                        Color32::from_rgba_unmultiplied(214, 90, 56, 85),
+                                    ))
+                                    .corner_radius(CornerRadius::same(10))
+                                    .inner_margin(Margin::symmetric(10, 8))
+                                    .show(ui, |ui| {
+                                        ui.set_width((ui.available_width()).max(160.0));
+                                        ui.label(
+                                            RichText::new("ERR_PLAYLIST_LOCAL · Periksa nama lalu coba lagi")
+                                                .monospace()
+                                                .size(10.5)
+                                                .color(GLASS_TERRACOTTA),
+                                        );
+                                    });
+                            }
+                            ui.add_space(12.0);
+                            context_menu_divider(ui);
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ok {
+                                        if let Some(pid) = playlist_id {
+                                            if glisse_button(
+                                                ui,
+                                                "pl_status_open_btn",
+                                                "Buka Playlist",
+                                                Vec2::new(112.0, 32.0),
+                                                GlisseVariant::Filled(ACCENT_BRASS),
+                                            )
+                                            .clicked()
+                                            {
+                                                self.navigate_to(ActiveView::LocalPlaylist {
+                                                    id: pid,
+                                                });
+                                                self.playlist_modal = PlaylistModal::None;
+                                            }
+                                            ui.add_space(8.0);
+                                        }
+                                        if glisse_button(
+                                            ui,
+                                            "pl_status_ok_btn",
+                                            "Tutup",
+                                            Vec2::new(72.0, 32.0),
+                                            GlisseVariant::Glass,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.playlist_modal = PlaylistModal::None;
+                                        }
+                                    } else {
+                                        if glisse_icon_text_button(
+                                            ui,
+                                            "pl_status_retry_btn",
+                                            IconKind::Refresh,
+                                            "Coba Lagi",
+                                            Vec2::new(104.0, 32.0),
+                                            GlisseVariant::Filled(GLASS_TERRACOTTA),
+                                        )
+                                        .clicked()
+                                        {
+                                            self.playlist_modal = PlaylistModal::Create;
+                                        }
+                                        ui.add_space(8.0);
+                                        if glisse_button(
+                                            ui,
+                                            "pl_status_cancel_btn",
+                                            "Batal",
+                                            Vec2::new(72.0, 32.0),
+                                            GlisseVariant::Glass,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.playlist_modal = PlaylistModal::None;
+                                        }
+                                    }
+                                });
+                            });
                         }
                     });
                 ui.painter()
-                    .set(bg_idx, paint_floating_glass(inner.response.rect, 16, 244));
+                    .set(bg_idx, paint_floating_glass(inner.response.rect, 18, 244));
             });
         true
     }

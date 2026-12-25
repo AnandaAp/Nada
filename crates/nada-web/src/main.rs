@@ -177,6 +177,7 @@ fn App() -> impl IntoView {
     let (playlists, set_playlists) = signal(initial_prefs.playlists.clone());
     let (recent_searches, set_recent_searches) = signal(initial_prefs.recent_searches.clone());
     let (new_pl_name, set_new_pl_name) = signal(String::new());
+    let (new_pl_desc, set_new_pl_desc) = signal(String::new());
     let (playlist_modal_track, set_playlist_modal_track) = signal(Option::<Track>::None);
     let (dragging_idx, set_dragging_idx) = signal(Option::<usize>::None);
     let (drop_over_idx, set_drop_over_idx) = signal(Option::<usize>::None);
@@ -1355,10 +1356,12 @@ fn App() -> impl IntoView {
                                     on:submit=move |ev: ev::SubmitEvent| {
                                         ev.prevent_default();
                                         let name = new_pl_name.get_untracked().trim().to_string();
+                                        let description = new_pl_desc.get_untracked().trim().to_string();
                                         if name.is_empty() { return; }
                                         let id = format!("pl_{}", js_sys::Date::now() as u64);
-                                        set_playlists.update(|pls| pls.insert(0, storage::WebPlaylist { id, name: name.clone(), tracks: Vec::new() }));
+                                        set_playlists.update(|pls| pls.insert(0, storage::WebPlaylist { id, name: name.clone(), description, tracks: Vec::new() }));
                                         set_new_pl_name.set(String::new());
+                                        set_new_pl_desc.set(String::new());
                                         show_toast(&format!("Playlist dibuat: {name}"));
                                     }
                                 >
@@ -1367,6 +1370,12 @@ fn App() -> impl IntoView {
                                         placeholder="Nama playlist…"
                                         prop:value=move || new_pl_name.get()
                                         on:input=move |e| set_new_pl_name.set(event_target_value(&e))
+                                    />
+                                    <input
+                                        class="search-input"
+                                        placeholder="Deskripsi (opsional)"
+                                        prop:value=move || new_pl_desc.get()
+                                        on:input=move |e| set_new_pl_desc.set(event_target_value(&e))
                                     />
                                     <button class="btn btn-accent" type="submit">
                                         {icons::icon_plus()}<span>"Buat"</span>
@@ -1450,47 +1459,98 @@ fn App() -> impl IntoView {
                             let pl_id_rm = pl.id.clone();
                             let tracks = pl.tracks.clone();
                             let all_play = tracks.clone();
+                            let all_shuffle = tracks.clone();
+                            let all_enqueue = tracks.clone();
+                            let hero_cov = tracks
+                                .iter()
+                                .find_map(|t| t.cover.as_deref())
+                                .map(|u| api::cover_proxy_url(Some(u)));
+                            let total_secs: u64 = tracks.iter().filter_map(|t| t.duration.map(|d| d as u64)).sum();
+                            let eyebrow = if total_secs >= 60 {
+                                format!("PLAYLIST LOKAL · {} LAGU · {} MNT", tracks.len(), total_secs / 60)
+                            } else {
+                                format!("PLAYLIST LOKAL · {} LAGU", tracks.len())
+                            };
+                            let cur_id = queue_state.get().current_track().map(|t| t.id.clone());
                             view! {
                                 <div>
-                                    <div class="shelf-header">
-                                        <h2 class="shelf-title">{pl.name}</h2>
-                                        <div style="display:flex;gap:8px;">
-                                            <button class="btn btn-accent" disabled=tracks.is_empty() on:click=move |_| {
-                                                if !all_play.is_empty() { start_track_at(all_play.clone(), 0); }
-                                            }>
-                                                {icons::icon_play()}<span>"Putar"</span>
-                                            </button>
-                                            <button class="btn" on:click=move |_| {
-                                                set_playlists.update(|pls| pls.retain(|p| p.id != pl_id_del));
-                                                set_view.set(ActiveView::Library);
-                                                show_toast("Playlist dihapus");
-                                            }>
-                                                {icons::icon_trash()}
-                                            </button>
-                                            <button class="btn" on:click=move |_| set_view.set(ActiveView::Library)>"Kembali"</button>
-                                        </div>
+                                    <div class="shelf-header" style="margin-bottom:10px;">
+                                        <button class="btn" on:click=move |_| set_view.set(ActiveView::Library)>"← Kembali ke Pustaka"</button>
                                     </div>
+                                    <section class="pl-hero">
+                                        {hero_cov.clone().map(|u| view! { <img class="pl-hero-glow" src=u alt="" aria-hidden="true" /> })}
+                                        {match hero_cov {
+                                            Some(u) => view! { <img class="pl-hero-cover" src=u alt=pl.name.clone() /> }.into_any(),
+                                            None => view! { <div class="pl-hero-cover">{icons::icon_library()}</div> }.into_any(),
+                                        }}
+                                        <div class="pl-hero-meta">
+                                            <span class="pl-eyebrow">{eyebrow}</span>
+                                            <h2 class="pl-hero-title">{pl.name}</h2>
+                                            {(!pl.description.is_empty()).then(|| view! {
+                                                <p class="settings-row-sub">{pl.description}</p>
+                                            })}
+                                            <div class="pl-hero-actions">
+                                                <button class="btn btn-accent" disabled=tracks.is_empty() on:click=move |_| {
+                                                    if !all_play.is_empty() { start_track_at(all_play.clone(), 0); }
+                                                }>
+                                                    {icons::icon_play()}<span>"Putar Semua"</span>
+                                                </button>
+                                                <button class="btn" disabled=tracks.is_empty() on:click=move |_| {
+                                                    let mut list = all_shuffle.clone();
+                                                    if !list.is_empty() {
+                                                        let seed = js_sys::Date::now() as usize;
+                                                        for i in (1..list.len()).rev() {
+                                                            let j = (seed.wrapping_mul(i + 31) ^ i) % (i + 1);
+                                                            list.swap(i, j);
+                                                        }
+                                                        start_track_at(list, 0);
+                                                    }
+                                                }>
+                                                    {icons::icon_shuffle()}<span>"Acak"</span>
+                                                </button>
+                                                <button class="btn" disabled=tracks.is_empty() on:click=move |_| {
+                                                    let cnt = all_enqueue.len();
+                                                    set_queue_state.update(|qs| {
+                                                        qs.queue.extend(all_enqueue.clone());
+                                                        if qs.queue_index.is_none() && !qs.queue.is_empty() { qs.queue_index = Some(0); }
+                                                    });
+                                                    show_toast(&format!("{cnt} lagu ditambahkan ke antrean"));
+                                                }>
+                                                    {icons::icon_add_queue()}<span>"Tambah ke Antrean"</span>
+                                                </button>
+                                                <button class="btn" on:click=move |_| {
+                                                    set_playlists.update(|pls| pls.retain(|p| p.id != pl_id_del));
+                                                    set_view.set(ActiveView::Library);
+                                                    show_toast("Playlist dihapus");
+                                                }>
+                                                    {icons::icon_trash()}<span>"Hapus"</span>
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </section>
                                     {if tracks.is_empty() {
                                         view! { <div class="queue-empty">"Playlist ini masih kosong. Tambahkan lagu dari menu Cari."</div> }.into_any()
                                     } else {
                                         view! {
-                                            <div class="track-list">
+                                            <div class="queue-page-list">
                                                 {tracks.iter().enumerate().map(|(idx, t)| {
                                                     let list_clone = tracks.clone();
                                                     let cover = api::cover_proxy_url(t.cover.as_deref());
                                                     let tid = t.id.clone();
                                                     let pid_rm = pl_id_rm.clone();
+                                                    let active = cur_id.as_deref() == Some(t.id.as_str());
                                                     let dur_str = t.duration.map(|d| format_duration(d as f64)).unwrap_or_default();
                                                     view! {
-                                                        <div class="track-row-wrap">
-                                                            <button class="track-row" on:click=move |_| start_track_at(list_clone.clone(), idx)>
-                                                                <img class="track-thumb" src=cover loading="lazy" alt=t.name.clone() />
+                                                        <div class=if active { "queue-page-row playing" } else { "queue-page-row" }>
+                                                            <span class="queue-num">{format!("{:02}", idx + 1)}</span>
+                                                            <button class="queue-row-main" on:click=move |_| start_track_at(list_clone.clone(), idx)>
+                                                                <img class="queue-thumb" src=cover loading="lazy" alt=t.name.clone() />
                                                                 <div class="track-meta">
-                                                                    <div class="card-name">{t.name.clone()}</div>
-                                                                    <div class="card-artist">{t.artist.clone()}</div>
+                                                                    <div class="queue-item-title">{t.name.clone()}</div>
+                                                                    <div class="queue-item-artist">{t.artist.clone()}</div>
                                                                 </div>
-                                                                <span class="track-dur">{dur_str}</span>
                                                             </button>
+                                                            <span class="track-dur">{dur_str}</span>
                                                             <button class="icon-chip" title="Hapus dari playlist" on:click=move |_| {
                                                                 set_playlists.update(|pls| {
                                                                     if let Some(p) = pls.iter_mut().find(|p| p.id == pid_rm) {
@@ -1753,7 +1813,7 @@ fn App() -> impl IntoView {
                                 if name.is_empty() { return; }
                                 if let Some(t) = playlist_modal_track.get_untracked() {
                                     let id = format!("pl_{}", js_sys::Date::now() as u64);
-                                    set_playlists.update(|pls| pls.insert(0, storage::WebPlaylist { id, name: name.clone(), tracks: vec![t] }));
+                                    set_playlists.update(|pls| pls.insert(0, storage::WebPlaylist { id, name: name.clone(), description: String::new(), tracks: vec![t] }));
                                     set_new_pl_name.set(String::new());
                                     set_playlist_modal_track.set(None);
                                     show_toast(&format!("Playlist dibuat: {name}"));

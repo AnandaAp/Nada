@@ -7,6 +7,8 @@ const PREFS_KEY: &str = "nada_web_prefs_v1";
 pub struct WebPlaylist {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub description: String,
     pub tracks: Vec<Track>,
 }
 

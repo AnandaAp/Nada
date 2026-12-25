@@ -9187,12 +9187,12 @@ impl NadaApp {
                 Frame::new()
                     .fill(SURFACE_PANEL)
                     .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
-                    .corner_radius(CornerRadius::same(14))
-                    .inner_margin(Margin::same(16))
+                    .corner_radius(CornerRadius::same(16))
+                    .inner_margin(Margin::same(if wide { 16 } else { 14 }))
                     .show(ui, |ui| {
                         ui.set_width(card_inner_w);
 
-                        // Row 1: Kualitas Audio (full-width balanced segmented pills)
+                        // Row 1: Kualitas Audio (always a crisp horizontal 3-column segmented control)
                         ui.label(RichText::new("Kualitas Audio").strong().size(13.5).color(TEXT_MAIN));
                         ui.label(
                             RichText::new("Pilih kualitas streaming dan unduhan (Opus / M4A).")
@@ -9207,33 +9207,34 @@ impl NadaApp {
                             .inner_margin(Margin::same(3))
                             .show(ui, |ui| {
                                 let seg_inner = (card_inner_w - 6.0).max(120.0);
-                                if wide {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 4.0;
-                                        let seg_w = ((seg_inner - 8.0) / 3.0).max(96.0);
-                                        for (i, q) in AudioQualityPref::ALL.iter().enumerate() {
-                                            let active = self.audio_quality == *q;
-                                            let label = format!("{} · {}", q.label(), q.detail());
-                                            let (r, resp) = ui.allocate_exact_size(
-                                                Vec2::new(seg_w, 30.0),
-                                                Sense::click(),
+                                let seg_h = if wide { 32.0 } else { 44.0 };
+                                let seg_w = ((seg_inner - 6.0) / 3.0).max(80.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 3.0;
+                                    for q in AudioQualityPref::ALL.iter() {
+                                        let active = self.audio_quality == *q;
+                                        let (r, resp) = ui.allocate_exact_size(
+                                            Vec2::new(seg_w, seg_h),
+                                            Sense::click(),
+                                        );
+                                        if resp.hovered() {
+                                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                        }
+                                        if active {
+                                            ui.painter().rect_filled(
+                                                r,
+                                                CornerRadius::same(9),
+                                                ACCENT_BRASS,
                                             );
-                                            if resp.hovered() {
-                                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                                            }
-                                            if active {
-                                                ui.painter().rect_filled(
-                                                    r,
-                                                    CornerRadius::same(9),
-                                                    ACCENT_BRASS,
-                                                );
-                                            } else if resp.hovered() {
-                                                ui.painter().rect_filled(
-                                                    r,
-                                                    CornerRadius::same(9),
-                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 14),
-                                                );
-                                            }
+                                        } else if resp.hovered() {
+                                            ui.painter().rect_filled(
+                                                r,
+                                                CornerRadius::same(9),
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                            );
+                                        }
+                                        if wide {
+                                            let label = format!("{} · {}", q.label(), q.detail());
                                             ui.painter().text(
                                                 r.center(),
                                                 egui::Align2::CENTER_CENTER,
@@ -9241,53 +9242,32 @@ impl NadaApp {
                                                 FontId::proportional(11.5),
                                                 if active { BG_STUDIO } else { TEXT_MUTED },
                                             );
-                                            if resp.clicked() && !active {
-                                                self.audio_quality = *q;
-                                                self.save_prefs();
-                                            }
-                                            let _ = i;
-                                        }
-                                    });
-                                } else {
-                                    ui.vertical(|ui| {
-                                        ui.spacing_mut().item_spacing.y = 3.0;
-                                        for q in AudioQualityPref::ALL.iter() {
-                                            let active = self.audio_quality == *q;
-                                            let label = format!("{} · {}", q.label(), q.detail());
-                                            let (r, resp) = ui.allocate_exact_size(
-                                                Vec2::new(seg_inner, 30.0),
-                                                Sense::click(),
-                                            );
-                                            if resp.hovered() {
-                                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                                            }
-                                            if active {
-                                                ui.painter().rect_filled(
-                                                    r,
-                                                    CornerRadius::same(9),
-                                                    ACCENT_BRASS,
-                                                );
-                                            } else if resp.hovered() {
-                                                ui.painter().rect_filled(
-                                                    r,
-                                                    CornerRadius::same(9),
-                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 14),
-                                                );
-                                            }
+                                        } else {
                                             ui.painter().text(
-                                                r.center(),
+                                                r.center() - Vec2::new(0.0, 7.0),
                                                 egui::Align2::CENTER_CENTER,
-                                                label,
+                                                q.label(),
                                                 FontId::proportional(11.5),
-                                                if active { BG_STUDIO } else { TEXT_MUTED },
+                                                if active { BG_STUDIO } else { TEXT_MAIN },
                                             );
-                                            if resp.clicked() && !active {
-                                                self.audio_quality = *q;
-                                                self.save_prefs();
-                                            }
+                                            ui.painter().text(
+                                                r.center() + Vec2::new(0.0, 8.0),
+                                                egui::Align2::CENTER_CENTER,
+                                                q.detail(),
+                                                FontId::monospace(9.0),
+                                                if active {
+                                                    Color32::from_rgba_unmultiplied(17, 17, 16, 200)
+                                                } else {
+                                                    TEXT_DIMMED
+                                                },
+                                            );
                                         }
-                                    });
-                                }
+                                        if resp.clicked() && !active {
+                                            self.audio_quality = *q;
+                                            self.save_prefs();
+                                        }
+                                    }
+                                });
                             });
 
                         ui.add_space(12.0);
@@ -9324,9 +9304,13 @@ impl NadaApp {
                             ui.vertical(|ui| {
                                 ui.label(RichText::new("Equalizer 5-Band").strong().size(13.5).color(TEXT_MAIN));
                                 ui.label(
-                                    RichText::new(format!("Preset aktif: {}", self.eq.preset.label()))
-                                        .size(11.0)
-                                        .color(TEXT_MUTED),
+                                    RichText::new(if self.eq.enabled {
+                                        format!("Preset aktif: {}", self.eq.preset.label())
+                                    } else {
+                                        "Nonaktif · aktifkan untuk atur frekuensi".to_string()
+                                    })
+                                    .size(11.0)
+                                    .color(TEXT_MUTED),
                                 );
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -9337,14 +9321,15 @@ impl NadaApp {
                                 {
                                     toggle_eq = true;
                                 }
-                                if glisse_button(
-                                    ui,
-                                    "eq_reset_btn",
-                                    "Reset",
-                                    Vec2::new(58.0, 26.0),
-                                    GlisseVariant::Ghost,
-                                )
-                                .clicked()
+                                if self.eq.enabled
+                                    && glisse_button(
+                                        ui,
+                                        "eq_reset_btn",
+                                        "Reset",
+                                        Vec2::new(56.0, 26.0),
+                                        GlisseVariant::Ghost,
+                                    )
+                                    .clicked()
                                 {
                                     self.eq.apply_preset(EqPreset::Flat);
                                     eq_changed = true;
@@ -9352,66 +9337,99 @@ impl NadaApp {
                             });
                         });
 
-                        ui.add_space(10.0);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                            for (i, preset) in EqPreset::SELECTABLE.iter().enumerate() {
-                                let active = self.eq.preset == *preset;
-                                let var = if active {
-                                    GlisseVariant::ActiveTint(ACCENT_BRASS)
-                                } else {
-                                    GlisseVariant::Glass
-                                };
-                                let w = (preset.label().len() as f32 * 7.2 + 22.0).max(58.0);
-                                if glisse_button(ui, ("eq_preset", i), preset.label(), Vec2::new(w, 26.0), var)
-                                    .clicked()
-                                {
-                                    self.eq.apply_preset(*preset);
-                                    eq_changed = true;
+                        if self.eq.enabled {
+                            ui.add_space(10.0);
+                            if wide {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                                    for (i, preset) in EqPreset::SELECTABLE.iter().enumerate() {
+                                        let active = self.eq.preset == *preset;
+                                        let var = if active {
+                                            GlisseVariant::ActiveTint(ACCENT_BRASS)
+                                        } else {
+                                            GlisseVariant::Glass
+                                        };
+                                        let w = (preset.label().len() as f32 * 7.2 + 22.0).max(58.0);
+                                        if glisse_button(ui, ("eq_preset", i), preset.label(), Vec2::new(w, 26.0), var)
+                                            .clicked()
+                                        {
+                                            self.eq.apply_preset(*preset);
+                                            eq_changed = true;
+                                        }
+                                    }
+                                });
+                            } else {
+                                // Balanced 4-column preset grid on Compact (no awkward 5+2 orphan row)
+                                let col_w = ((card_inner_w - 18.0) / 4.0).max(60.0);
+                                for chunk in EqPreset::SELECTABLE.chunks(4) {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        for (j, preset) in chunk.iter().enumerate() {
+                                            let active = self.eq.preset == *preset;
+                                            let var = if active {
+                                                GlisseVariant::ActiveTint(ACCENT_BRASS)
+                                            } else {
+                                                GlisseVariant::Glass
+                                            };
+                                            if glisse_button(
+                                                ui,
+                                                ("eq_preset_c", preset.label(), j),
+                                                preset.label(),
+                                                Vec2::new(col_w, 28.0),
+                                                var,
+                                            )
+                                            .clicked()
+                                            {
+                                                self.eq.apply_preset(*preset);
+                                                eq_changed = true;
+                                            }
+                                        }
+                                    });
+                                    ui.add_space(5.0);
                                 }
                             }
-                        });
 
-                        ui.add_space(12.0);
-                        let eq_slider_w = (card_inner_w - 132.0).clamp(110.0, 640.0);
-                        for (i, label) in EQ_BAND_LABELS.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                ui.add_sized(
-                                    Vec2::new(50.0, 18.0),
-                                    egui::Label::new(
-                                        RichText::new(*label)
-                                            .monospace()
-                                            .size(11.0)
-                                            .color(TEXT_MUTED),
-                                    ),
-                                );
-                                ui.add_space(6.0);
-                                let mut val = self.eq.gains_db[i] as f64;
-                                if studio_slider(
-                                    ui,
-                                    ("eq_band", i),
-                                    &mut val,
-                                    -(EQ_MAX_GAIN_DB as f64)..=(EQ_MAX_GAIN_DB as f64),
-                                    eq_slider_w,
-                                    if self.eq.enabled { ACCENT_BRASS } else { TEXT_DIMMED },
-                                )
-                                .changed()
-                                {
-                                    self.eq.gains_db[i] = val as f32;
-                                    self.eq.preset = EqPreset::Custom;
-                                    self.eq.enabled = true;
-                                    eq_changed = true;
-                                }
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.label(
-                                        RichText::new(format!("{:+.1} dB", self.eq.gains_db[i]))
-                                            .monospace()
-                                            .size(10.5)
-                                            .color(if self.eq.enabled { ACCENT_GOLD } else { TEXT_DIMMED }),
+                            ui.add_space(8.0);
+                            let eq_slider_w = (card_inner_w - 132.0).clamp(110.0, 640.0);
+                            for (i, label) in EQ_BAND_LABELS.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.add_sized(
+                                        Vec2::new(50.0, 18.0),
+                                        egui::Label::new(
+                                            RichText::new(*label)
+                                                .monospace()
+                                                .size(11.0)
+                                                .color(TEXT_MUTED),
+                                        ),
                                     );
+                                    ui.add_space(6.0);
+                                    let mut val = self.eq.gains_db[i] as f64;
+                                    if studio_slider(
+                                        ui,
+                                        ("eq_band", i),
+                                        &mut val,
+                                        -(EQ_MAX_GAIN_DB as f64)..=(EQ_MAX_GAIN_DB as f64),
+                                        eq_slider_w,
+                                        ACCENT_BRASS,
+                                    )
+                                    .changed()
+                                    {
+                                        self.eq.gains_db[i] = val as f32;
+                                        self.eq.preset = EqPreset::Custom;
+                                        self.eq.enabled = true;
+                                        eq_changed = true;
+                                    }
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.label(
+                                            RichText::new(format!("{:+.1} dB", self.eq.gains_db[i]))
+                                                .monospace()
+                                                .size(10.5)
+                                                .color(ACCENT_GOLD),
+                                        );
+                                    });
                                 });
-                            });
-                            ui.add_space(4.0);
+                                ui.add_space(4.0);
+                            }
                         }
                     });
                 if toggle_autoplay {

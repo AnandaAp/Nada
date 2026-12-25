@@ -18,7 +18,8 @@ use crate::library::{load_library, save_library, LocalLibrary};
 use crate::lyrics::{active_lyric_index, fetch_lyrics, LyricsData};
 use crate::media::{MediaEngine, MediaSnapshot, PlayRequest, StreamInput};
 use crate::offline::{
-    format_bytes, load_offline_index, offline_dir, save_offline_index, OfflineIndex,
+    format_bytes, load_offline_index, offline_dir, safe_offline_filename, save_offline_index,
+    OfflineEntry, OfflineIndex,
 };
 use crate::profile::{
     containing_folder_url, default_backup_path, format_listen_duration, profile_initials,
@@ -716,7 +717,7 @@ fn glisse_tab_button(
     }
     if ui.is_rect_visible(rect) {
         let fg = if active {
-            Color32::WHITE
+            BG_STUDIO
         } else if response.hovered() {
             TEXT_MAIN
         } else {
@@ -731,6 +732,122 @@ fn glisse_tab_button(
         );
     }
     response
+}
+
+/// Applies Stitch floating obsidian glass styling to a right-click context menu.
+fn style_glass_context_menu(ui: &mut Ui) {
+    ui.set_min_width(244.0);
+    ui.set_max_width(276.0);
+    ui.spacing_mut().item_spacing = Vec2::new(6.0, 2.0);
+    let vis = ui.visuals_mut();
+    vis.window_fill = Color32::from_rgba_unmultiplied(18, 18, 26, 244);
+    vis.window_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 28));
+    vis.window_corner_radius = CornerRadius::same(16);
+}
+
+fn context_menu_divider(ui: &mut Ui) {
+    ui.add_space(3.0);
+    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(
+        r,
+        CornerRadius::ZERO,
+        Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+    );
+    ui.add_space(3.0);
+}
+
+fn context_menu_header(
+    ui: &mut Ui,
+    title: &str,
+    artist: &str,
+    duration: Option<u32>,
+    cover_tex: Option<egui::TextureId>,
+) {
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let (thumb_rect, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+        if let Some(tid) = cover_tex {
+            paint_rounded_image_tinted_uv(
+                ui.painter(),
+                thumb_rect,
+                CornerRadius::same(8),
+                tid,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        } else {
+            ui.painter().rect_filled(thumb_rect, CornerRadius::same(8), SURFACE_CARD);
+            paint_icon(ui, ui.painter(), thumb_rect.center(), 13.0, IconKind::Play, TEXT_DIMMED);
+        }
+        ui.painter().rect_stroke(
+            thumb_rect,
+            CornerRadius::same(8),
+            Stroke::new(0.75, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+            StrokeKind::Inside,
+        );
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.add(
+                egui::Label::new(RichText::new(title).strong().size(12.5).color(TEXT_MAIN))
+                    .truncate(),
+            );
+            let mut sub = artist.to_string();
+            if let Some(d) = duration.filter(|&v| v > 0) {
+                if !sub.is_empty() {
+                    sub.push_str(" · ");
+                }
+                sub.push_str(&format_duration(d as f64));
+            }
+            if !sub.is_empty() {
+                ui.add(
+                    egui::Label::new(RichText::new(sub).size(10.5).color(TEXT_MUTED)).truncate(),
+                );
+            }
+        });
+    });
+    context_menu_divider(ui);
+}
+
+fn context_menu_row(
+    ui: &mut Ui,
+    icon: IconKind,
+    label: &str,
+    accent: Option<Color32>,
+    show_chevron: bool,
+) -> bool {
+    let w = ui.available_width().max(180.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        let fill = if accent.is_some() {
+            Color32::from_rgba_unmultiplied(217, 119, 6, 34)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 16)
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(9), fill);
+    }
+    let fg = accent.unwrap_or(if resp.hovered() { Color32::WHITE } else { TEXT_MAIN });
+    let icon_col = accent.unwrap_or(if resp.hovered() { ACCENT_GOLD } else { TEXT_MUTED });
+    let icon_pos = Pos2::new(rect.left() + 14.0, rect.center().y);
+    paint_icon(ui, ui.painter(), icon_pos, 13.5, icon, icon_col);
+    ui.painter().text(
+        Pos2::new(rect.left() + 30.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(12.0),
+        fg,
+    );
+    if show_chevron {
+        ui.painter().text(
+            Pos2::new(rect.right() - 10.0, rect.center().y - 1.0),
+            egui::Align2::RIGHT_CENTER,
+            "›",
+            FontId::proportional(15.0),
+            accent.unwrap_or(TEXT_DIMMED),
+        );
+    }
+    resp.clicked()
 }
 
 pub fn glisse_icon_text_button(
@@ -1160,6 +1277,10 @@ enum AsyncEvent {
         res: Result<LyricsData, String>,
     },
     UpdateChecked(Result<UpdateCheckResult, String>),
+    OfflineDownloadFinished {
+        track_id: String,
+        res: Result<OfflineEntry, String>,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -1514,6 +1635,7 @@ pub struct NadaApp {
     offline_index: OfflineIndex,
     offline_modal: OfflineModal,
     offline_filter: u8,
+    offline_downloading: HashSet<String>,
     // Update checker (GitHub Releases)
     update_checking: bool,
     update_status: Option<Result<UpdateCheckResult, String>>,
@@ -1699,6 +1821,7 @@ impl NadaApp {
         ));
         let _ = media_slot.set(media.clone());
         media.set_volume(prefs.volume);
+        media.set_eq(prefs.eq.clone());
         let app_icon_tex = image::load_from_memory(include_bytes!("../icons/32x32.png"))
             .ok()
             .map(|img| {
@@ -1852,6 +1975,7 @@ impl NadaApp {
             offline_index,
             offline_modal: OfflineModal::None,
             offline_filter: 0,
+            offline_downloading: HashSet::new(),
             update_checking: false,
             update_status: None,
             fs_last_pointer_move: Instant::now(),
@@ -2424,6 +2548,39 @@ impl NadaApp {
         // Inform media engine immediately so loading state reflects right away
         self.media.stop();
 
+        // Prefer local offline file when audio-only mode is active and the file exists on disk.
+        if !self.want_video {
+            if let Some(entry_path) = self.offline_index.entry_path(&self.offline_dir, &track.id) {
+                if let Ok(meta) = std::fs::metadata(&entry_path) {
+                    if meta.is_file() && meta.len() > 0 {
+                        let mime = if entry_path
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("m4a"))
+                        {
+                            "audio/mp4"
+                        } else {
+                            "audio/webm; codecs=opus"
+                        };
+                        self.status_text = None;
+                        self.media.play(PlayRequest {
+                            session_id: pid,
+                            audio_candidates: vec![StreamInput {
+                                url: format!("local://{}", entry_path.display()),
+                                mime: mime.to_string(),
+                            }],
+                            muxed_candidates: Vec::new(),
+                            video_candidates: Vec::new(),
+                            want_video: false,
+                            start_pos_secs: start_pos,
+                            autoplay,
+                        });
+                        return;
+                    }
+                }
+            }
+        }
+
         let backend = self.backend.clone();
         let tx = self.ev_tx.clone();
         let vid_id = track.id.clone();
@@ -2435,6 +2592,110 @@ impl NadaApp {
                 autoplay,
                 res,
             });
+            ctx.request_repaint();
+        });
+    }
+
+    fn start_offline_download(&mut self, track: Track, ctx: egui::Context) {
+        if self.offline_index.entries.iter().any(|e| e.id == track.id) {
+            self.show_toast("Lagu sudah tersimpan luring");
+            return;
+        }
+        if !self.offline_downloading.insert(track.id.clone()) {
+            self.show_toast("Sedang mengunduh lagu ini…");
+            return;
+        }
+        self.show_toast(format!("Mengunduh luring: {}", track.name));
+
+        let backend = self.backend.clone();
+        let tx = self.ev_tx.clone();
+        let dir = self.offline_dir.clone();
+        let quality = self.audio_quality;
+        let proxy_token = backend.proxy_auth_token();
+        let track_id = track.id.clone();
+        self.rt.spawn(async move {
+            let res = async {
+                let streams = backend.streams(&track.id).await?;
+                let target_bps: u32 = match quality {
+                    AudioQualityPref::High => 160_000,
+                    AudioQualityPref::Normal => 128_000,
+                    AudioQualityPref::DataSaver => 64_000,
+                };
+                let cand = streams
+                    .audio
+                    .iter()
+                    .min_by_key(|a| (a.bitrate as i64 - target_bps as i64).unsigned_abs())
+                    .or_else(|| streams.audio.first())
+                    .ok_or_else(|| "Stream audio tidak tersedia".to_string())?
+                    .clone();
+
+                tokio::fs::create_dir_all(&dir)
+                    .await
+                    .map_err(|e| format!("Gagal membuat folder: {e}"))?;
+                let (file_name, format_label) = safe_offline_filename(&track.id, &cand.mime);
+                let final_path = dir.join(&file_name);
+                let part_path = dir.join(format!("{file_name}.part"));
+
+                let mut headers = reqwest::header::HeaderMap::new();
+                if !proxy_token.is_empty() {
+                    if let Ok(mut val) = reqwest::header::HeaderValue::from_str(&proxy_token) {
+                        val.set_sensitive(true);
+                        headers.insert(
+                            reqwest::header::HeaderName::from_static("x-nada-proxy-token"),
+                            val,
+                        );
+                    }
+                }
+                let client = reqwest::Client::builder()
+                    .default_headers(headers)
+                    .connect_timeout(Duration::from_secs(10))
+                    .timeout(Duration::from_secs(120))
+                    .build()
+                    .map_err(|e| format!("Gagal membuat HTTP client: {e}"))?;
+                let resp = client
+                    .get(&cand.url)
+                    .send()
+                    .await
+                    .map_err(|e| format!("Gagal mengunduh: {e}"))?;
+                if !resp.status().is_success() {
+                    return Err(format!("Server mengembalikan HTTP {}", resp.status()));
+                }
+                let bytes = resp
+                    .bytes()
+                    .await
+                    .map_err(|e| format!("Gagal membaca data audio: {e}"))?;
+                if bytes.is_empty() {
+                    return Err("File audio kosong".to_string());
+                }
+                let size_bytes = bytes.len() as u64;
+                tokio::fs::write(&part_path, &bytes)
+                    .await
+                    .map_err(|e| format!("Gagal menulis file: {e}"))?;
+                if final_path.exists() {
+                    let _ = tokio::fs::remove_file(&final_path).await;
+                }
+                tokio::fs::rename(&part_path, &final_path)
+                    .await
+                    .map_err(|e| format!("Gagal menyimpan file: {e}"))?;
+
+                let now_unix = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                Ok(OfflineEntry {
+                    id: track.id,
+                    title: track.name,
+                    artist: track.artist,
+                    duration: track.duration,
+                    file_name,
+                    size_bytes,
+                    format: format_label,
+                    downloaded_at_unix: now_unix,
+                })
+            }
+            .await;
+
+            let _ = tx.send(AsyncEvent::OfflineDownloadFinished { track_id, res });
             ctx.request_repaint();
         });
     }
@@ -2948,6 +3209,26 @@ impl NadaApp {
                     }
                     self.update_status = Some(res);
                 }
+                AsyncEvent::OfflineDownloadFinished { track_id, res } => {
+                    self.offline_downloading.remove(&track_id);
+                    match res {
+                        Ok(entry) => {
+                            let title = entry.title.clone();
+                            self.offline_index.entries.retain(|e| e.id != entry.id);
+                            self.offline_index.entries.insert(0, entry);
+                            if let Err(e) =
+                                save_offline_index(&self.offline_dir, &self.offline_index)
+                            {
+                                self.show_toast(format!("Indeks gagal disimpan: {e}"));
+                            } else {
+                                self.show_toast(format!("Tersimpan luring: {title}"));
+                            }
+                        }
+                        Err(e) => {
+                            self.show_toast(format!("Gagal unduh luring: {e}"));
+                        }
+                    }
+                }
             }
         }
 
@@ -3290,7 +3571,7 @@ impl NadaApp {
                                             Shape::rect_filled(
                                                 pill_rect,
                                                 CornerRadius::same(12),
-                                                GLASS_TERRACOTTA,
+                                                ACCENT_BRASS,
                                             ),
                                         );
                                     });
@@ -7346,42 +7627,36 @@ impl NadaApp {
                                     play_queue_idx = Some(*q_idx);
                                 }
                                 let liked_now = self.library.is_liked(&t.id);
+                                let menu_cov = t.cover.as_ref().and_then(|u| self.covers.get(u)).map(|tex| tex.id());
                                 resp.context_menu(|ui| {
-                                    ui.set_min_width(210.0);
-                                    ui.label(
-                                        RichText::new(&t.name)
-                                            .strong()
-                                            .size(12.5)
-                                            .color(TEXT_MAIN),
-                                    );
-                                    ui.separator();
-                                    if ui.button("Putar sekarang").clicked() {
+                                    style_glass_context_menu(ui);
+                                    context_menu_header(ui, &t.name, &t.artist, t.duration, menu_cov);
+                                    if context_menu_row(ui, IconKind::Play, "Putar sekarang", None, false) {
                                         play_queue_idx = Some(*q_idx);
                                         ui.close();
                                     }
-                                    if ui.button("Putar selanjutnya").clicked() {
+                                    if context_menu_row(ui, IconKind::Next, "Putar selanjutnya", None, false) {
                                         play_next_track = Some(t.clone());
                                         ui.close();
                                     }
-                                    ui.separator();
-                                    if ui
-                                        .button(if liked_now {
-                                            "Disukai (Hapus)"
-                                        } else {
-                                            "Suka lagu"
-                                        })
-                                        .clicked()
-                                    {
+                                    context_menu_divider(ui);
+                                    if context_menu_row(
+                                        ui,
+                                        IconKind::Favorite,
+                                        if liked_now { "Disukai (Hapus)" } else { "Suka lagu" },
+                                        liked_now.then_some(GLASS_TERRACOTTA),
+                                        false,
+                                    ) {
                                         like_track = Some(t.clone());
                                         ui.close();
                                     }
-                                    if ui
-                                        .button(
-                                            RichText::new("Tambahkan ke playlist…")
-                                                .color(ACCENT_GOLD),
-                                        )
-                                        .clicked()
-                                    {
+                                    if context_menu_row(
+                                        ui,
+                                        IconKind::AddPlaylist,
+                                        "Tambahkan ke playlist",
+                                        Some(ACCENT_GOLD),
+                                        true,
+                                    ) {
                                         add_pl_track = Some(t.clone());
                                         ui.close();
                                     }
@@ -7581,39 +7856,40 @@ impl NadaApp {
                                         play_ap_idx = Some(*ai);
                                     }
                                     let liked_now = self.library.is_liked(&t.id);
+                                    let menu_cov = t.cover.as_ref().and_then(|u| self.covers.get(u)).map(|tex| tex.id());
                                     resp.context_menu(|ui| {
-                                        ui.set_min_width(210.0);
-                                        if ui.button("Putar sekarang").clicked() {
+                                        style_glass_context_menu(ui);
+                                        context_menu_header(ui, &t.name, &t.artist, t.duration, menu_cov);
+                                        if context_menu_row(ui, IconKind::Play, "Putar sekarang", None, false) {
                                             play_ap_idx = Some(*ai);
                                             ui.close();
                                         }
-                                        if ui.button("Putar selanjutnya").clicked() {
+                                        if context_menu_row(ui, IconKind::Next, "Putar selanjutnya", None, false) {
                                             play_next_track = Some(t.clone());
                                             ui.close();
                                         }
-                                        if ui.button("Tambahkan ke antrean").clicked() {
+                                        if context_menu_row(ui, IconKind::AddQueue, "Tambahkan ke antrean", None, false) {
                                             enqueue_track = Some(t.clone());
                                             ui.close();
                                         }
-                                        ui.separator();
-                                        if ui
-                                            .button(if liked_now {
-                                                "Disukai (Hapus)"
-                                            } else {
-                                                "Suka lagu"
-                                            })
-                                            .clicked()
-                                        {
+                                        context_menu_divider(ui);
+                                        if context_menu_row(
+                                            ui,
+                                            IconKind::Favorite,
+                                            if liked_now { "Disukai (Hapus)" } else { "Suka lagu" },
+                                            liked_now.then_some(GLASS_TERRACOTTA),
+                                            false,
+                                        ) {
                                             like_track = Some(t.clone());
                                             ui.close();
                                         }
-                                        if ui
-                                            .button(
-                                                RichText::new("Tambahkan ke playlist…")
-                                                    .color(ACCENT_GOLD),
-                                            )
-                                            .clicked()
-                                        {
+                                        if context_menu_row(
+                                            ui,
+                                            IconKind::AddPlaylist,
+                                            "Tambahkan ke playlist",
+                                            Some(ACCENT_GOLD),
+                                            true,
+                                        ) {
                                             add_pl_track = Some(t.clone());
                                             ui.close();
                                         }
@@ -7793,7 +8069,7 @@ impl NadaApp {
                                                 egui::Align2::CENTER_CENTER,
                                                 label,
                                                 FontId::proportional(11.5),
-                                                if active { Color32::WHITE } else { TEXT_MUTED },
+                                                if active { BG_STUDIO } else { TEXT_MUTED },
                                             );
                                             if resp.clicked() && !active {
                                                 self.audio_quality = *q;
@@ -7833,7 +8109,7 @@ impl NadaApp {
                                                 egui::Align2::CENTER_CENTER,
                                                 label,
                                                 FontId::proportional(11.5),
-                                                if active { Color32::WHITE } else { TEXT_MUTED },
+                                                if active { BG_STUDIO } else { TEXT_MUTED },
                                             );
                                             if resp.clicked() && !active {
                                                 self.audio_quality = *q;
@@ -7979,6 +8255,7 @@ impl NadaApp {
                 }
                 if eq_changed {
                     self.eq.sanitize();
+                    self.media.set_eq(self.eq.clone());
                     self.prefs_dirty_at = Some(Instant::now());
                 }
 
@@ -9115,7 +9392,7 @@ impl NadaApp {
                                 );
                                 ui.painter().set(
                                     pill_bg_idx,
-                                    Shape::rect_filled(pill, CornerRadius::same(12), GLASS_TERRACOTTA),
+                                    Shape::rect_filled(pill, CornerRadius::same(12), ACCENT_BRASS),
                                 );
                             });
                         });
@@ -9497,6 +9774,7 @@ impl NadaApp {
         let mut ctx_enqueue: Option<Track> = None;
         let mut ctx_like_track: Option<Track> = None;
         let mut ctx_add_pl_track: Option<Track> = None;
+        let mut ctx_download_track: Option<Track> = None;
         let mut covers_to_load: Vec<Option<String>> = Vec::new();
 
         for shelf in &self.shelves {
@@ -9731,22 +10009,10 @@ impl NadaApp {
                                 }
                                 if item.kind == "track" {
                                     let liked_now = self.library.is_liked(&item.id);
+                                    let menu_cov = item.cover.as_ref().and_then(|u| self.covers.get(u)).map(|tex| tex.id());
                                     resp.context_menu(|ui| {
-                                        ui.set_min_width(216.0);
-                                        ui.label(
-                                            RichText::new(&item.name)
-                                                .strong()
-                                                .size(12.5)
-                                                .color(TEXT_MAIN),
-                                        );
-                                        if !item.artist.is_empty() {
-                                            ui.label(
-                                                RichText::new(&item.artist)
-                                                    .size(11.0)
-                                                    .color(TEXT_MUTED),
-                                            );
-                                        }
-                                        ui.separator();
+                                        style_glass_context_menu(ui);
+                                        context_menu_header(ui, &item.name, &item.artist, item.duration, menu_cov);
                                         let mk_track = || Track {
                                             id: item.id.clone(),
                                             name: item.name.clone(),
@@ -9755,7 +10021,7 @@ impl NadaApp {
                                             cover: item.cover.clone(),
                                             video: item.video,
                                         };
-                                        if ui.button("Putar sekarang").clicked() {
+                                        if context_menu_row(ui, IconKind::Play, "Putar sekarang", None, false) {
                                             let tracks: Vec<Track> = shelf
                                                 .items
                                                 .iter()
@@ -9776,32 +10042,57 @@ impl NadaApp {
                                             clicked_track_action = Some((tracks, pos, item.video));
                                             ui.close();
                                         }
-                                        if ui.button("Putar selanjutnya").clicked() {
+                                        if context_menu_row(ui, IconKind::Next, "Putar selanjutnya", None, false) {
                                             ctx_play_next = Some(mk_track());
                                             ui.close();
                                         }
-                                        if ui.button("Tambahkan ke antrean").clicked() {
+                                        if context_menu_row(ui, IconKind::AddQueue, "Tambahkan ke antrean", None, false) {
                                             ctx_enqueue = Some(mk_track());
                                             ui.close();
                                         }
-                                        ui.separator();
-                                        let like_lbl = if liked_now {
-                                            "Disukai (Hapus)"
-                                        } else {
-                                            "Suka lagu"
-                                        };
-                                        if ui.button(like_lbl).clicked() {
+                                        context_menu_divider(ui);
+                                        if context_menu_row(
+                                            ui,
+                                            IconKind::Favorite,
+                                            if liked_now { "Disukai (Hapus)" } else { "Suka lagu" },
+                                            liked_now.then_some(GLASS_TERRACOTTA),
+                                            false,
+                                        ) {
                                             ctx_like_track = Some(mk_track());
                                             ui.close();
                                         }
-                                        if ui
-                                            .button(
-                                                RichText::new("Tambahkan ke playlist…")
-                                                    .color(ACCENT_GOLD),
-                                            )
-                                            .clicked()
-                                        {
+                                        if context_menu_row(
+                                            ui,
+                                            IconKind::AddPlaylist,
+                                            "Tambahkan ke playlist",
+                                            Some(ACCENT_GOLD),
+                                            true,
+                                        ) {
                                             ctx_add_pl_track = Some(mk_track());
+                                            ui.close();
+                                        }
+                                        let is_saved = self
+                                            .offline_index
+                                            .entries
+                                            .iter()
+                                            .any(|e| e.id == item.id);
+                                        let is_dl = self.offline_downloading.contains(&item.id);
+                                        if context_menu_row(
+                                            ui,
+                                            IconKind::Download,
+                                            if is_saved {
+                                                "Tersimpan luring"
+                                            } else if is_dl {
+                                                "Mengunduh…"
+                                            } else {
+                                                "Unduh luring"
+                                            },
+                                            is_saved.then_some(STATUS_JADE),
+                                            false,
+                                        ) {
+                                            if !is_saved && !is_dl {
+                                                ctx_download_track = Some(mk_track());
+                                            }
                                             ui.close();
                                         }
                                     });
@@ -9856,6 +10147,9 @@ impl NadaApp {
         }
         if let Some(t) = ctx_add_pl_track {
             self.playlist_modal = PlaylistModal::AddTrack { track: t };
+        }
+        if let Some(t) = ctx_download_track {
+            self.start_offline_download(t, ctx.clone());
         }
     }
 
@@ -10608,6 +10902,7 @@ impl NadaApp {
             AddToQueue(usize),
             ToggleLike(usize),
             AddToPlaylist(usize),
+            Download(usize),
         }
         let mut ctx_action: Option<TrackListAction> = None;
 
@@ -10736,49 +11031,65 @@ impl NadaApp {
                 clicked_idx = Some(idx);
             }
             let liked_now = self.library.is_liked(&track.id);
+            let menu_cov = track.cover.as_ref().and_then(|u| self.covers.get(u)).map(|tex| tex.id());
             resp.context_menu(|ui| {
-                ui.set_min_width(216.0);
-                ui.label(
-                    RichText::new(&track.name)
-                        .strong()
-                        .size(12.5)
-                        .color(TEXT_MAIN),
-                );
-                if !track.artist.is_empty() {
-                    ui.label(
-                        RichText::new(&track.artist)
-                            .size(11.0)
-                            .color(TEXT_MUTED),
-                    );
-                }
-                ui.separator();
-                if ui.button("Putar sekarang").clicked() {
+                style_glass_context_menu(ui);
+                context_menu_header(ui, &track.name, &track.artist, track.duration, menu_cov);
+                if context_menu_row(ui, IconKind::Play, "Putar sekarang", None, false) {
                     ctx_action = Some(TrackListAction::PlayNow(idx));
                     ui.close();
                 }
-                if ui.button("Putar selanjutnya").clicked() {
+                if context_menu_row(ui, IconKind::Next, "Putar selanjutnya", None, false) {
                     ctx_action = Some(TrackListAction::PlayNext(idx));
                     ui.close();
                 }
-                if ui.button("Tambahkan ke antrean").clicked() {
+                if context_menu_row(ui, IconKind::AddQueue, "Tambahkan ke antrean", None, false) {
                     ctx_action = Some(TrackListAction::AddToQueue(idx));
                     ui.close();
                 }
-                ui.separator();
-                let like_lbl = if liked_now {
-                    "Disukai (Hapus)"
-                } else {
-                    "Suka lagu"
-                };
-                if ui.button(like_lbl).clicked() {
+                context_menu_divider(ui);
+                if context_menu_row(
+                    ui,
+                    IconKind::Favorite,
+                    if liked_now { "Disukai (Hapus)" } else { "Suka lagu" },
+                    liked_now.then_some(GLASS_TERRACOTTA),
+                    false,
+                ) {
                     ctx_action = Some(TrackListAction::ToggleLike(idx));
                     ui.close();
                 }
-                if ui
-                    .button(RichText::new("Tambahkan ke playlist…").color(ACCENT_GOLD))
-                    .clicked()
-                {
+                if context_menu_row(
+                    ui,
+                    IconKind::AddPlaylist,
+                    "Tambahkan ke playlist",
+                    Some(ACCENT_GOLD),
+                    true,
+                ) {
                     ctx_action = Some(TrackListAction::AddToPlaylist(idx));
+                    ui.close();
+                }
+                let is_saved = self
+                    .offline_index
+                    .entries
+                    .iter()
+                    .any(|e| e.id == track.id);
+                let is_dl = self.offline_downloading.contains(&track.id);
+                if context_menu_row(
+                    ui,
+                    IconKind::Download,
+                    if is_saved {
+                        "Tersimpan luring"
+                    } else if is_dl {
+                        "Mengunduh…"
+                    } else {
+                        "Unduh luring"
+                    },
+                    is_saved.then_some(STATUS_JADE),
+                    false,
+                ) {
+                    if !is_saved && !is_dl {
+                        ctx_action = Some(TrackListAction::Download(idx));
+                    }
                     ui.close();
                 }
             });
@@ -10815,6 +11126,11 @@ impl NadaApp {
                 TrackListAction::AddToPlaylist(idx) => {
                     if let Some(t) = self.results.get(idx).cloned() {
                         self.playlist_modal = PlaylistModal::AddTrack { track: t };
+                    }
+                }
+                TrackListAction::Download(idx) => {
+                    if let Some(t) = self.results.get(idx).cloned() {
+                        self.start_offline_download(t, ctx.clone());
                     }
                 }
             }
@@ -11131,19 +11447,22 @@ impl NadaApp {
                                     if resp.clicked() && drag_active.is_none() {
                                         jump_to = Some(i);
                                     }
+                                    let menu_cov = t.cover.as_ref().and_then(|u| self.covers.get(u)).map(|tex| tex.id());
                                     resp.context_menu(|ui| {
                                         q_menu_open = true;
-                                        ui.set_min_width(164.0);
-                                        if ui.button("Hapus dari antrean").clicked() {
-                                            q_action = Some(QueueAction::Remove(i));
-                                            ui.close();
-                                        }
-                                        if ui.button("Putar sekarang").clicked() {
+                                        style_glass_context_menu(ui);
+                                        context_menu_header(ui, &t.name, &t.artist, t.duration, menu_cov);
+                                        if context_menu_row(ui, IconKind::Play, "Putar sekarang", None, false) {
                                             q_action = Some(QueueAction::PlayNow(i));
                                             ui.close();
                                         }
-                                        if ui.button("Putar selanjutnya").clicked() {
+                                        if context_menu_row(ui, IconKind::Next, "Putar selanjutnya", None, false) {
                                             q_action = Some(QueueAction::PlayNext(i));
+                                            ui.close();
+                                        }
+                                        context_menu_divider(ui);
+                                        if context_menu_row(ui, IconKind::Clear, "Hapus dari antrean", Some(GLASS_TERRACOTTA), false) {
+                                            q_action = Some(QueueAction::Remove(i));
                                             ui.close();
                                         }
                                     });
@@ -11387,45 +11706,41 @@ impl NadaApp {
                                             ap_action = Some(AutoplayAction::PlayNow(ai));
                                         }
                                         let liked_now = self.library.is_liked(&at.id);
+                                        let menu_cov = at.cover.as_ref().and_then(|u| self.covers.get(u)).map(|tex| tex.id());
                                         resp.context_menu(|ui| {
                                             q_menu_open = true;
-                                            ui.set_min_width(210.0);
-                                            ui.label(
-                                                RichText::new(&at.name)
-                                                    .strong()
-                                                    .size(12.5)
-                                                    .color(TEXT_MAIN),
-                                            );
-                                            ui.separator();
-                                            if ui.button("Putar sekarang").clicked() {
+                                            style_glass_context_menu(ui);
+                                            context_menu_header(ui, &at.name, &at.artist, at.duration, menu_cov);
+                                            if context_menu_row(ui, IconKind::Play, "Putar sekarang", None, false) {
                                                 ap_action = Some(AutoplayAction::PlayNow(ai));
                                                 ui.close();
                                             }
-                                            if ui.button("Putar selanjutnya").clicked() {
+                                            if context_menu_row(ui, IconKind::Next, "Putar selanjutnya", None, false) {
                                                 ap_action = Some(AutoplayAction::PlayNext(ai));
                                                 ui.close();
                                             }
-                                            if ui.button("Tambahkan ke antrean").clicked() {
+                                            if context_menu_row(ui, IconKind::AddQueue, "Tambahkan ke antrean", None, false) {
                                                 ap_action = Some(AutoplayAction::AddToQueue(ai));
                                                 ui.close();
                                             }
-                                            ui.separator();
-                                            let like_lbl = if liked_now {
-                                                "Disukai (Hapus)"
-                                            } else {
-                                                "Suka lagu"
-                                            };
-                                            if ui.button(like_lbl).clicked() {
+                                            context_menu_divider(ui);
+                                            if context_menu_row(
+                                                ui,
+                                                IconKind::Favorite,
+                                                if liked_now { "Disukai (Hapus)" } else { "Suka lagu" },
+                                                liked_now.then_some(GLASS_TERRACOTTA),
+                                                false,
+                                            ) {
                                                 q_like_track = Some(at.clone());
                                                 ui.close();
                                             }
-                                            if ui
-                                                .button(
-                                                    RichText::new("Tambahkan ke playlist…")
-                                                        .color(ACCENT_GOLD),
-                                                )
-                                                .clicked()
-                                            {
+                                            if context_menu_row(
+                                                ui,
+                                                IconKind::AddPlaylist,
+                                                "Tambahkan ke playlist",
+                                                Some(ACCENT_GOLD),
+                                                true,
+                                            ) {
                                                 q_add_pl_track = Some(at.clone());
                                                 ui.close();
                                             }

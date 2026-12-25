@@ -24,6 +24,8 @@ use symphonia_core::meta::MetadataOptions;
 use symphonia_core::units::{Time, TimeBase};
 use symphonia_opus::OpusDecoder;
 
+use crate::eq::{EqSettings, FiveBandEq};
+
 // ============================================================================
 // HTTP Range Seekable MediaSource for Local StreamProxy
 // ============================================================================
@@ -239,18 +241,31 @@ fn open_format_reader(
     mime: &str,
     cancel: Arc<AtomicBool>,
 ) -> Result<Box<dyn FormatReader>, String> {
-    let source = HttpRangeSource::open_with_client(client.clone(), url, cancel)?;
-    let mss = MediaSourceStream::new(Box::new(source), Default::default());
     let mut hint = Hint::new();
     let clean_mime = mime.split(';').next().unwrap_or("").trim();
     if !clean_mime.is_empty() {
         hint.mime_type(clean_mime);
     }
-    if clean_mime.contains("mp4") {
+    if clean_mime.contains("mp4") || clean_mime.contains("m4a") {
         hint.with_extension("mp4");
-    } else if clean_mime.contains("webm") {
+    } else if clean_mime.contains("webm") || clean_mime.contains("opus") {
         hint.with_extension("webm");
     }
+
+    let mss = if let Some(local_path) = url.strip_prefix("local://") {
+        let p = std::path::Path::new(local_path);
+        if clean_mime.is_empty() {
+            if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
+                hint.with_extension(ext);
+            }
+        }
+        let file = std::fs::File::open(p)
+            .map_err(|e| format!("Gagal membuka file luring: {e}"))?;
+        MediaSourceStream::new(Box::new(file), Default::default())
+    } else {
+        let source = HttpRangeSource::open_with_client(client.clone(), url, cancel)?;
+        MediaSourceStream::new(Box::new(source), Default::default())
+    };
 
     let probe = build_probe();
     probe
@@ -445,6 +460,8 @@ pub struct MediaEngine {
     cmd_tx: mpsc::Sender<EngineCmd>,
     shared: Arc<Mutex<MediaSnapshot>>,
     active_cancel: Arc<Mutex<Arc<AtomicBool>>>,
+    eq_state: Arc<Mutex<EqSettings>>,
+    eq_version: Arc<AtomicU64>,
 }
 
 impl MediaEngine {
@@ -456,14 +473,27 @@ impl MediaEngine {
         let (cmd_tx, cmd_rx) = mpsc::channel::<EngineCmd>();
         let shared = Arc::new(Mutex::new(MediaSnapshot::default()));
         let active_cancel = Arc::new(Mutex::new(Arc::new(AtomicBool::new(false))));
+        let eq_state = Arc::new(Mutex::new(EqSettings::default()));
+        let eq_version = Arc::new(AtomicU64::new(0));
 
         let shared_bg = shared.clone();
         let cancel_bg = active_cancel.clone();
+        let eq_state_bg = eq_state.clone();
+        let eq_version_bg = eq_version.clone();
 
         std::thread::Builder::new()
             .name("nada-media-coordinator".to_string())
             .spawn(move || {
-                run_media_coordinator(cmd_rx, shared_bg, cancel_bg, repaint, on_ended, proxy_token);
+                run_media_coordinator(
+                    cmd_rx,
+                    shared_bg,
+                    cancel_bg,
+                    eq_state_bg,
+                    eq_version_bg,
+                    repaint,
+                    on_ended,
+                    proxy_token,
+                );
             })
             .expect("failed to spawn media coordinator thread");
 
@@ -471,6 +501,8 @@ impl MediaEngine {
             cmd_tx,
             shared,
             active_cancel,
+            eq_state,
+            eq_version,
         }
     }
 
@@ -508,6 +540,12 @@ impl MediaEngine {
         let _ = self.cmd_tx.send(EngineCmd::SetVolume(vol.clamp(0.0, 1.0)));
     }
 
+    pub fn set_eq(&self, mut eq: EqSettings) {
+        eq.sanitize();
+        *self.eq_state.lock().unwrap() = eq;
+        self.eq_version.fetch_add(1, Ordering::Release);
+    }
+
     pub fn set_video_enabled(&self, enabled: bool) {
         let _ = self.cmd_tx.send(EngineCmd::SetVideoEnabled(enabled));
     }
@@ -542,6 +580,8 @@ fn run_media_coordinator(
     cmd_rx: mpsc::Receiver<EngineCmd>,
     shared: Arc<Mutex<MediaSnapshot>>,
     cancel_slot: Arc<Mutex<Arc<AtomicBool>>>,
+    eq_state: Arc<Mutex<EqSettings>>,
+    eq_version: Arc<AtomicU64>,
     repaint: Option<Arc<dyn Fn() + Send + Sync>>,
     on_ended: Option<Arc<dyn Fn(u64) + Send + Sync>>,
     proxy_token: String,
@@ -614,6 +654,8 @@ fn run_media_coordinator(
                 let repaint_clone = repaint.clone();
                 let on_ended_clone = on_ended.clone();
                 let client_clone = http_client.clone();
+                let eq_state_clone = eq_state.clone();
+                let eq_version_clone = eq_version.clone();
 
                 std::thread::Builder::new()
                     .name(format!("nada-decode-{}", req.session_id))
@@ -630,6 +672,8 @@ fn run_media_coordinator(
                             shared_clone,
                             repaint_clone,
                             on_ended_clone,
+                            eq_state_clone,
+                            eq_version_clone,
                         );
                     })
                     .ok();
@@ -932,6 +976,8 @@ fn run_playback_session(
     shared: Arc<Mutex<MediaSnapshot>>,
     repaint: Option<Arc<dyn Fn() + Send + Sync>>,
     on_ended: Option<Arc<dyn Fn(u64) + Send + Sync>>,
+    eq_state: Arc<Mutex<EqSettings>>,
+    eq_version: Arc<AtomicU64>,
 ) {
     let _video_cancel_guard = VideoCancelOnDrop(video_cancel.clone());
     let has_video = !req.video_candidates.is_empty() || !req.muxed_candidates.is_empty();
@@ -1109,6 +1155,11 @@ fn run_playback_session(
     let mut interleaved: Vec<f32> = Vec::new();
     let mut last_ui_tick = Instant::now();
     let mut audio_eof = false;
+    let mut eq_filters: Vec<FiveBandEq> = Vec::new();
+    let mut eq_enabled = false;
+    let mut eq_cached_version: u64 = u64::MAX;
+    let mut eq_cached_rate: u32 = 0;
+    let mut eq_cached_ch: u16 = 0;
 
     while !cancel.load(Ordering::Acquire) {
         // Process any pending seek requests (keep only the latest)
@@ -1137,6 +1188,7 @@ fn run_playback_session(
             }
             clock.reset(target_secs);
             audio_eof = false;
+            eq_cached_version = u64::MAX;
             let _ = vid_seek_tx.send(target_secs);
             {
                 let mut snap = shared.lock().unwrap();
@@ -1216,6 +1268,32 @@ fn run_playback_session(
                         interleaved.clear();
                         decoded.copy_to_vec_interleaved(&mut interleaved);
                         if !interleaved.is_empty() {
+                            let ver = eq_version.load(Ordering::Acquire);
+                            if ver != eq_cached_version
+                                || rate != eq_cached_rate
+                                || ch != eq_cached_ch
+                            {
+                                let cfg = eq_state.lock().unwrap().clone();
+                                eq_enabled =
+                                    cfg.enabled && cfg.gains_db.iter().any(|&g| g.abs() > 0.01);
+                                if eq_enabled {
+                                    eq_filters = (0..ch as usize)
+                                        .map(|_| FiveBandEq::new(rate as f32, cfg.gains_db))
+                                        .collect();
+                                } else {
+                                    eq_filters.clear();
+                                }
+                                eq_cached_version = ver;
+                                eq_cached_rate = rate;
+                                eq_cached_ch = ch;
+                            }
+                            if eq_enabled && eq_filters.len() == ch as usize {
+                                let ch_usize = ch as usize;
+                                for (idx, sample) in interleaved.iter_mut().enumerate() {
+                                    let c = idx % ch_usize;
+                                    *sample = eq_filters[c].process(*sample).clamp(-1.0, 1.0);
+                                }
+                            }
                             let epoch = clock.current_epoch();
                             if let Some(p) = &player {
                                 if let (Some(nz_ch), Some(nz_rate)) =

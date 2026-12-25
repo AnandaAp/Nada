@@ -109,6 +109,22 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Sanitizes a track id into a safe local filename + display format label (`Opus` / `M4A`).
+pub fn safe_offline_filename(id: &str, mime: &str) -> (String, String) {
+    let clean: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect();
+    let stem = if clean.is_empty() { "track" } else { &clean };
+    let lower = mime.to_ascii_lowercase();
+    if lower.contains("mp4") || lower.contains("m4a") || lower.contains("aac") {
+        (format!("{stem}.m4a"), "M4A".to_string())
+    } else {
+        (format!("{stem}.opus"), "Opus".to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,5 +182,13 @@ mod tests {
         assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(2048), "2 KB");
         assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MB");
+    }
+
+    #[test]
+    fn safe_offline_filename_sanitizes_and_picks_extension() {
+        let (f1, l1) = safe_offline_filename("../bad/id:123", "audio/webm; codecs=opus");
+        assert_eq!((f1.as_str(), l1.as_str()), ("badid123.opus", "Opus"));
+        let (f2, l2) = safe_offline_filename("abc-99", "audio/mp4; codecs=mp4a.40.2");
+        assert_eq!((f2.as_str(), l2.as_str()), ("abc-99.m4a", "M4A"));
     }
 }

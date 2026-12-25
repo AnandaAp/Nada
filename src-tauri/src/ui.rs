@@ -1663,6 +1663,8 @@ pub struct NadaApp {
     new_pl_cover_path: Option<String>,
     new_pl_seed_tracks: Vec<Track>,
     swipe_open_key: Option<String>,
+    swipe_drag_key: Option<String>,
+    swipe_drag_dx: f32,
     // Equalizer 5-band & Offline manager (Batch 5)
     eq: EqSettings,
     offline_dir: PathBuf,
@@ -2011,6 +2013,8 @@ impl NadaApp {
             new_pl_cover_path: None,
             new_pl_seed_tracks: Vec::new(),
             swipe_open_key: None,
+            swipe_drag_key: None,
+            swipe_drag_dx: 0.0,
             eq: prefs.eq,
             offline_dir: offline_path,
             offline_index,
@@ -8672,17 +8676,63 @@ impl NadaApp {
                                 );
 
                                 let is_dragged = drag_active.is_some_and(|d| d.from_idx == *q_idx);
+                                let swipe_key = format!("qv:{}", *q_idx);
+                                let is_swiping_this = self.swipe_drag_key.as_deref() == Some(swipe_key.as_str());
+                                let is_swipe_open = self.swipe_open_key.as_deref() == Some(swipe_key.as_str());
                                 if resp.drag_started_by(PointerButton::Primary) {
-                                    let grab = pointer_y
-                                        .map(|py| (py - base_r.top()).clamp(0.0, row_h))
-                                        .unwrap_or(row_h * 0.5);
-                                    self.queue_drag = Some(QueueDragState {
-                                        surface: "qv",
-                                        from_idx: *q_idx,
-                                        to_idx: *q_idx,
-                                        grab_offset_y: grab,
-                                    });
+                                    let px = ctx.input(|i| i.pointer.press_origin().map(|p| p.x)).unwrap_or(base_r.left());
+                                    let delta = resp.drag_delta();
+                                    let horizontal = delta.x.abs() > delta.y.abs() * 1.15 && px > base_r.left() + 34.0;
+                                    if horizontal {
+                                        self.swipe_drag_key = Some(swipe_key.clone());
+                                        self.swipe_drag_dx = if is_swipe_open { -148.0 } else { 0.0 };
+                                    } else {
+                                        self.swipe_open_key = None;
+                                        let grab = pointer_y
+                                            .map(|py| (py - base_r.top()).clamp(0.0, row_h))
+                                            .unwrap_or(row_h * 0.5);
+                                        self.queue_drag = Some(QueueDragState {
+                                            surface: "qv",
+                                            from_idx: *q_idx,
+                                            to_idx: *q_idx,
+                                            grab_offset_y: grab,
+                                        });
+                                    }
                                 }
+                                if is_swiping_this && resp.dragged() {
+                                    self.swipe_drag_dx += resp.drag_delta().x;
+                                    self.swipe_drag_dx = if self.swipe_drag_dx < -148.0 {
+                                        -148.0 + (self.swipe_drag_dx + 148.0) * 0.25
+                                    } else {
+                                        self.swipe_drag_dx.min(18.0)
+                                    };
+                                    ctx.request_repaint();
+                                }
+                                if is_swiping_this && resp.drag_stopped() {
+                                    if self.swipe_drag_dx < -56.0 {
+                                        self.swipe_open_key = Some(swipe_key.clone());
+                                    } else {
+                                        self.swipe_open_key = None;
+                                    }
+                                    self.swipe_drag_key = None;
+                                    self.swipe_drag_dx = 0.0;
+                                }
+                                let target_swipe_x = if is_swiping_this {
+                                    self.swipe_drag_dx
+                                } else if is_swipe_open {
+                                    -148.0
+                                } else {
+                                    0.0
+                                };
+                                let swipe_x = if is_swiping_this {
+                                    target_swipe_x
+                                } else {
+                                    ctx.animate_value_with_time(
+                                        ui.make_persistent_id(("qv_swipe_x", *q_idx)),
+                                        target_swipe_x,
+                                        0.18,
+                                    )
+                                };
 
                                 // Smooth neighbor displacement animation during drag; zero immediately when idle
                                 let target_shift = match (drag_active, cur_target) {
@@ -8720,7 +8770,97 @@ impl NadaApp {
                                     }
                                     _ => row_no,
                                 };
-                                let r = base_r.translate(Vec2::new(0.0, anim_shift));
+                                let r = base_r.translate(Vec2::new(swipe_x, anim_shift));
+
+                                // WhatsApp iOS-style swipe action tiles underneath the right edge
+                                if swipe_x < -4.0 && !is_dragged {
+                                    let revealed = (-swipe_x).clamp(0.0, 148.0);
+                                    let tray_r = Rect::from_min_max(
+                                        Pos2::new(base_r.right() - revealed, base_r.top() + 2.0),
+                                        Pos2::new(base_r.right(), base_r.bottom() - 2.0),
+                                    );
+                                    ui.painter().rect_filled(
+                                        tray_r,
+                                        CornerRadius::same(10),
+                                        Color32::from_rgb(38, 41, 56),
+                                    );
+                                    if revealed > 56.0 {
+                                        let more_r = Rect::from_min_max(
+                                            Pos2::new(base_r.right() - 148.0, base_r.top() + 2.0),
+                                            Pos2::new(base_r.right() - 74.0, base_r.bottom() - 2.0),
+                                        );
+                                        let del_r = Rect::from_min_max(
+                                            Pos2::new(base_r.right() - 74.0, base_r.top() + 2.0),
+                                            Pos2::new(base_r.right(), base_r.bottom() - 2.0),
+                                        );
+                                        ui.painter().rect_filled(
+                                            more_r,
+                                            CornerRadius { nw: 10, sw: 10, ne: 0, se: 0 },
+                                            Color32::from_rgb(46, 50, 68),
+                                        );
+                                        ui.painter().rect_filled(
+                                            del_r,
+                                            CornerRadius { nw: 0, sw: 0, ne: 10, se: 10 },
+                                            GLASS_TERRACOTTA,
+                                        );
+                                        let mut more_ui = ui.new_child(egui::UiBuilder::new().max_rect(more_r));
+                                        let m_resp = more_ui.allocate_rect(more_r, Sense::click());
+                                        paint_icon(ui, ui.painter(), more_r.center() - Vec2::new(0.0, 6.0), 15.0, IconKind::More, TEXT_MAIN);
+                                        ui.painter().text(more_r.center() + Vec2::new(0.0, 10.0), egui::Align2::CENTER_CENTER, "More", FontId::proportional(10.5), TEXT_MAIN);
+                                        if m_resp.hovered() {
+                                            ctx.set_cursor_icon(CursorIcon::PointingHand);
+                                        }
+                                        let q_liked_s = self.library.is_liked(&t.id);
+                                        let q_is_cur_s = Some(*q_idx) == self.queue_index;
+                                        let q_cov_s = t.cover.as_ref().and_then(|u| self.covers.get(u)).map(|tx| tx.id());
+                                        m_resp.context_menu(|ui| {
+                                            style_glass_context_menu(ui);
+                                            context_menu_header(ui, &t.name, &t.artist, t.duration, q_cov_s);
+                                            if !q_is_cur_s {
+                                                if context_menu_row(ui, IconKind::Play, "Putar sekarang", None, false) {
+                                                    play_queue_idx = Some(*q_idx);
+                                                    ui.close();
+                                                }
+                                            }
+                                            if context_menu_row(ui, IconKind::Next, "Putar selanjutnya", None, false) {
+                                                play_next_track = Some(t.clone());
+                                                ui.close();
+                                            }
+                                            context_menu_divider(ui);
+                                            if context_menu_row(
+                                                ui,
+                                                IconKind::Favorite,
+                                                if q_liked_s { "Disukai (Hapus)" } else { "Suka lagu" },
+                                                q_liked_s.then_some(GLASS_TERRACOTTA),
+                                                false,
+                                            ) {
+                                                like_track = Some(t.clone());
+                                                ui.close();
+                                            }
+                                            if context_menu_row(
+                                                ui,
+                                                IconKind::AddPlaylist,
+                                                "Tambahkan ke playlist",
+                                                Some(ACCENT_GOLD),
+                                                true,
+                                            ) {
+                                                add_pl_track = Some(t.clone());
+                                                ui.close();
+                                            }
+                                        });
+                                        let mut del_ui = ui.new_child(egui::UiBuilder::new().max_rect(del_r));
+                                        let d_resp = del_ui.allocate_rect(del_r, Sense::click());
+                                        paint_icon(ui, ui.painter(), del_r.center() - Vec2::new(0.0, 6.0), 14.0, IconKind::Clear, Color32::WHITE);
+                                        ui.painter().text(del_r.center() + Vec2::new(0.0, 10.0), egui::Align2::CENTER_CENTER, "Hapus", FontId::proportional(10.5), Color32::WHITE);
+                                        if d_resp.hovered() {
+                                            ctx.set_cursor_icon(CursorIcon::PointingHand);
+                                        }
+                                        if d_resp.clicked() {
+                                            remove_queue_idx = Some(*q_idx);
+                                            self.swipe_open_key = None;
+                                        }
+                                    }
+                                }
 
                                 if is_dragged {
                                     if let (Some(drag), Some(py)) = (drag_active, pointer_y) {
@@ -8919,7 +9059,11 @@ impl NadaApp {
                                 }
 
                                 if resp.clicked() && drag_active.is_none() {
-                                    play_queue_idx = Some(*q_idx);
+                                    if is_swipe_open {
+                                        self.swipe_open_key = None;
+                                    } else {
+                                        play_queue_idx = Some(*q_idx);
+                                    }
                                 }
                                 let liked_now = self.library.is_liked(&t.id);
                                 let is_cur_playing = Some(*q_idx) == self.queue_index;

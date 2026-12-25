@@ -1619,6 +1619,9 @@ pub struct NadaApp {
     last_toast_msg: String,
     view_anim_at: Instant,
     view_anim_dir: f32,
+    view_fade_out_at: Option<Instant>,
+    pending_view: Option<ActiveView>,
+    pending_back: bool,
     prefs_path: PathBuf,
     prefs_dirty_at: Option<Instant>,
     header_height: f32,
@@ -1967,6 +1970,9 @@ impl NadaApp {
             last_toast_msg: String::new(),
             view_anim_at: Instant::now(),
             view_anim_dir: 1.0,
+            view_fade_out_at: None,
+            pending_view: None,
+            pending_back: false,
             prefs_path,
             prefs_dirty_at: None,
             header_height: 140.0,
@@ -2192,17 +2198,63 @@ impl NadaApp {
     }
 
     fn navigate_to(&mut self, view: ActiveView) {
-        if self.view != view {
-            self.push_nav_history();
-            self.view = view;
-            self.status_text = None;
-            self.header_collapsed = false;
-            self.view_anim_at = Instant::now();
+        if self.view != view && self.pending_view.as_ref() != Some(&view) {
+            self.pending_view = Some(view);
+            self.pending_back = false;
+            self.view_fade_out_at = Some(Instant::now());
             self.view_anim_dir = 1.0;
         }
     }
 
-    fn go_back(&mut self, ctx: &egui::Context) {
+    fn apply_pending_view_swap(&mut self, ctx: &egui::Context) {
+        if self.pending_back {
+            self.pending_back = false;
+            self.pending_view = None;
+            self.perform_go_back(ctx);
+        } else if let Some(next) = self.pending_view.take() {
+            if self.view != next {
+                self.push_nav_history();
+                self.view = next;
+                self.status_text = None;
+                self.header_collapsed = false;
+            }
+        }
+        self.view_fade_out_at = None;
+        self.view_anim_at = Instant::now();
+    }
+
+    /// Drives a true 2-phase Fade-Out (120ms) -> Swap -> Fade-In (280ms Quintic Expo-Out).
+    /// Returns `(opacity, slide_x)`.
+    fn step_view_transition(&mut self, ctx: &egui::Context) -> (f32, f32) {
+        if let Some(out_at) = self.view_fade_out_at {
+            let t = (out_at.elapsed().as_secs_f32() / 0.12).clamp(0.0, 1.0);
+            ctx.request_repaint();
+            if t < 1.0 {
+                let op = (1.0 - t).powi(2);
+                let drift = -self.view_anim_dir * t * 12.0;
+                return (op, drift);
+            }
+            self.apply_pending_view_swap(ctx);
+            return (0.0, self.view_anim_dir * 16.0);
+        }
+        let t = (self.view_anim_at.elapsed().as_secs_f32() / 0.28).clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - t).powi(5);
+        if t < 1.0 {
+            ctx.request_repaint();
+        }
+        (ease, self.view_anim_dir * (1.0 - ease) * 16.0)
+    }
+
+    fn go_back(&mut self, _ctx: &egui::Context) {
+        if !self.pending_back {
+            self.pending_back = true;
+            self.pending_view = None;
+            self.view_fade_out_at = Some(Instant::now());
+            self.view_anim_dir = -1.0;
+        }
+    }
+
+    fn perform_go_back(&mut self, ctx: &egui::Context) {
         // Reverse shared-element flight: detail hero image -> its origin in the previous screen
         if matches!(self.view, ActiveView::Album { .. } | ActiveView::Artist { .. }) {
             if let (Some(hero), Some(t)) = (self.shared_hero.as_ref(), self.hero_target.as_ref()) {
@@ -8782,6 +8834,78 @@ impl NadaApp {
                                             {
                                                 remove_queue_idx = Some(*q_idx);
                                             }
+                                            let q_more_resp = glisse_icon_button(
+                                                ui,
+                                                ("qv_more", *q_idx),
+                                                IconKind::More,
+                                                Vec2::splat(24.0),
+                                                GlisseVariant::Ghost,
+                                            )
+                                            .on_hover_text("Opsi lainnya");
+                                            let q_liked = self.library.is_liked(&t.id);
+                                            let q_is_cur = Some(*q_idx) == self.queue_index;
+                                            let q_cov = t
+                                                .cover
+                                                .as_ref()
+                                                .and_then(|u| self.covers.get(u))
+                                                .map(|tx| tx.id());
+                                            q_more_resp.context_menu(|ui| {
+                                                style_glass_context_menu(ui);
+                                                context_menu_header(
+                                                    ui,
+                                                    &t.name,
+                                                    &t.artist,
+                                                    t.duration,
+                                                    q_cov,
+                                                );
+                                                if !q_is_cur {
+                                                    if context_menu_row(
+                                                        ui,
+                                                        IconKind::Play,
+                                                        "Putar sekarang",
+                                                        None,
+                                                        false,
+                                                    ) {
+                                                        play_queue_idx = Some(*q_idx);
+                                                        ui.close();
+                                                    }
+                                                }
+                                                if context_menu_row(
+                                                    ui,
+                                                    IconKind::Next,
+                                                    "Putar selanjutnya",
+                                                    None,
+                                                    false,
+                                                ) {
+                                                    play_next_track = Some(t.clone());
+                                                    ui.close();
+                                                }
+                                                context_menu_divider(ui);
+                                                if context_menu_row(
+                                                    ui,
+                                                    IconKind::Favorite,
+                                                    if q_liked {
+                                                        "Disukai (Hapus)"
+                                                    } else {
+                                                        "Suka lagu"
+                                                    },
+                                                    q_liked.then_some(GLASS_TERRACOTTA),
+                                                    false,
+                                                ) {
+                                                    like_track = Some(t.clone());
+                                                    ui.close();
+                                                }
+                                                if context_menu_row(
+                                                    ui,
+                                                    IconKind::AddPlaylist,
+                                                    "Tambahkan ke playlist",
+                                                    Some(ACCENT_GOLD),
+                                                    true,
+                                                ) {
+                                                    add_pl_track = Some(t.clone());
+                                                    ui.close();
+                                                }
+                                            });
                                             if let Some(d) = t.duration.filter(|&v| v > 0) {
                                                 ui.label(
                                                     RichText::new(format_time(d as f64))
@@ -10909,17 +11033,11 @@ impl NadaApp {
         let scroll_out = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // Top scroll clearance + silky /impeccable quintic expo-out view transition (Compact)
-                let view_t =
-                    ((Instant::now() - self.view_anim_at).as_secs_f32() / 0.38).clamp(0.0, 1.0);
-                let view_ease = 1.0 - (1.0 - view_t).powi(5);
-                let inv = 1.0 - view_ease;
-                if view_t < 1.0 {
-                    ctx.request_repaint();
-                }
-                let slide_x = self.view_anim_dir * inv * 14.0;
-                ui.add_space(self.header_height + inv * 20.0);
-                ui.multiply_opacity(0.06 + 0.94 * view_ease);
+                // Top scroll clearance + true 2-phase Fade-Out -> Fade-In transition (Compact)
+                let (view_op, slide_x) = self.step_view_transition(&ctx);
+                let inv = 1.0 - view_op;
+                ui.add_space(self.header_height + inv * 12.0);
+                ui.multiply_opacity(view_op);
                 if let Some(st) = &self.status_text {
                     Frame::new()
                         .inner_margin(Margin::symmetric(14, 4))
@@ -13375,19 +13493,11 @@ impl eframe::App for NadaApp {
                                         .id_salt("exp_main_scroll")
                                         .auto_shrink([false, false])
                                         .show(ui, |ui| {
-                                            // Clearance for floating topbar + silky /impeccable quintic expo-out transition (Expanded)
-                                            let view_t = ((Instant::now() - self.view_anim_at)
-                                                .as_secs_f32()
-                                                / 0.38)
-                                                .clamp(0.0, 1.0);
-                                            let view_ease = 1.0 - (1.0 - view_t).powi(5);
-                                            let inv = 1.0 - view_ease;
-                                            if view_t < 1.0 {
-                                                ctx.request_repaint();
-                                            }
-                                            let slide_x = self.view_anim_dir * inv * 18.0;
-                                            ui.add_space(60.0 + inv * 22.0);
-                                            ui.multiply_opacity(0.06 + 0.94 * view_ease);
+                                            // Clearance for floating topbar + true 2-phase Fade-Out -> Fade-In transition (Expanded)
+                                            let (view_op, slide_x) = self.step_view_transition(&ctx);
+                                            let inv = 1.0 - view_op;
+                                            ui.add_space(60.0 + inv * 14.0);
+                                            ui.multiply_opacity(view_op);
                                             if let Some(st) = &self.status_text {
                                                 ui.label(
                                                     RichText::new(st)
@@ -13632,6 +13742,12 @@ impl eframe::App for NadaApp {
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         let title_rect = ui.max_rect();
+                        // Subtle translucent scrim so scrolled text never bleeds behind window buttons
+                        ui.painter().rect_filled(
+                            title_rect,
+                            CornerRadius::ZERO,
+                            Color32::from_rgba_unmultiplied(15, 15, 20, 215),
+                        );
                         let drag_rect = Rect::from_min_max(
                             title_rect.min,
                             Pos2::new(
@@ -13762,7 +13878,8 @@ impl eframe::App for NadaApp {
         } else {
             self.last_listen_tick = None;
         }
-        let view_anim = Instant::now().saturating_duration_since(self.view_anim_at) < Duration::from_millis(400);
+        let view_anim = self.view_fade_out_at.is_some()
+            || Instant::now().saturating_duration_since(self.view_anim_at) < Duration::from_millis(320);
         let back_anim = self.render_back_hero(&ctx);
         let hero_anim = self
             .shared_hero

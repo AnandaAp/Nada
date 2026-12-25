@@ -293,6 +293,7 @@ jobs:
 
       - name: Purge GitHub Actions Rust Caches
         if: always()
+        continue-on-error: true
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

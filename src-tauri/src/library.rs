@@ -13,6 +13,8 @@ pub struct LocalPlaylist {
     #[serde(default)]
     pub description: String,
     #[serde(default)]
+    pub cover_path: Option<String>,
+    #[serde(default)]
     pub tracks: Vec<Track>,
 }
 
@@ -60,9 +62,45 @@ impl LocalLibrary {
             id: id.clone(),
             name: trimmed.to_string(),
             description: description.trim().chars().take(160).collect(),
+            cover_path: None,
             tracks: Vec::new(),
         });
         Ok(id)
+    }
+
+    /// Updates an existing playlist's name, description, and optional custom cover image path.
+    pub fn update_playlist(
+        &mut self,
+        id: &str,
+        name: &str,
+        description: &str,
+        cover_path: Option<String>,
+    ) -> Result<(), String> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err("Nama playlist tidak boleh kosong.".to_string());
+        }
+        if trimmed.chars().count() > 60 {
+            return Err("Nama playlist maksimal 60 karakter.".to_string());
+        }
+        if self
+            .playlists
+            .iter()
+            .any(|p| p.id != id && p.name.eq_ignore_ascii_case(trimmed))
+        {
+            return Err("Playlist dengan nama tersebut sudah ada.".to_string());
+        }
+        let pl = self
+            .playlists
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or_else(|| "Playlist tidak ditemukan.".to_string())?;
+        pl.name = trimmed.to_string();
+        pl.description = description.trim().chars().take(160).collect();
+        if let Some(cp) = cover_path {
+            pl.cover_path = Some(cp);
+        }
+        Ok(())
     }
 
     pub fn delete_playlist(&mut self, id: &str) -> bool {
@@ -162,6 +200,18 @@ mod tests {
         assert!(lib.playlist(&id).unwrap().tracks.is_empty());
         assert!(lib.delete_playlist(&id));
         assert!(lib.playlists.is_empty());
+    }
+
+    #[test]
+    fn playlist_update_and_cover_path() {
+        let mut lib = LocalLibrary::default();
+        let id = lib.create_playlist("Malam", "").unwrap();
+        lib.update_playlist(&id, "Malam Tenang", "Santai", Some("/tmp/cover.png".into()))
+            .unwrap();
+        let pl = lib.playlist(&id).unwrap();
+        assert_eq!(pl.name, "Malam Tenang");
+        assert_eq!(pl.description, "Santai");
+        assert_eq!(pl.cover_path.as_deref(), Some("/tmp/cover.png"));
     }
 
     #[test]

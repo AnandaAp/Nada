@@ -1,7 +1,7 @@
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.4.0-alpha04"
+  !define VERSION "0.4.0-beta01"
 !endif
 
 !ifndef FILE_VERSION

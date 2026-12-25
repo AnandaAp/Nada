@@ -2990,19 +2990,6 @@ impl NadaApp {
                         {
                             self.navigate_to(ActiveView::Profile);
                         }
-                        if glisse_icon_button(
-                            ui,
-                            "expand_desktop_btn",
-                            IconKind::Expand,
-                            Vec2::new(28.0, 28.0),
-                            GlisseVariant::Ghost,
-                        )
-                        .on_hover_text("Perbesar")
-                        .clicked()
-                        {
-                            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
-                            ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
-                        }
                     });
                 });
 

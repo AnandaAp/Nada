@@ -6841,7 +6841,7 @@ impl NadaApp {
                 }
                 let liked_now = self.library.is_liked(&t.id);
                 let menu_cov = t.cover.as_ref().and_then(|u| self.covers.get(u)).map(|tx| tx.id());
-                let show_menu = |ui: &mut Ui| {
+                let mut show_menu = |ui: &mut Ui| {
                     style_glass_context_menu(ui);
                     context_menu_header(ui, &t.name, &t.artist, t.duration, menu_cov);
                     if !is_active {
@@ -6880,8 +6880,8 @@ impl NadaApp {
                         ui.close();
                     }
                 };
-                row_resp.context_menu(show_menu);
-                more_resp.context_menu(show_menu);
+                row_resp.context_menu(&mut show_menu);
+                more_resp.context_menu(&mut show_menu);
 
                 if is_swiped {
                     let rm_rect = Rect::from_center_size(

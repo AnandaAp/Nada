@@ -6966,10 +6966,10 @@ impl NadaApp {
             }
         }
         if let Some(t) = ctx_play_next {
-            self.play_next(t);
+            self.enqueue_track(t, true, ctx);
         }
         if let Some(t) = ctx_enqueue {
-            self.enqueue_track(t);
+            self.enqueue_track(t, false, ctx);
         }
         if let Some(t) = ctx_like {
             let liked = self.library.toggle_like(t);
@@ -8794,11 +8794,12 @@ impl NadaApp {
                                     play_queue_idx = Some(*q_idx);
                                 }
                                 let liked_now = self.library.is_liked(&t.id);
+                                let is_cur_playing = Some(*q_idx) == self.queue_index;
                                 let menu_cov = t.cover.as_ref().and_then(|u| self.covers.get(u)).map(|tex| tex.id());
                                 resp.context_menu(|ui| {
                                     style_glass_context_menu(ui);
                                     context_menu_header(ui, &t.name, &t.artist, t.duration, menu_cov);
-                                    if !is_active {
+                                    if !is_cur_playing {
                                         if context_menu_row(ui, IconKind::Play, "Putar sekarang", None, false) {
                                             play_queue_idx = Some(*q_idx);
                                             ui.close();

@@ -37,8 +37,25 @@ fn parse_tag(tag: &str) -> Option<((u64, u64, u64), Option<String>)> {
     Some(((major, minor, patch), pre))
 }
 
+/// Parses a prerelease identifier like `"alpha10"` or `"rc05"` into `(rank, label, number)`
+/// so numeric suffixes compare semantically (`alpha9` < `alpha10` < `beta1` < `rc1`).
+fn parse_prerelease(pre: &str) -> (u8, &str, Option<u64>) {
+    let split = pre
+        .find(|c: char| c.is_ascii_digit())
+        .unwrap_or(pre.len());
+    let label = pre[..split].trim_end_matches(['.', '-', '_']);
+    let num = pre[split..].parse::<u64>().ok();
+    let rank = match label {
+        "alpha" | "a" => 1,
+        "beta" | "b" => 2,
+        "rc" => 3,
+        _ => 4,
+    };
+    (rank, label, num)
+}
+
 /// Compares a candidate release tag against the currently running version.
-/// Stable `0.4.0` is newer than prerelease `0.4.0-alpha02`, and `0.4.0-alpha03` > `0.4.0-alpha02`.
+/// Stable `0.4.0` is newer than prerelease `0.4.0-alpha02`, and `0.4.0-alpha10` > `0.4.0-alpha9`.
 pub fn is_newer_tag(current: &str, candidate: &str) -> bool {
     let (Some((cur_core, cur_pre)), Some((cand_core, cand_pre))) =
         (parse_tag(current), parse_tag(candidate))
@@ -52,7 +69,20 @@ pub fn is_newer_tag(current: &str, candidate: &str) -> bool {
         (Some(_), None) => true,
         (None, Some(_)) => false,
         (None, None) => false,
-        (Some(a), Some(b)) => b > a,
+        (Some(a), Some(b)) => {
+            let (ar, al, an) = parse_prerelease(&a);
+            let (br, bl, bn) = parse_prerelease(&b);
+            if ar != br {
+                return br > ar;
+            }
+            if al != bl {
+                return bl > al;
+            }
+            match (an, bn) {
+                (Some(x), Some(y)) => y > x,
+                _ => b > a,
+            }
+        }
     }
 }
 
@@ -124,9 +154,14 @@ mod tests {
     #[test]
     fn compares_prerelease_and_stable_tags_accurately() {
         assert!(is_newer_tag("0.4.0-alpha02", "v0.4.0-alpha03"));
+        assert!(is_newer_tag("0.4.0-alpha9", "v0.4.0-alpha10"));
+        assert!(is_newer_tag("0.4.0-alpha10", "v0.4.0-beta1"));
+        assert!(is_newer_tag("0.4.0-beta19", "v0.4.0-rc01"));
+        assert!(is_newer_tag("0.4.0-rc05", "v0.4.0"));
         assert!(is_newer_tag("0.4.0-alpha02", "v0.4.0"));
         assert!(is_newer_tag("0.4.0", "v0.4.1"));
         assert!(is_newer_tag("0.4.0", "v0.5.0-alpha01"));
+        assert!(!is_newer_tag("0.4.0-alpha10", "v0.4.0-alpha9"));
         assert!(!is_newer_tag("0.4.0-alpha02", "v0.4.0-alpha02"));
         assert!(!is_newer_tag("0.4.0-alpha02", "v0.4.0-Alpha01"));
         assert!(!is_newer_tag("0.4.0", "v0.4.0-alpha02"));

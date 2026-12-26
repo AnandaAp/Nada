@@ -124,7 +124,7 @@ pub fn default_backup_path() -> PathBuf {
         .join("nada-backup-lokal.json")
 }
 
-const MAX_BACKUP_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_BACKUP_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Atomically writes `LocalBackup` JSON to `path` and returns the written byte size.
 pub fn write_backup(path: &Path, backup: &LocalBackup) -> Result<u64, String> {
@@ -154,15 +154,25 @@ pub fn write_backup(path: &Path, backup: &LocalBackup) -> Result<u64, String> {
     Ok(bytes.len() as u64)
 }
 
-/// Reads and validates a `LocalBackup` JSON file.
+/// Reads and validates a `LocalBackup` JSON file (enforcing a strict 2 MB limit).
 pub fn read_backup(path: &Path) -> Result<LocalBackup, String> {
+    use std::io::Read as _;
     let meta = std::fs::metadata(path)
         .map_err(|_| "File tidak ditemukan atau tidak bisa dibaca.".to_string())?;
     if meta.len() > MAX_BACKUP_BYTES {
-        return Err("Ukuran file cadangan melebihi batas 10 MB.".to_string());
+        return Err("Ukuran file cadangan melebihi batas 2 MB.".to_string());
     }
-    let raw = std::fs::read_to_string(path)
+    let file = std::fs::File::open(path)
         .map_err(|_| "File tidak ditemukan atau tidak bisa dibaca.".to_string())?;
+    let mut raw_bytes = Vec::new();
+    file.take(MAX_BACKUP_BYTES + 1)
+        .read_to_end(&mut raw_bytes)
+        .map_err(|_| "File tidak ditemukan atau tidak bisa dibaca.".to_string())?;
+    if (raw_bytes.len() as u64) > MAX_BACKUP_BYTES {
+        return Err("Ukuran file cadangan melebihi batas 2 MB.".to_string());
+    }
+    let raw = String::from_utf8(raw_bytes)
+        .map_err(|_| "Format file tidak cocok".to_string())?;
     let mut parsed: LocalBackup = serde_json::from_str(&raw)
         .map_err(|_| "Format file tidak cocok".to_string())?;
     if parsed.version == 0 || parsed.version > 2 {
@@ -247,6 +257,10 @@ mod tests {
         let bad_path = dir.join("bad.json");
         std::fs::write(&bad_path, "{not valid json").unwrap();
         assert!(read_backup(&bad_path).is_err());
+
+        let big_path = dir.join("big.json");
+        std::fs::write(&big_path, vec![b' '; (MAX_BACKUP_BYTES as usize) + 1]).unwrap();
+        assert!(read_backup(&big_path).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

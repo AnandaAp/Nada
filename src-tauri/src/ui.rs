@@ -6095,6 +6095,24 @@ impl NadaApp {
                                                         record_recent_search(&mut self.recent_searches, &q);
                                                     }
                                                 }
+                                                if let Some(imported_q) = data.queue {
+                                                    if self.import_merge {
+                                                        for tr in imported_q {
+                                                            if !self.queue.iter().any(|x| x.id == tr.id) {
+                                                                self.original_queue.push(tr.clone());
+                                                                self.queue.push(tr);
+                                                            }
+                                                        }
+                                                        if self.queue_index.is_none() && !self.queue.is_empty() {
+                                                            self.queue_index = Some(0);
+                                                        }
+                                                    } else {
+                                                        self.original_queue = imported_q.clone();
+                                                        self.queue = imported_q;
+                                                        self.pinned_queue_ids.clear();
+                                                        self.queue_index = (!self.queue.is_empty()).then_some(0);
+                                                    }
+                                                }
                                                 if let Some(vol) = data.volume {
                                                     if vol.is_finite() {
                                                         self.volume = vol.clamp(0.0, 1.0);

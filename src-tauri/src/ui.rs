@@ -665,7 +665,7 @@ fn paint_glisse_chrome(
             } else {
                 lerp_color(tint, bright, hover_t)
             };
-            let fg_col = if tint == ACCENT_BRASS || tint == ACCENT_GOLD {
+            let fg_col = if tint == ACCENT_BRASS || tint == ACCENT_GOLD || tint == STATUS_JADE {
                 BG_STUDIO
             } else {
                 TEXT_MAIN

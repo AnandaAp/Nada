@@ -22,6 +22,8 @@ enum ActiveView {
     Library,
     LikedTracks,
     Playlist { id: String },
+    Lyrics,
+    Profile,
     Queue,
     Settings,
     Collection { title: String },
@@ -186,6 +188,20 @@ fn App() -> impl IntoView {
     let (pinned_ids, set_pinned_ids) = signal(Vec::<String>::new());
     let (dragging_idx, set_dragging_idx) = signal(Option::<usize>::None);
     let (drop_over_idx, set_drop_over_idx) = signal(Option::<usize>::None);
+    let (onboarding_done, set_onboarding_done) = signal(initial_prefs.onboarding_done);
+    let (profile_name, set_profile_name) = signal(initial_prefs.profile_name.clone());
+    let (profile_name_draft, set_profile_name_draft) = signal(initial_prefs.profile_name.clone());
+    let (taste_genres, set_taste_genres) = signal(initial_prefs.taste_genres.clone());
+    let (total_listen_secs, set_total_listen_secs) = signal(initial_prefs.total_listen_secs);
+    let (total_plays, set_total_plays) = signal(initial_prefs.total_plays);
+    let (artist_plays, set_artist_plays) = signal(initial_prefs.artist_plays.clone());
+    let (lyrics_data, set_lyrics_data) = signal(Option::<api::LyricsData>::None);
+    let (lyrics_loading, set_lyrics_loading) = signal(false);
+    let (lyrics_error, set_lyrics_error) = signal(Option::<String>::None);
+    let (lyrics_track_id, set_lyrics_track_id) = signal(String::new());
+    let (backup_modal_open, set_backup_modal_open) = signal(false);
+    let (backup_json_text, set_backup_json_text) = signal(String::new());
+    let (context_menu, set_context_menu) = signal(Option::<(f64, f64, Track, bool)>::None);
 
     let audio_ref = NodeRef::<html::Audio>::new();
     let video_ref = NodeRef::<html::Video>::new();
@@ -225,6 +241,12 @@ fn App() -> impl IntoView {
             liked_tracks: liked_tracks.get(),
             playlists: playlists.get(),
             recent_searches: recent_searches.get(),
+            onboarding_done: onboarding_done.get(),
+            profile_name: profile_name.get(),
+            taste_genres: taste_genres.get(),
+            total_listen_secs: total_listen_secs.get(),
+            total_plays: total_plays.get(),
+            artist_plays: artist_plays.get(),
         };
         storage::save_prefs(&prefs);
     });
@@ -333,11 +355,42 @@ fn App() -> impl IntoView {
         resolve_and_play(track);
     };
 
+    let fetch_lyrics_for = move |track: Track| {
+        if lyrics_track_id.get_untracked() == track.id && (lyrics_data.get_untracked().is_some() || lyrics_loading.get_untracked()) {
+            return;
+        }
+        let tid = track.id.clone();
+        set_lyrics_track_id.set(tid.clone());
+        set_lyrics_loading.set(true);
+        set_lyrics_error.set(None);
+        set_lyrics_data.set(None);
+        spawn_local(async move {
+            let res = api::fetch_lyrics(&track.name, &track.artist).await;
+            if lyrics_track_id.get_untracked() != tid {
+                return;
+            }
+            set_lyrics_loading.set(false);
+            match res {
+                Ok(data) => set_lyrics_data.set(data),
+                Err(e) => set_lyrics_error.set(Some(e)),
+            }
+        });
+    };
+
     let play_index = move |idx: usize| {
         let qs = queue_state.get_untracked();
         let Some(track) = qs.queue.get(idx).cloned() else {
             return;
         };
+        set_total_plays.update(|n| *n = n.saturating_add(1));
+        if !track.artist.trim().is_empty() {
+            set_artist_plays.update(|m| {
+                *m.entry(track.artist.clone()).or_insert(0) += 1;
+            });
+        }
+        if matches!(view.get_untracked(), ActiveView::Lyrics) {
+            fetch_lyrics_for(track.clone());
+        }
         set_queue_state.update(|q| q.queue_index = Some(idx));
         resolve_and_play(track);
     };
@@ -446,6 +499,13 @@ fn App() -> impl IntoView {
     Effect::new(move |_| {
         let Some(win) = web_sys::window() else { return };
         let on_keydown = Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| {
+            if e.key() == "Escape" {
+                set_context_menu.set(None);
+                set_playlist_modal_track.set(None);
+                set_show_create_modal.set(false);
+                set_backup_modal_open.set(false);
+                return;
+            }
             if browser::is_typing_in_input() || e.ctrl_key() || e.alt_key() || e.meta_key() {
                 return;
             }
@@ -703,6 +763,26 @@ fn App() -> impl IntoView {
                         {icons::icon_queue()}<span>{move || language.get().strings().nav_queue}</span>
                     </button>
                     <button
+                        class=move || if matches!(view.get(), ActiveView::Lyrics) { "sb-item is-active" } else { "sb-item" }
+                        on:click=move |_| {
+                            set_view.set(ActiveView::Lyrics);
+                            if let Some(tr) = queue_state.get_untracked().current_track().cloned() {
+                                fetch_lyrics_for(tr);
+                            }
+                        }
+                    >
+                        {icons::icon_lyrics()}<span>{move || if language.get() == Language::En { "Lyrics" } else { "Lirik" }}</span>
+                    </button>
+                    <button
+                        class=move || if matches!(view.get(), ActiveView::Profile) { "sb-item is-active" } else { "sb-item" }
+                        on:click=move |_| {
+                            set_profile_name_draft.set(profile_name.get_untracked());
+                            set_view.set(ActiveView::Profile);
+                        }
+                    >
+                        {icons::icon_user()}<span>{move || if language.get() == Language::En { "Profile" } else { "Profil" }}</span>
+                    </button>
+                    <button
                         class=move || if matches!(view.get(), ActiveView::Settings) { "sb-item is-active" } else { "sb-item" }
                         on:click=move |_| set_view.set(ActiveView::Settings)
                     >
@@ -852,6 +932,26 @@ fn App() -> impl IntoView {
                     on:click=move |_| set_view.set(ActiveView::Queue)
                 >
                     {icons::icon_queue()}<span>"Antrean"</span>
+                </button>
+                <button
+                    class=move || if matches!(view.get(), ActiveView::Lyrics) { "nada-nav-btn is-active" } else { "nada-nav-btn" }
+                    on:click=move |_| {
+                        set_view.set(ActiveView::Lyrics);
+                        if let Some(tr) = queue_state.get_untracked().current_track().cloned() {
+                            fetch_lyrics_for(tr);
+                        }
+                    }
+                >
+                    {icons::icon_lyrics()}<span>{move || if language.get() == Language::En { "Lyrics" } else { "Lirik" }}</span>
+                </button>
+                <button
+                    class=move || if matches!(view.get(), ActiveView::Profile) { "nada-nav-btn is-active" } else { "nada-nav-btn" }
+                    on:click=move |_| {
+                        set_profile_name_draft.set(profile_name.get_untracked());
+                        set_view.set(ActiveView::Profile);
+                    }
+                >
+                    {icons::icon_user()}<span>{move || if language.get() == Language::En { "Profile" } else { "Profil" }}</span>
                 </button>
                 <button
                     class=move || if matches!(view.get(), ActiveView::Settings) { "nada-nav-btn is-active" } else { "nada-nav-btn" }
@@ -1742,7 +1842,18 @@ fn App() -> impl IntoView {
                                                     >
                                                         <span class="queue-grip">{icons::icon_grip()}</span>
                                                         <span class="queue-num">{format!("{:02}", idx + 1)}</span>
-                                                        <button class="queue-row-main" on:click=move |_| play_index(idx)>
+                                                        <button
+                                                            class="queue-row-main"
+                                                            on:click=move |_| play_index(idx)
+                                                            on:contextmenu={
+                                                                let ctx_t = t.clone();
+                                                                move |ev: ev::MouseEvent| {
+                                                                    ev.prevent_default();
+                                                                    let is_c = queue_state.get_untracked().queue_index == Some(idx);
+                                                                    set_context_menu.set(Some((ev.client_x() as f64, ev.client_y() as f64, ctx_t.clone(), is_c)));
+                                                                }
+                                                            }
+                                                        >
                                                             <img class="queue-thumb" src=cover loading="lazy" alt=t.name.clone() />
                                                             <div class="track-meta">
                                                                 <div class="queue-item-title">{t.name}</div>
@@ -1930,13 +2041,439 @@ fn App() -> impl IntoView {
                             </div>
                             <div class="settings-group">
                                 <div class="settings-group-label">"TENTANG"</div>
-                                <div class="settings-row-title">"Nada Web-UI v0.4.0-rc02"</div>
+                                <div class="settings-row-title">"Nada Web-UI v0.4.0-rc03"</div>
                                 <div class="settings-row-sub">"100% Rust WASM (Leptos) · iLaras v2.0 + Glisse Liquid Glass"</div>
                             </div>
                         </div>
                     }.into_any()
                 }
+                ActiveView::Lyrics => {
+                    let is_en = language.get() == Language::En;
+                    view! {
+                        <div class="lyrics-page">
+                            <div class="lyrics-hero">
+                                {move || {
+                                    if let Some(tr) = queue_state.get().current_track().cloned() {
+                                        let cover = api::cover_proxy_url(tr.cover.as_deref());
+                                        view! {
+                                            <img class="lyrics-cover" src=cover alt=tr.name.clone() />
+                                            <div class="lyrics-hero-meta">
+                                                <div class="pl-eyebrow">
+                                                    {move || lyrics_data.get().map(|d| d.source).unwrap_or(if is_en { "LYRICS" } else { "LIRIK" })}
+                                                </div>
+                                                <h2 class="pl-hero-title">{tr.name}</h2>
+                                                <div class="card-artist">{tr.artist}</div>
+                                            </div>
+                                        }.into_any()
+                                    } else {
+                                        view! {
+                                            <div class="lyrics-hero-meta">
+                                                <div class="pl-eyebrow">{if is_en { "LYRICS" } else { "LIRIK" }}</div>
+                                                <h2 class="pl-hero-title">{if is_en { "No track playing" } else { "Belum ada lagu diputar" }}</h2>
+                                                <div class="card-artist">{if is_en { "Play a song to view synced lyrics." } else { "Putar lagu untuk melihat lirik tersinkron." }}</div>
+                                            </div>
+                                        }.into_any()
+                                    }
+                                }}
+                            </div>
+                            <div class="lyrics-body">
+                                {move || {
+                                    if lyrics_loading.get() {
+                                        return view! { <div class="queue-empty">{if is_en { "Fetching lyrics from LRCLIB…" } else { "Mengambil lirik dari LRCLIB…" }}</div> }.into_any();
+                                    }
+                                    if let Some(err) = lyrics_error.get() {
+                                        return view! { <div class="queue-empty">{err}</div> }.into_any();
+                                    }
+                                    match lyrics_data.get() {
+                                        Some(data) if !data.lines.is_empty() => {
+                                            let pos = current_time.get();
+                                            let active_idx = if data.synced {
+                                                api::active_lyric_index(&data.lines, pos)
+                                            } else {
+                                                None
+                                            };
+                                            data.lines.into_iter().enumerate().map(|(idx, line)| {
+                                                let is_active = active_idx == Some(idx);
+                                                let ts = line.time_secs;
+                                                view! {
+                                                    <button
+                                                        type="button"
+                                                        class=if is_active { "lyric-line is-active" } else { "lyric-line" }
+                                                        disabled=ts.is_none()
+                                                        on:click=move |_| {
+                                                            if let Some(sec) = ts {
+                                                                seek_to(sec);
+                                                            }
+                                                        }
+                                                    >
+                                                        {if line.text.is_empty() { "♪".to_string() } else { line.text }}
+                                                    </button>
+                                                }
+                                            }).collect_view().into_any()
+                                        }
+                                        _ => view! {
+                                            <div class="queue-empty">{if is_en { "Lyrics not found for this track." } else { "Lirik tidak ditemukan untuk lagu ini." }}</div>
+                                        }.into_any(),
+                                    }
+                                }}
+                            </div>
+                        </div>
+                    }.into_any()
+                }
+                ActiveView::Profile => {
+                    let is_en = language.get() == Language::En;
+                    view! {
+                        <div class="profile-page">
+                            <div class="profile-hero">
+                                <div class="profile-avatar">
+                                    {move || storage::profile_initials(&profile_name.get())}
+                                </div>
+                                <div class="profile-meta">
+                                    <div class="pl-eyebrow">{if is_en { "LOCAL PROFILE" } else { "PROFIL LOKAL" }}</div>
+                                    <h2 class="pl-hero-title">
+                                        {move || {
+                                            let n = profile_name.get();
+                                            if n.trim().is_empty() { "Pendengar Nada".to_string() } else { n }
+                                        }}
+                                    </h2>
+                                    <div class="profile-edit-row">
+                                        <input
+                                            class="search-input"
+                                            style="max-width:260px;"
+                                            placeholder=if is_en { "Display name…" } else { "Nama tampilan…" }
+                                            prop:value=move || profile_name_draft.get()
+                                            on:input=move |e| set_profile_name_draft.set(event_target_value(&e))
+                                        />
+                                        <button
+                                            class="btn btn-accent"
+                                            on:click=move |_| {
+                                                let clean = profile_name_draft.get_untracked().trim().to_string();
+                                                set_profile_name.set(clean);
+                                                show_toast(if is_en { "Profile saved" } else { "Profil tersimpan" });
+                                            }
+                                        >
+                                            {if is_en { "Save" } else { "Simpan" }}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="profile-stats-grid">
+                                <div class="stat-card">
+                                    <div class="stat-value">{move || total_plays.get().to_string()}</div>
+                                    <div class="stat-label">{if is_en { "Total Plays" } else { "Total Putar" }}</div>
+                                </div>
+                                <div class="stat-card">
+                                    <div class="stat-value">{move || storage::format_listen_duration(total_listen_secs.get())}</div>
+                                    <div class="stat-label">{if is_en { "Listen Time" } else { "Waktu Dengar" }}</div>
+                                </div>
+                                <div class="stat-card">
+                                    <div class="stat-value">{move || liked_tracks.get().len().to_string()}</div>
+                                    <div class="stat-label">{if is_en { "Liked Tracks" } else { "Lagu Disukai" }}</div>
+                                </div>
+                                <div class="stat-card">
+                                    <div class="stat-value">{move || playlists.get().len().to_string()}</div>
+                                    <div class="stat-label">{if is_en { "Local Playlists" } else { "Playlist Lokal" }}</div>
+                                </div>
+                            </div>
+
+                            <div class="settings-group">
+                                <div class="settings-group-label">{if is_en { "MUSIC TASTE" } else { "SELERA MUSIK" }}</div>
+                                <div class="taste-chips">
+                                    {storage::ONBOARDING_TASTES.into_iter().map(|genre| {
+                                        let g = genre.to_string();
+                                        let g_clk = g.clone();
+                                        view! {
+                                            <button
+                                                type="button"
+                                                class=move || if taste_genres.get().contains(&g) { "taste-chip is-selected" } else { "taste-chip" }
+                                                on:click=move |_| {
+                                                    set_taste_genres.update(|list| {
+                                                        if let Some(pos) = list.iter().position(|x| x == &g_clk) {
+                                                            list.remove(pos);
+                                                        } else {
+                                                            list.push(g_clk.clone());
+                                                        }
+                                                    });
+                                                }
+                                            >
+                                                {genre}
+                                            </button>
+                                        }
+                                    }).collect_view()}
+                                </div>
+                            </div>
+
+                            <div class="settings-group">
+                                <div class="settings-group-label">{if is_en { "TOP ARTISTS" } else { "ARTIS TERATAS" }}</div>
+                                {move || {
+                                    let mut items: Vec<(String, u32)> = artist_plays.get().into_iter().collect();
+                                    items.sort_by(|a, b| b.1.cmp(&a.1));
+                                    items.truncate(5);
+                                    if items.is_empty() {
+                                        view! { <div class="settings-row-sub">{if is_en { "No listening history yet." } else { "Belum ada riwayat putar." }}</div> }.into_any()
+                                    } else {
+                                        items.into_iter().map(|(artist, count)| {
+                                            view! {
+                                                <div class="top-artist-row">
+                                                    <span>{artist}</span>
+                                                    <span class="top-artist-count">{format!("{count}x")}</span>
+                                                </div>
+                                            }
+                                        }).collect_view().into_any()
+                                    }
+                                }}
+                            </div>
+
+                            <div class="settings-group">
+                                <div class="settings-group-label">{if is_en { "BACKUP & RESTORE" } else { "CADANGAN & PULIHKAN" }}</div>
+                                <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;">
+                                    <button
+                                        class="btn btn-accent"
+                                        on:click=move |_| {
+                                            let qs = queue_state.get_untracked();
+                                            let prefs = storage::WebPrefs {
+                                                volume: volume.get_untracked(),
+                                                repeat: qs.repeat,
+                                                shuffle: qs.shuffle,
+                                                autoplay: qs.autoplay,
+                                                want_video: want_video.get_untracked(),
+                                                video_quality: video_quality.get_untracked(),
+                                                language: language.get_untracked(),
+                                                queue: qs.queue,
+                                                original_queue: qs.original_queue,
+                                                queue_index: qs.queue_index,
+                                                liked_tracks: liked_tracks.get_untracked(),
+                                                playlists: playlists.get_untracked(),
+                                                recent_searches: recent_searches.get_untracked(),
+                                                onboarding_done: onboarding_done.get_untracked(),
+                                                profile_name: profile_name.get_untracked(),
+                                                taste_genres: taste_genres.get_untracked(),
+                                                total_listen_secs: total_listen_secs.get_untracked(),
+                                                total_plays: total_plays.get_untracked(),
+                                                artist_plays: artist_plays.get_untracked(),
+                                            };
+                                            if let Ok(json) = serde_json::to_string_pretty(&prefs) {
+                                                set_backup_json_text.set(json);
+                                                set_backup_modal_open.set(true);
+                                            }
+                                        }
+                                    >
+                                        {icons::icon_download()}
+                                        <span>{if is_en { "Export / Import JSON" } else { "Ekspor / Impor JSON" }}</span>
+                                    </button>
+                                    <button
+                                        class="btn"
+                                        on:click=move |_| set_onboarding_done.set(false)
+                                    >
+                                        {if is_en { "Open Onboarding" } else { "Buka Onboarding" }}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    }.into_any()
+                }
             }}
+
+            <Show when=move || backup_modal_open.get()>
+                <div class="modal-backdrop" on:click=move |_| set_backup_modal_open.set(false)>
+                    <div class="modal-card" style="max-width:520px;" on:click=|ev: ev::MouseEvent| ev.stop_propagation()>
+                        <div class="modal-header">
+                            <h3 class="modal-title">{move || if language.get() == Language::En { "Local Backup JSON" } else { "Cadangan Lokal JSON" }}</h3>
+                            <button class="modal-close" aria-label="Tutup" on:click=move |_| set_backup_modal_open.set(false)>{icons::icon_close()}</button>
+                        </div>
+                        <textarea
+                            class="backup-textarea"
+                            prop:value=move || backup_json_text.get()
+                            on:input=move |e| set_backup_json_text.set(event_target_value(&e))
+                        ></textarea>
+                        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+                            <button class="btn" on:click=move |_| set_backup_modal_open.set(false)>
+                                {move || if language.get() == Language::En { "Close" } else { "Tutup" }}
+                            </button>
+                            <button
+                                class="btn btn-accent"
+                                on:click=move |_| {
+                                    let raw = backup_json_text.get_untracked();
+                                    match serde_json::from_str::<storage::WebPrefs>(&raw) {
+                                        Ok(mut p) => {
+                                            if !p.volume.is_finite() { p.volume = 0.85; } else { p.volume = p.volume.clamp(0.0, 1.0); }
+                                            set_volume.set(p.volume);
+                                            set_want_video.set(p.want_video);
+                                            set_video_quality.set(p.video_quality);
+                                            set_language.set(p.language);
+                                            set_liked_tracks.set(p.liked_tracks.clone());
+                                            set_playlists.set(p.playlists.clone());
+                                            set_recent_searches.set(p.recent_searches.clone());
+                                            set_profile_name.set(p.profile_name.clone());
+                                            set_profile_name_draft.set(p.profile_name.clone());
+                                            set_taste_genres.set(p.taste_genres.clone());
+                                            set_total_listen_secs.set(p.total_listen_secs);
+                                            set_total_plays.set(p.total_plays);
+                                            set_artist_plays.set(p.artist_plays.clone());
+                                            set_queue_state.set(p.into_queue_state());
+                                            set_backup_modal_open.set(false);
+                                            show_toast("Backup berhasil dipulihkan");
+                                        }
+                                        Err(_) => show_toast("JSON backup tidak valid"),
+                                    }
+                                }
+                            >
+                                {icons::icon_upload()}
+                                <span>{move || if language.get() == Language::En { "Restore Backup" } else { "Pulihkan Backup" }}</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </Show>
+
+            <Show when=move || !onboarding_done.get()>
+                <div class="modal-backdrop">
+                    <div class="modal-card onboarding-card" style="max-width:480px;">
+                        <div class="pl-eyebrow">"NADA 2.0"</div>
+                        <h2 class="modal-title" style="font-size:1.5rem;margin:6px 0 8px;">
+                            {move || if language.get() == Language::En { "Welcome to Nada" } else { "Selamat Datang di Nada" }}
+                        </h2>
+                        <div class="settings-row-sub" style="margin-bottom:14px;">
+                            {move || if language.get() == Language::En { "Pure local-first music & video player. No account required." } else { "Pemutar musik & video lokal tanpa login. Semua tersimpan di perangkatmu." }}
+                        </div>
+                        <label class="modal-field-label">{move || if language.get() == Language::En { "Your Name (optional)" } else { "Nama Tampilan (opsional)" }}</label>
+                        <input
+                            class="search-input"
+                            style="width:100%;"
+                            placeholder=move || if language.get() == Language::En { "Example: Anand" } else { "Contoh: Anand" }
+                            prop:value=move || profile_name_draft.get()
+                            on:input=move |e| set_profile_name_draft.set(event_target_value(&e))
+                        />
+                        <label class="modal-field-label" style="margin-top:12px;">{move || if language.get() == Language::En { "Pick your music taste" } else { "Pilih selera musikmu" }}</label>
+                        <div class="taste-chips" style="margin-bottom:16px;">
+                            {storage::ONBOARDING_TASTES.into_iter().map(|genre| {
+                                let g = genre.to_string();
+                                let g_clk = g.clone();
+                                view! {
+                                    <button
+                                        type="button"
+                                        class=move || if taste_genres.get().contains(&g) { "taste-chip is-selected" } else { "taste-chip" }
+                                        on:click=move |_| {
+                                            set_taste_genres.update(|list| {
+                                                if let Some(pos) = list.iter().position(|x| x == &g_clk) {
+                                                    list.remove(pos);
+                                                } else {
+                                                    list.push(g_clk.clone());
+                                                }
+                                            });
+                                        }
+                                    >
+                                        {genre}
+                                    </button>
+                                }
+                            }).collect_view()}
+                        </div>
+                        <button
+                            class="modal-cta-jade"
+                            on:click=move |_| {
+                                let clean = profile_name_draft.get_untracked().trim().to_string();
+                                if !clean.is_empty() {
+                                    set_profile_name.set(clean);
+                                }
+                                set_onboarding_done.set(true);
+                                show_toast("Selamat mendengarkan!");
+                            }
+                        >
+                            {move || if language.get() == Language::En { "Start Listening" } else { "Mulai Mendengarkan" }}
+                        </button>
+                        <button
+                            class="btn"
+                            style="width:100%;margin-top:8px;justify-content:center;"
+                            on:click=move |_| set_onboarding_done.set(true)
+                        >
+                            {move || if language.get() == Language::En { "Skip for now" } else { "Lewati" }}
+                        </button>
+                    </div>
+                </div>
+            </Show>
+
+            <Show when=move || context_menu.get().is_some()>
+                <div class="ctx-backdrop" on:click=move |_| set_context_menu.set(None) on:contextmenu=move |ev: ev::MouseEvent| { ev.prevent_default(); set_context_menu.set(None); }>
+                    {move || context_menu.get().map(|(x, y, tr, is_curr)| {
+                        let is_liked = liked_tracks.get().iter().any(|t| t.id == tr.id);
+                        let tr_play = tr.clone();
+                        let tr_next = tr.clone();
+                        let tr_q = tr.clone();
+                        let tr_like = tr.clone();
+                        let tr_pl = tr.clone();
+                        let tr_lyr = tr.clone();
+                        let style = format!("left:{}px;top:{}px;", x.max(12.0), y.max(12.0));
+                        view! {
+                            <div class="ctx-menu" style=style on:click=|ev: ev::MouseEvent| ev.stop_propagation()>
+                                {(!is_curr).then(|| view! {
+                                    <button class="ctx-item" on:click=move |_| {
+                                        let id = tr_play.id.clone();
+                                        let pos = queue_state.get_untracked().queue.iter().position(|t| t.id == id);
+                                        if let Some(i) = pos {
+                                            play_index(i);
+                                        } else {
+                                            set_queue_state.update(|q| q.set_queue(vec![tr_play.clone()], 0));
+                                            resolve_and_play(tr_play.clone());
+                                        }
+                                        set_context_menu.set(None);
+                                    }>
+                                        {icons::icon_play()}<span>"Putar sekarang"</span>
+                                    </button>
+                                })}
+                                <button class="ctx-item" on:click=move |_| {
+                                    set_queue_state.update(|q| {
+                                        let pos = q.queue_index.map(|i| (i + 1).min(q.queue.len())).unwrap_or(0);
+                                        q.queue.insert(pos, tr_next.clone());
+                                        q.original_queue.push(tr_next.clone());
+                                    });
+                                    show_toast("Ditambahkan ke putar selanjutnya");
+                                    set_context_menu.set(None);
+                                }>
+                                    {icons::icon_next()}<span>"Putar selanjutnya"</span>
+                                </button>
+                                <button class="ctx-item" on:click=move |_| {
+                                    set_queue_state.update(|q| {
+                                        q.queue.push(tr_q.clone());
+                                        q.original_queue.push(tr_q.clone());
+                                    });
+                                    show_toast("Ditambahkan ke antrean");
+                                    set_context_menu.set(None);
+                                }>
+                                    {icons::icon_add_queue()}<span>"Tambahkan ke antrean"</span>
+                                </button>
+                                <button class="ctx-item" on:click=move |_| {
+                                    let tid = tr_like.id.clone();
+                                    set_liked_tracks.update(|list| {
+                                        if let Some(p) = list.iter().position(|x| x.id == tid) {
+                                            list.remove(p);
+                                        } else {
+                                            list.insert(0, tr_like.clone());
+                                        }
+                                    });
+                                    set_context_menu.set(None);
+                                }>
+                                    {icons::icon_heart(is_liked)}
+                                    <span>{if is_liked { "Hapus suka" } else { "Suka lagu" }}</span>
+                                </button>
+                                <button class="ctx-item" on:click=move |_| {
+                                    set_playlist_modal_track.set(Some(tr_pl.clone()));
+                                    set_context_menu.set(None);
+                                }>
+                                    {icons::icon_add_playlist()}<span>"Tambahkan ke playlist…"</span>
+                                </button>
+                                <button class="ctx-item" on:click=move |_| {
+                                    set_view.set(ActiveView::Lyrics);
+                                    fetch_lyrics_for(tr_lyr.clone());
+                                    set_context_menu.set(None);
+                                }>
+                                    {icons::icon_lyrics()}<span>"Lihat lirik"</span>
+                                </button>
+                            </div>
+                        }
+                    })}
+                </div>
+            </Show>
 
             <Show when=move || playlist_modal_track.get().is_some()>
                 <div class="modal-backdrop" on:click=move |_| {
@@ -2510,6 +3047,22 @@ fn App() -> impl IntoView {
                                 on:input=on_volume
                             />
                         </div>
+                        <button
+                            class=move || if matches!(view.get(), ActiveView::Lyrics) { "btn btn-icon btn-active" } else { "btn btn-icon" }
+                            title="Lirik"
+                            on:click=move |_| {
+                                if matches!(view.get_untracked(), ActiveView::Lyrics) {
+                                    set_view.set(ActiveView::Home);
+                                } else {
+                                    set_view.set(ActiveView::Lyrics);
+                                    if let Some(tr) = queue_state.get_untracked().current_track().cloned() {
+                                        fetch_lyrics_for(tr);
+                                    }
+                                }
+                            }
+                        >
+                            {icons::icon_lyrics()}
+                        </button>
                         <button
                             class=move || if queue_open.get() { "btn btn-icon btn-active" } else { "btn btn-icon" }
                             title="Antrean"

@@ -161,3 +161,164 @@ pub async fn fetch_radio(video_id: &str, token: &str) -> Result<Vec<Track>, Stri
     let url = format!("/api/radio?video_id={vid}");
     get_json(&url, token).await
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LyricLine {
+    pub time_secs: Option<f64>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct LyricsData {
+    pub synced: bool,
+    pub lines: Vec<LyricLine>,
+    pub plain: String,
+    pub source: &'static str,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LrcLibResponse {
+    #[serde(default)]
+    synced_lyrics: Option<String>,
+    #[serde(default)]
+    plain_lyrics: Option<String>,
+    #[serde(default)]
+    instrumental: bool,
+}
+
+fn parse_lrc_timestamp(tag: &str) -> Option<f64> {
+    let (m_str, s_str) = tag.split_once(':')?;
+    let mins: f64 = m_str.trim().parse().ok()?;
+    let secs: f64 = s_str.trim().parse().ok()?;
+    if !mins.is_finite() || !secs.is_finite() || mins < 0.0 || secs < 0.0 {
+        return None;
+    }
+    Some(mins * 60.0 + secs)
+}
+
+pub fn parse_lrc(raw: &str) -> Vec<LyricLine> {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let mut rest = line.trim();
+        let mut timestamps = Vec::new();
+        while rest.starts_with('[') {
+            let Some(close) = rest.find(']') else {
+                break;
+            };
+            let inside = &rest[1..close];
+            if let Some(ts) = parse_lrc_timestamp(inside) {
+                timestamps.push(ts);
+            }
+            rest = &rest[close + 1..];
+        }
+        let text = rest.trim().to_string();
+        for ts in timestamps {
+            out.push(LyricLine {
+                time_secs: Some(ts),
+                text: text.clone(),
+            });
+        }
+    }
+    out.sort_by(|a, b| {
+        a.time_secs
+            .unwrap_or(0.0)
+            .partial_cmp(&b.time_secs.unwrap_or(0.0))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    out
+}
+
+pub fn active_lyric_index(lines: &[LyricLine], pos_secs: f64) -> Option<usize> {
+    let mut active = None;
+    for (idx, line) in lines.iter().enumerate() {
+        if let Some(ts) = line.time_secs {
+            if ts <= pos_secs + 0.15 {
+                active = Some(idx);
+            } else {
+                break;
+            }
+        }
+    }
+    active
+}
+
+fn from_lrclib(entry: LrcLibResponse) -> Option<LyricsData> {
+    if entry.instrumental {
+        return Some(LyricsData {
+            synced: false,
+            lines: vec![LyricLine {
+                time_secs: None,
+                text: "Lagu instrumental.".to_string(),
+            }],
+            plain: "Lagu instrumental.".to_string(),
+            source: "LRCLIB",
+        });
+    }
+    if let Some(synced) = entry.synced_lyrics.filter(|s| !s.trim().is_empty()) {
+        let lines = parse_lrc(&synced);
+        if !lines.is_empty() {
+            let plain = lines
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Some(LyricsData {
+                synced: true,
+                lines,
+                plain,
+                source: "LRCLIB Tersinkron",
+            });
+        }
+    }
+    if let Some(plain) = entry.plain_lyrics.filter(|s| !s.trim().is_empty()) {
+        let lines = plain
+            .lines()
+            .map(|t| LyricLine {
+                time_secs: None,
+                text: t.trim().to_string(),
+            })
+            .collect();
+        return Some(LyricsData {
+            synced: false,
+            lines,
+            plain,
+            source: "LRCLIB",
+        });
+    }
+    None
+}
+
+pub async fn fetch_lyrics(title: &str, artist: &str) -> Result<Option<LyricsData>, String> {
+    let t = js_sys::encode_uri_component(title.trim())
+        .as_string()
+        .unwrap_or_default();
+    let a = js_sys::encode_uri_component(artist.trim())
+        .as_string()
+        .unwrap_or_default();
+    let url = format!("https://lrclib.net/api/get?track_name={t}&artist_name={a}");
+    if let Ok(resp) = Request::get(&url).send().await {
+        if resp.ok() {
+            if let Ok(entry) = resp.json::<LrcLibResponse>().await {
+                if let Some(data) = from_lrclib(entry) {
+                    return Ok(Some(data));
+                }
+            }
+        }
+    }
+    let search_url = format!("https://lrclib.net/api/search?track_name={t}&artist_name={a}");
+    let resp = Request::get(&search_url)
+        .send()
+        .await
+        .map_err(|_| "Gagal menghubungi LRCLIB".to_string())?;
+    if !resp.ok() {
+        return Ok(None);
+    }
+    let list: Vec<LrcLibResponse> = resp.json().await.unwrap_or_default();
+    for entry in list {
+        if let Some(data) = from_lrclib(entry) {
+            return Ok(Some(data));
+        }
+    }
+    Ok(None)
+}

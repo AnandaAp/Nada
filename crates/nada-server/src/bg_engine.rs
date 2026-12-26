@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -26,8 +25,7 @@ pub struct CallbackBridge {
     token: String,
     pending: Arc<Mutex<HashMap<String, mpsc::Sender<String>>>>,
     next_id: AtomicU64,
-    server: Arc<tiny_http::Server>,
-    stop: Arc<AtomicBool>,
+    shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 fn generate_bridge_token() -> Result<String, String> {
@@ -72,194 +70,144 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+fn bridge_cors_response(
+    status: axum::http::StatusCode,
+    body: impl Into<axum::body::Body>,
+) -> axum::response::Response {
+    axum::response::Response::builder()
+        .status(status)
+        .header("Access-Control-Allow-Origin", "https://www.youtube.com")
+        .header("Access-Control-Allow-Methods", "POST, OPTIONS")
+        .header(
+            "Access-Control-Allow-Headers",
+            "content-type, x-nada-cb-token",
+        )
+        .body(body.into())
+        .expect("valid bridge response")
+}
+
+#[derive(Clone)]
+struct BridgeState {
+    token: String,
+    pending: Arc<Mutex<HashMap<String, mpsc::Sender<String>>>>,
+    active_workers: Arc<AtomicUsize>,
+}
+
+async fn handle_bridge_request(
+    axum::extract::State(state): axum::extract::State<BridgeState>,
+    axum::extract::Path(req_id): axum::extract::Path<String>,
+    req: axum::extract::Request,
+) -> axum::response::Response {
+    let method = req.method().clone();
+    if method == axum::http::Method::OPTIONS {
+        return bridge_cors_response(axum::http::StatusCode::OK, axum::body::Body::empty());
+    }
+    if method != axum::http::Method::POST {
+        return bridge_cors_response(
+            axum::http::StatusCode::METHOD_NOT_ALLOWED,
+            "method not allowed",
+        );
+    }
+
+    let mut tok_headers = req.headers().get_all("x-nada-cb-token").iter();
+    let authorized = match (tok_headers.next(), tok_headers.next()) {
+        (Some(v), None) => match v.to_str() {
+            Ok(s) => constant_time_eq(s.as_bytes(), state.token.as_bytes()),
+            Err(_) => false,
+        },
+        _ => false,
+    };
+    if !authorized {
+        return bridge_cors_response(axum::http::StatusCode::FORBIDDEN, "forbidden");
+    }
+
+    if req
+        .headers()
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .is_some_and(|len| len > MAX_CALLBACK_BODY_BYTES)
+    {
+        return bridge_cors_response(
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+            "payload too large",
+        );
+    }
+
+    let Some(_slot) = try_acquire_worker_slot(&state.active_workers) else {
+        return bridge_cors_response(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "service unavailable",
+        );
+    };
+
+    let Ok(bytes) = axum::body::to_bytes(req.into_body(), MAX_CALLBACK_BODY_BYTES as usize).await
+    else {
+        return bridge_cors_response(
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+            "payload too large",
+        );
+    };
+    let Ok(body) = String::from_utf8(bytes.to_vec()) else {
+        return bridge_cors_response(axum::http::StatusCode::BAD_REQUEST, "invalid utf-8");
+    };
+    if let Some(tx) = state.pending.lock().unwrap().remove(&req_id) {
+        let _ = tx.send(body);
+    }
+    bridge_cors_response(axum::http::StatusCode::OK, "ok")
+}
+
 impl CallbackBridge {
     pub fn start() -> Result<Self, String> {
-        let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
-        let port = server
-            .server_addr()
-            .to_ip()
-            .ok_or_else(|| "callback server missing ip".to_string())?
-            .port();
+        let std_listener =
+            std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+        std_listener
+            .set_nonblocking(true)
+            .map_err(|e| e.to_string())?;
+        let port = std_listener.local_addr().map_err(|e| e.to_string())?.port();
         let token = generate_bridge_token()?;
-        let server = Arc::new(server);
         let pending: Arc<Mutex<HashMap<String, mpsc::Sender<String>>>> =
             Arc::new(Mutex::new(HashMap::new()));
-        let stop = Arc::new(AtomicBool::new(false));
         let active_workers = Arc::new(AtomicUsize::new(0));
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
 
-        let srv = server.clone();
-        let pnd = pending.clone();
-        let stp = stop.clone();
-        let expected_token = token.clone();
-        std::thread::spawn(move || {
-            for request in srv.incoming_requests() {
-                if stp.load(Ordering::Acquire) {
-                    break;
-                }
-                let url = request.url().split('?').next().unwrap_or("");
-                let Some(req_id) = url.strip_prefix("/_bg/") else {
-                    let _ = request.respond(
-                        tiny_http::Response::from_string("not found").with_status_code(404),
-                    );
-                    continue;
+        let state = BridgeState {
+            token: token.clone(),
+            pending: Arc::clone(&pending),
+            active_workers,
+        };
+
+        std::thread::Builder::new()
+            .name("nada-cb-bridge".to_string())
+            .spawn(move || {
+                let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
                 };
-                let req_id = req_id.to_string();
-
-                let cors_headers = vec![
-                    tiny_http::Header::from_bytes(
-                        b"Access-Control-Allow-Origin",
-                        b"https://www.youtube.com",
-                    )
-                    .unwrap(),
-                    tiny_http::Header::from_bytes(
-                        b"Access-Control-Allow-Methods",
-                        b"POST, OPTIONS",
-                    )
-                    .unwrap(),
-                    tiny_http::Header::from_bytes(
-                        b"Access-Control-Allow-Headers",
-                        b"content-type, x-nada-cb-token",
-                    )
-                    .unwrap(),
-                ];
-
-                if request.method() == &tiny_http::Method::Options {
-                    let resp = tiny_http::Response::new(
-                        tiny_http::StatusCode(200),
-                        cors_headers,
-                        std::io::empty(),
-                        Some(0),
-                        None,
-                    );
-                    let _ = request.respond(resp);
-                    continue;
-                }
-
-                if request.method() != &tiny_http::Method::Post {
-                    let resp = tiny_http::Response::new(
-                        tiny_http::StatusCode(405),
-                        cors_headers,
-                        std::io::Cursor::new(b"method not allowed".to_vec()),
-                        Some(18),
-                        None,
-                    );
-                    let _ = request.respond(resp);
-                    continue;
-                }
-
-                let mut tok_headers = request
-                    .headers()
-                    .iter()
-                    .filter(|h| h.field.equiv("X-Nada-Cb-Token"));
-                let authorized = match (tok_headers.next(), tok_headers.next()) {
-                    (Some(h), None) => {
-                        constant_time_eq(h.value.as_str().as_bytes(), expected_token.as_bytes())
-                    }
-                    _ => false,
-                };
-                if !authorized {
-                    let resp = tiny_http::Response::new(
-                        tiny_http::StatusCode(403),
-                        cors_headers,
-                        std::io::Cursor::new(b"forbidden".to_vec()),
-                        Some(9),
-                        None,
-                    );
-                    let _ = request.respond(resp);
-                    continue;
-                }
-
-                if request
-                    .body_length()
-                    .is_some_and(|len| (len as u64) > MAX_CALLBACK_BODY_BYTES)
-                {
-                    let resp = tiny_http::Response::new(
-                        tiny_http::StatusCode(413),
-                        cors_headers,
-                        std::io::Cursor::new(b"payload too large".to_vec()),
-                        Some(17),
-                        None,
-                    );
-                    let _ = request.respond(resp);
-                    continue;
-                }
-
-                let Some(slot_guard) = try_acquire_worker_slot(&active_workers) else {
-                    let resp = tiny_http::Response::new(
-                        tiny_http::StatusCode(503),
-                        cors_headers,
-                        std::io::Cursor::new(b"service unavailable".to_vec()),
-                        Some(19),
-                        None,
-                    );
-                    let _ = request.respond(resp);
-                    continue;
-                };
-
-                let pnd_w = Arc::clone(&pnd);
-                std::thread::spawn(move || {
-                    let _slot = slot_guard;
-                    let mut request = request;
-                    let mut raw = Vec::new();
-                    let read_res = request
-                        .as_reader()
-                        .take(MAX_CALLBACK_BODY_BYTES + 1)
-                        .read_to_end(&mut raw);
-                    if read_res.is_err() {
-                        let resp = tiny_http::Response::new(
-                            tiny_http::StatusCode(400),
-                            cors_headers,
-                            std::io::Cursor::new(b"bad request".to_vec()),
-                            Some(11),
-                            None,
-                        );
-                        let _ = request.respond(resp);
-                        return;
-                    }
-                    if (raw.len() as u64) > MAX_CALLBACK_BODY_BYTES {
-                        let resp = tiny_http::Response::new(
-                            tiny_http::StatusCode(413),
-                            cors_headers,
-                            std::io::Cursor::new(b"payload too large".to_vec()),
-                            Some(17),
-                            None,
-                        );
-                        let _ = request.respond(resp);
-                        return;
-                    }
-                    let Ok(body) = String::from_utf8(raw) else {
-                        let resp = tiny_http::Response::new(
-                            tiny_http::StatusCode(400),
-                            cors_headers,
-                            std::io::Cursor::new(b"invalid utf-8".to_vec()),
-                            Some(13),
-                            None,
-                        );
-                        let _ = request.respond(resp);
+                rt.block_on(async move {
+                    let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) else {
                         return;
                     };
-                    if let Some(tx) = pnd_w.lock().unwrap().remove(&req_id) {
-                        let _ = tx.send(body);
-                    }
-                    let resp = tiny_http::Response::new(
-                        tiny_http::StatusCode(200),
-                        cors_headers,
-                        std::io::Cursor::new(b"ok".to_vec()),
-                        Some(2),
-                        None,
-                    );
-                    let _ = request.respond(resp);
+                    let app = axum::Router::new()
+                        .route("/_bg/{req_id}", axum::routing::any(handle_bridge_request))
+                        .with_state(state);
+                    let _ = axum::serve(listener, app)
+                        .with_graceful_shutdown(async move {
+                            let _ = shutdown_rx.await;
+                        })
+                        .await;
                 });
-            }
-        });
+            })
+            .map_err(|e| e.to_string())?;
 
         Ok(Self {
             port,
             token,
             pending,
             next_id: AtomicU64::new(1),
-            server,
-            stop,
+            shutdown_tx: Some(shutdown_tx),
         })
     }
 
@@ -286,8 +234,9 @@ impl CallbackBridge {
 
 impl Drop for CallbackBridge {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        self.server.unblock();
+        if let Some(tx) = self.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
     }
 }
 

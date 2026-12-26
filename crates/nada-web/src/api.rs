@@ -41,7 +41,6 @@ fn format_http_error(status: u16, body: &str) -> String {
         404 => return "Data tidak ditemukan (404)".to_string(),
         429 => return "Terlalu banyak permintaan (429), coba lagi sebentar".to_string(),
         502 => return "Server tidak terjangkau (502), periksa koneksi atau coba lagi".to_string(),
-        503 => return "Layanan sedang sibuk (503), coba lagi sebentar".to_string(),
         504 => return "Waktu tunggu server habis (504), coba lagi".to_string(),
         _ => {}
     }

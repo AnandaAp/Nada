@@ -89,6 +89,7 @@ fn bridge_cors_response(
 
 #[derive(Clone)]
 struct BridgeState {
+    expected_host: String,
     token: String,
     pending: Arc<Mutex<HashMap<String, mpsc::Sender<String>>>>,
     active_workers: Arc<AtomicUsize>,
@@ -99,6 +100,18 @@ async fn handle_bridge_request(
     axum::extract::Path(req_id): axum::extract::Path<String>,
     req: axum::extract::Request,
 ) -> axum::response::Response {
+    // Reject missing, duplicate, or non-loopback Host headers (DNS rebinding guard)
+    let mut host_headers = req.headers().get_all(axum::http::header::HOST).iter();
+    let host_ok = match (host_headers.next(), host_headers.next()) {
+        (Some(v), None) => v
+            .to_str()
+            .is_ok_and(|h| h.eq_ignore_ascii_case(&state.expected_host)),
+        _ => false,
+    };
+    if !host_ok {
+        return bridge_cors_response(axum::http::StatusCode::FORBIDDEN, "forbidden");
+    }
+
     let method = req.method().clone();
     if method == axum::http::Method::OPTIONS {
         return bridge_cors_response(axum::http::StatusCode::OK, axum::body::Body::empty());
@@ -122,24 +135,31 @@ async fn handle_bridge_request(
         return bridge_cors_response(axum::http::StatusCode::FORBIDDEN, "forbidden");
     }
 
-    let content_len = req
+    // Reject duplicate Content-Length headers to prevent request smuggling
+    let mut cl_headers = req
         .headers()
-        .get(axum::http::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.trim().parse::<u64>().ok());
-    if content_len.is_some_and(|len| len > MAX_CALLBACK_BODY_BYTES) {
-        // On Windows Winsock, closing with unread request bytes triggers WSAECONNABORTED (10053)
-        // on the sender before it can read the 413 response. Drain small over-limit bodies safely.
-        if content_len.is_some_and(|len| len <= MAX_CALLBACK_BODY_BYTES * 2) {
-            let _ = axum::body::to_bytes(req.into_body(), (MAX_CALLBACK_BODY_BYTES * 2) as usize)
-                .await;
+        .get_all(axum::http::header::CONTENT_LENGTH)
+        .iter();
+    let content_len = match (cl_headers.next(), cl_headers.next()) {
+        (None, None) => None,
+        (Some(v), None) => match v.to_str().ok().and_then(|s| s.trim().parse::<u64>().ok()) {
+            Some(n) => Some(n),
+            None => {
+                return bridge_cors_response(
+                    axum::http::StatusCode::BAD_REQUEST,
+                    "invalid content-length",
+                );
+            }
+        },
+        _ => {
+            return bridge_cors_response(
+                axum::http::StatusCode::BAD_REQUEST,
+                "duplicate content-length",
+            );
         }
-        return bridge_cors_response(
-            axum::http::StatusCode::PAYLOAD_TOO_LARGE,
-            "payload too large",
-        );
-    }
+    };
 
+    // Acquire worker slot BEFORE draining or reading body (prevents concurrency bypass DoS)
     let Some(_slot) = try_acquire_worker_slot(&state.active_workers) else {
         return bridge_cors_response(
             axum::http::StatusCode::SERVICE_UNAVAILABLE,
@@ -147,8 +167,44 @@ async fn handle_bridge_request(
         );
     };
 
-    let Ok(bytes) = axum::body::to_bytes(req.into_body(), MAX_CALLBACK_BODY_BYTES as usize).await
-    else {
+    if content_len.is_some_and(|len| len > MAX_CALLBACK_BODY_BYTES) {
+        // On Windows Winsock, closing with unread request bytes triggers WSAECONNABORTED (10053)
+        // on the sender before it can read the 413 response. Drain small over-limit bodies safely.
+        if content_len.is_some_and(|len| len <= MAX_CALLBACK_BODY_BYTES * 2) {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(5),
+                axum::body::to_bytes(req.into_body(), (MAX_CALLBACK_BODY_BYTES * 2) as usize),
+            )
+            .await;
+        }
+        return bridge_cors_response(
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+            "payload too large",
+        );
+    }
+
+    // Avoid buffering up to 2 MB for unknown/expired request IDs
+    let has_pending = state
+        .pending
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(&req_id);
+    if !has_pending {
+        return bridge_cors_response(axum::http::StatusCode::OK, "ok");
+    }
+
+    let read_res = tokio::time::timeout(
+        Duration::from_secs(10),
+        axum::body::to_bytes(req.into_body(), MAX_CALLBACK_BODY_BYTES as usize),
+    )
+    .await;
+    let Ok(bytes_res) = read_res else {
+        return bridge_cors_response(
+            axum::http::StatusCode::REQUEST_TIMEOUT,
+            "request timeout",
+        );
+    };
+    let Ok(bytes) = bytes_res else {
         return bridge_cors_response(
             axum::http::StatusCode::PAYLOAD_TOO_LARGE,
             "payload too large",
@@ -157,7 +213,12 @@ async fn handle_bridge_request(
     let Ok(body) = String::from_utf8(bytes.to_vec()) else {
         return bridge_cors_response(axum::http::StatusCode::BAD_REQUEST, "invalid utf-8");
     };
-    if let Some(tx) = state.pending.lock().unwrap().remove(&req_id) {
+    if let Some(tx) = state
+        .pending
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&req_id)
+    {
         let _ = tx.send(body);
     }
     bridge_cors_response(axum::http::StatusCode::OK, "ok")
@@ -178,6 +239,7 @@ impl CallbackBridge {
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
 
         let state = BridgeState {
+            expected_host: format!("127.0.0.1:{port}"),
             token: token.clone(),
             pending: Arc::clone(&pending),
             active_workers,
@@ -228,13 +290,19 @@ impl CallbackBridge {
     pub fn register(&self) -> (String, String, mpsc::Receiver<String>) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed).to_string();
         let (tx, rx) = mpsc::channel();
-        self.pending.lock().unwrap().insert(id.clone(), tx);
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.clone(), tx);
         let url = format!("http://127.0.0.1:{}/_bg/{}", self.port, id);
         (id, url, rx)
     }
 
     pub fn cancel(&self, id: &str) {
-        self.pending.lock().unwrap().remove(id);
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
     }
 }
 

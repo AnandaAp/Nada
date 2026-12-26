@@ -197,12 +197,22 @@ fn parse_lrc_timestamp(tag: &str) -> Option<f64> {
     Some(mins * 60.0 + secs)
 }
 
+const MAX_LYRICS_BYTES: usize = 256 * 1024;
+const MAX_LRC_TIMESTAMPS_PER_LINE: usize = 16;
+const MAX_LRC_LINES: usize = 2000;
+
 pub fn parse_lrc(raw: &str) -> Vec<LyricLine> {
+    if raw.len() > MAX_LYRICS_BYTES {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     for line in raw.lines() {
+        if out.len() >= MAX_LRC_LINES {
+            break;
+        }
         let mut rest = line.trim();
         let mut timestamps = Vec::new();
-        while rest.starts_with('[') {
+        while rest.starts_with('[') && timestamps.len() < MAX_LRC_TIMESTAMPS_PER_LINE {
             let Some(close) = rest.find(']') else {
                 break;
             };
@@ -214,6 +224,9 @@ pub fn parse_lrc(raw: &str) -> Vec<LyricLine> {
         }
         let text = rest.trim().to_string();
         for ts in timestamps {
+            if out.len() >= MAX_LRC_LINES {
+                break;
+            }
             out.push(LyricLine {
                 time_secs: Some(ts),
                 text: text.clone(),
@@ -271,9 +284,13 @@ fn from_lrclib(entry: LrcLibResponse) -> Option<LyricsData> {
             });
         }
     }
-    if let Some(plain) = entry.plain_lyrics.filter(|s| !s.trim().is_empty()) {
+    if let Some(plain) = entry
+        .plain_lyrics
+        .filter(|s| !s.trim().is_empty() && s.len() <= MAX_LYRICS_BYTES)
+    {
         let lines = plain
             .lines()
+            .take(MAX_LRC_LINES)
             .map(|t| LyricLine {
                 time_secs: None,
                 text: t.trim().to_string(),

@@ -193,6 +193,7 @@ fn App() -> impl IntoView {
     let (profile_name_draft, set_profile_name_draft) = signal(initial_prefs.profile_name.clone());
     let (taste_genres, set_taste_genres) = signal(initial_prefs.taste_genres.clone());
     let (total_listen_secs, set_total_listen_secs) = signal(initial_prefs.total_listen_secs);
+    let (last_listen_pos, set_last_listen_pos) = signal(0.0_f64);
     let (total_plays, set_total_plays) = signal(initial_prefs.total_plays);
     let (artist_plays, set_artist_plays) = signal(initial_prefs.artist_plays.clone());
     let (lyrics_data, set_lyrics_data) = signal(Option::<api::LyricsData>::None);
@@ -1059,6 +1060,21 @@ fn App() -> impl IntoView {
                     on:timeupdate=move |_| {
                         if let Some(a) = audio_ref.get() {
                             let t = a.current_time();
+                            if is_playing.get_untracked() {
+                                let prev = last_listen_pos.get_untracked();
+                                let dt = t - prev;
+                                if dt > 0.0 && dt <= 2.5 {
+                                    let add = dt.floor() as u64;
+                                    if add > 0 {
+                                        set_total_listen_secs.update(|s| *s = s.saturating_add(add));
+                                        set_last_listen_pos.set(prev + add as f64);
+                                    }
+                                } else {
+                                    set_last_listen_pos.set(t);
+                                }
+                            } else {
+                                set_last_listen_pos.set(t);
+                            }
                             set_current_time.set(t);
                             let d = a.duration();
                             if d.is_finite() { set_duration.set(d); }
@@ -2061,7 +2077,7 @@ fn App() -> impl IntoView {
                             </div>
                             <div class="settings-group">
                                 <div class="settings-group-label">{move || if language.get() == Language::En { "ABOUT" } else { "TENTANG" }}</div>
-                                <div class="settings-row-title">"Nada Web-UI v0.4.0-rc04"</div>
+                                <div class="settings-row-title">"Nada Web-UI v0.4.0-rc05"</div>
                                 <div class="settings-row-sub">"100% Rust WASM (Leptos) · iLaras v2.0 + Glisse Liquid Glass"</div>
                             </div>
                         </div>
@@ -2315,9 +2331,15 @@ fn App() -> impl IntoView {
                                 class="btn btn-accent"
                                 on:click=move |_| {
                                     let raw = backup_json_text.get_untracked();
+                                    if raw.len() > 2 * 1024 * 1024 {
+                                        show_toast("Ukuran JSON backup melebihi batas 2 MB");
+                                        return;
+                                    }
                                     match serde_json::from_str::<storage::WebPrefs>(&raw) {
                                         Ok(mut p) => {
                                             if !p.volume.is_finite() { p.volume = 0.85; } else { p.volume = p.volume.clamp(0.0, 1.0); }
+                                            p.profile_name = p.profile_name.trim().chars().take(48).collect();
+                                            p.recent_searches.truncate(20);
                                             set_volume.set(p.volume);
                                             set_want_video.set(p.want_video);
                                             set_video_quality.set(p.video_quality);
@@ -2331,6 +2353,9 @@ fn App() -> impl IntoView {
                                             set_total_listen_secs.set(p.total_listen_secs);
                                             set_total_plays.set(p.total_plays);
                                             set_artist_plays.set(p.artist_plays.clone());
+                                            if p.onboarding_done {
+                                                set_onboarding_done.set(true);
+                                            }
                                             set_queue_state.set(p.into_queue_state());
                                             set_backup_modal_open.set(false);
                                             show_toast("Backup berhasil dipulihkan");
@@ -2423,7 +2448,18 @@ fn App() -> impl IntoView {
                         let tr_like = tr.clone();
                         let tr_pl = tr.clone();
                         let tr_lyr = tr.clone();
-                        let style = format!("left:{}px;top:{}px;", x.max(12.0), y.max(12.0));
+                        let (win_w, win_h) = web_sys::window()
+                            .map(|w| {
+                                (
+                                    w.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1280.0),
+                                    w.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(720.0),
+                                )
+                            })
+                            .unwrap_or((1280.0, 720.0));
+                        let cx = x.clamp(12.0, (win_w - 224.0).max(12.0));
+                        let cy = y.clamp(12.0, (win_h - 270.0).max(12.0));
+                        let style = format!("left:{cx}px;top:{cy}px;");
+                        let ctx_s = language.get().strings();
                         view! {
                             <div class="ctx-menu" style=style on:click=|ev: ev::MouseEvent| ev.stop_propagation()>
                                 {(!is_curr).then(|| view! {
@@ -2438,7 +2474,7 @@ fn App() -> impl IntoView {
                                         }
                                         set_context_menu.set(None);
                                     }>
-                                        {icons::icon_play()}<span>"Putar sekarang"</span>
+                                        {icons::icon_play()}<span>{ctx_s.ctx_play_now}</span>
                                     </button>
                                 })}
                                 <button class="ctx-item" on:click=move |_| {
@@ -2447,20 +2483,20 @@ fn App() -> impl IntoView {
                                         q.queue.insert(pos, tr_next.clone());
                                         q.original_queue.push(tr_next.clone());
                                     });
-                                    show_toast("Ditambahkan ke putar selanjutnya");
+                                    show_toast(ctx_s.ctx_play_next);
                                     set_context_menu.set(None);
                                 }>
-                                    {icons::icon_next()}<span>"Putar selanjutnya"</span>
+                                    {icons::icon_next()}<span>{ctx_s.ctx_play_next}</span>
                                 </button>
                                 <button class="ctx-item" on:click=move |_| {
                                     set_queue_state.update(|q| {
                                         q.queue.push(tr_q.clone());
                                         q.original_queue.push(tr_q.clone());
                                     });
-                                    show_toast("Ditambahkan ke antrean");
+                                    show_toast(ctx_s.ctx_add_queue);
                                     set_context_menu.set(None);
                                 }>
-                                    {icons::icon_add_queue()}<span>"Tambahkan ke antrean"</span>
+                                    {icons::icon_add_queue()}<span>{ctx_s.ctx_add_queue}</span>
                                 </button>
                                 <button class="ctx-item" on:click=move |_| {
                                     let tid = tr_like.id.clone();
@@ -2474,20 +2510,20 @@ fn App() -> impl IntoView {
                                     set_context_menu.set(None);
                                 }>
                                     {icons::icon_heart(is_liked)}
-                                    <span>{if is_liked { "Hapus suka" } else { "Suka lagu" }}</span>
+                                    <span>{if is_liked { ctx_s.ctx_liked_remove } else { ctx_s.ctx_like }}</span>
                                 </button>
                                 <button class="ctx-item" on:click=move |_| {
                                     set_playlist_modal_track.set(Some(tr_pl.clone()));
                                     set_context_menu.set(None);
                                 }>
-                                    {icons::icon_add_playlist()}<span>"Tambahkan ke playlist…"</span>
+                                    {icons::icon_add_playlist()}<span>{ctx_s.ctx_add_playlist}</span>
                                 </button>
                                 <button class="ctx-item" on:click=move |_| {
                                     set_view.set(ActiveView::Lyrics);
                                     fetch_lyrics_for(tr_lyr.clone());
                                     set_context_menu.set(None);
                                 }>
-                                    {icons::icon_lyrics()}<span>"Lihat lirik"</span>
+                                    {icons::icon_lyrics()}<span>{if language.get() == Language::En { "View lyrics" } else { "Lihat lirik" }}</span>
                                 </button>
                             </div>
                         }
@@ -2887,10 +2923,36 @@ fn App() -> impl IntoView {
                                     }
                                 }
                             }
+                            on:loadedmetadata=move |_| {
+                                if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::MuxedVideo { .. })) {
+                                    if let Some(el) = video_ref.get() {
+                                        let d = el.duration();
+                                        if d.is_finite() && d > 0.0 {
+                                            set_duration.set(d);
+                                        }
+                                    }
+                                }
+                            }
                             on:timeupdate=move |_| {
                                 if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::MuxedVideo { .. })) {
                                     if let Some(el) = video_ref.get() {
-                                        set_current_time.set(el.current_time());
+                                        let t = el.current_time();
+                                        if is_playing.get_untracked() {
+                                            let prev = last_listen_pos.get_untracked();
+                                            let dt = t - prev;
+                                            if dt > 0.0 && dt <= 2.5 {
+                                                let add = dt.floor() as u64;
+                                                if add > 0 {
+                                                    set_total_listen_secs.update(|s| *s = s.saturating_add(add));
+                                                    set_last_listen_pos.set(prev + add as f64);
+                                                }
+                                            } else {
+                                                set_last_listen_pos.set(t);
+                                            }
+                                        } else {
+                                            set_last_listen_pos.set(t);
+                                        }
+                                        set_current_time.set(t);
                                         let d = el.duration();
                                         if d.is_finite() { set_duration.set(d); }
                                     }
@@ -2899,7 +2961,11 @@ fn App() -> impl IntoView {
                             on:error=move |_| {
                                 if let Some(MediaSourcePlan::SplitDash { audio_url, .. }) = media_plan.get_untracked() {
                                     set_video_stalled.set(false);
+                                    set_buffering.set(false);
                                     set_media_plan.set(Some(MediaSourcePlan::AudioOnly { audio_url }));
+                                    if let Some(a) = audio_ref.get() {
+                                        let _ = a.play();
+                                    }
                                     show_toast("Video gagal dimuat, beralih ke mode Audio");
                                 } else {
                                     set_buffering.set(false);

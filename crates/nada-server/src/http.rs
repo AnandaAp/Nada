@@ -429,6 +429,7 @@ async fn api_cover(
 /// Preserves HTTP 206 Range support, 1:04 cutoff protection, and disables reverse-proxy buffering.
 async fn stream_proxy_forward(
     State(state): State<AppState>,
+    method: Method,
     Path(token): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
@@ -443,10 +444,12 @@ async fn stream_proxy_forward(
     }
 
     let upstream_url = format!("http://127.0.0.1:{}/s/{token}", state.backend.proxy.port());
-    let mut req = state
-        .http_client
-        .get(&upstream_url)
-        .header("X-Nada-Proxy-Token", state.backend.proxy.auth_token());
+    let mut req = if method == Method::HEAD {
+        state.http_client.head(&upstream_url)
+    } else {
+        state.http_client.get(&upstream_url)
+    }
+    .header("X-Nada-Proxy-Token", state.backend.proxy.auth_token());
     if let Some(range) = headers.get(header::RANGE) {
         req = req.header(header::RANGE, range);
     }
@@ -455,7 +458,7 @@ async fn stream_proxy_forward(
         (
             StatusCode::BAD_GATEWAY,
             Json(ApiError {
-                error: format!("Stream proxy error: {e}"),
+                error: format!("Stream proxy error: {}", e.without_url()),
             }),
         )
     })?;

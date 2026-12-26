@@ -3728,11 +3728,12 @@ impl NadaApp {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 2.0;
                                         let pill_bg_idx = ui.painter().add(Shape::Noop);
+                                        let st_tr = self.language.strings();
                                         let tabs = [
-                                            (SearchTab::Tracks, "tab_tracks", "Lagu", 54.0),
-                                            (SearchTab::Videos, "tab_videos", "Video", 56.0),
-                                            (SearchTab::Albums, "tab_albums", "Album", 58.0),
-                                            (SearchTab::Artists, "tab_artists", "Artis", 54.0),
+                                            (SearchTab::Tracks, "tab_tracks", st_tr.tab_songs, 54.0),
+                                            (SearchTab::Videos, "tab_videos", st_tr.tab_videos, 56.0),
+                                            (SearchTab::Albums, "tab_albums", st_tr.tab_albums, 58.0),
+                                            (SearchTab::Artists, "tab_artists", st_tr.tab_artists, 54.0),
                                         ];
                                         let target_idx = tabs
                                             .iter()
@@ -10050,7 +10051,7 @@ impl NadaApp {
 
                 // ── Grup 1: Audio & Pemutaran ──
                 ui.label(
-                    RichText::new("AUDIO & PEMUTARAN")
+                    RichText::new(st_tr.settings_group_audio)
                         .monospace()
                         .size(10.0)
                         .color(TEXT_DIMMED),
@@ -10069,9 +10070,9 @@ impl NadaApp {
                         ui.set_width(card_inner_w);
 
                         // Row 1: Kualitas Audio (always a crisp horizontal 3-column segmented control)
-                        ui.label(RichText::new("Kualitas Audio").strong().size(13.5).color(TEXT_MAIN));
+                        ui.label(RichText::new(st_tr.settings_audio_quality_title).strong().size(13.5).color(TEXT_MAIN));
                         ui.label(
-                            RichText::new("Pilih kualitas streaming dan unduhan (Opus / M4A).")
+                            RichText::new(st_tr.settings_audio_quality_sub)
                                 .size(11.5)
                                 .color(TEXT_MUTED),
                         );
@@ -10109,8 +10110,13 @@ impl NadaApp {
                                                 Color32::from_rgba_unmultiplied(255, 255, 255, 14),
                                             );
                                         }
+                                        let q_label = match *q {
+                                            AudioQualityPref::High => st_tr.settings_quality_high,
+                                            AudioQualityPref::Normal => st_tr.settings_quality_normal,
+                                            AudioQualityPref::DataSaver => st_tr.settings_quality_saver,
+                                        };
                                         if wide {
-                                            let label = format!("{} · {}", q.label(), q.detail());
+                                            let label = format!("{} · {}", q_label, q.detail());
                                             ui.painter().text(
                                                 r.center(),
                                                 egui::Align2::CENTER_CENTER,
@@ -10122,7 +10128,7 @@ impl NadaApp {
                                             ui.painter().text(
                                                 r.center() - Vec2::new(0.0, 7.0),
                                                 egui::Align2::CENTER_CENTER,
-                                                q.label(),
+                                                q_label,
                                                 FontId::proportional(11.5),
                                                 if active { BG_STUDIO } else { TEXT_MAIN },
                                             );
@@ -10154,16 +10160,16 @@ impl NadaApp {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.set_max_width((card_inner_w - 64.0).max(120.0));
-                                ui.label(RichText::new("Putar otomatis").strong().size(13.0).color(TEXT_MAIN));
+                                ui.label(RichText::new(st_tr.settings_autoplay_title).strong().size(13.0).color(TEXT_MAIN));
                                 ui.label(
-                                    RichText::new("Lanjutkan lagu serupa saat antrean selesai")
+                                    RichText::new(st_tr.settings_autoplay_sub)
                                         .size(11.5)
                                         .color(TEXT_MUTED),
                                 );
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if glisse_toggle_switch(ui, "set_autoplay_tog", self.autoplay)
-                                    .on_hover_text(if self.autoplay { "Aktif" } else { "Mati" })
+                                    .on_hover_text(if self.autoplay { st_tr.settings_on } else { st_tr.settings_off })
                                     .clicked()
                                 {
                                     toggle_autoplay = true;
@@ -10178,12 +10184,12 @@ impl NadaApp {
                         // Row 3: Equalizer 5-Band (60 Hz - 14 kHz) with Glisse Toggle Switch!
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
-                                ui.label(RichText::new("Equalizer 5-Band").strong().size(13.5).color(TEXT_MAIN));
+                                ui.label(RichText::new(st_tr.settings_eq_title).strong().size(13.5).color(TEXT_MAIN));
                                 ui.label(
                                     RichText::new(if self.eq.enabled {
-                                        format!("Preset aktif: {}", self.eq.preset.label())
+                                        format!("{}: {}", st_tr.settings_eq_active_prefix, self.eq.preset.label())
                                     } else {
-                                        "Nonaktif · aktifkan untuk atur frekuensi".to_string()
+                                        st_tr.settings_eq_inactive.to_string()
                                     })
                                     .size(11.0)
                                     .color(TEXT_MUTED),
@@ -10326,7 +10332,7 @@ impl NadaApp {
                 ui.add_space(16.0);
                 // ── Grup 2: Penyimpanan Lokal ──
                 ui.label(
-                    RichText::new("PENYIMPANAN LOKAL")
+                    RichText::new(st_tr.settings_group_storage)
                         .monospace()
                         .size(10.0)
                         .color(TEXT_DIMMED),
@@ -10343,12 +10349,14 @@ impl NadaApp {
                         ui.set_width(card_inner_w);
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
-                                ui.label(RichText::new("Unduhan Luring").strong().size(13.5).color(TEXT_MAIN));
+                                ui.label(RichText::new(st_tr.settings_offline_title).strong().size(13.5).color(TEXT_MAIN));
                                 ui.label(
                                     RichText::new(format!(
-                                        "{} lagu · {} terpakai (Opus / M4A)",
+                                        "{} {} · {} {} (Opus / M4A)",
                                         self.offline_index.entries.len(),
-                                        format_bytes(self.offline_index.total_bytes())
+                                        if self.language == Language::En { "tracks" } else { "lagu" },
+                                        format_bytes(self.offline_index.total_bytes()),
+                                        st_tr.settings_offline_used,
                                     ))
                                     .size(11.5)
                                     .color(TEXT_MUTED),
@@ -10359,7 +10367,7 @@ impl NadaApp {
                                     ui,
                                     "set_open_offline_btn",
                                     IconKind::Download,
-                                    "Kelola",
+                                    st_tr.settings_offline_manage,
                                     Vec2::new(92.0, 28.0),
                                     GlisseVariant::Glass,
                                 )
@@ -10508,7 +10516,7 @@ impl NadaApp {
                 ui.add_space(16.0);
                 // ── Grup 4: Pembaruan ──
                 ui.label(
-                    RichText::new("PEMBARUAN")
+                    RichText::new(st_tr.settings_group_updates)
                         .monospace()
                         .size(10.0)
                         .color(TEXT_DIMMED),
@@ -10537,7 +10545,7 @@ impl NadaApp {
                                         let (d, _) = ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
                                         ui.painter().circle_filled(d.center(), 3.2, ACCENT_GOLD);
                                         ui.label(
-                                            RichText::new("Memeriksa pembaruan…")
+                                            RichText::new(st_tr.settings_checking_update)
                                                 .size(11.5)
                                                 .color(ACCENT_GOLD),
                                         );
@@ -10549,7 +10557,7 @@ impl NadaApp {
                                                 let (d, _) = ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
                                                 ui.painter().circle_filled(d.center(), 3.2, ACCENT_GOLD);
                                                 ui.label(
-                                                    RichText::new(format!("Tersedia {}", info.latest_tag))
+                                                    RichText::new(format!("{} {}", st_tr.settings_update_available, info.latest_tag))
                                                         .size(11.5)
                                                         .color(ACCENT_GOLD),
                                                 );
@@ -10560,7 +10568,7 @@ impl NadaApp {
                                                 let (d, _) = ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
                                                 ui.painter().circle_filled(d.center(), 3.2, STATUS_JADE);
                                                 ui.label(
-                                                    RichText::new("Sudah versi terbaru")
+                                                    RichText::new(st_tr.settings_update_latest)
                                                         .size(11.5)
                                                         .color(STATUS_JADE),
                                                 );
@@ -10583,9 +10591,9 @@ impl NadaApp {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 let btn_label = if self.update_checking {
-                                    "Memeriksa…"
+                                    st_tr.settings_checking_update
                                 } else {
-                                    "Cek Pembaruan"
+                                    st_tr.settings_check_update
                                 };
                                 if glisse_icon_text_button(
                                     ui,
@@ -11459,11 +11467,12 @@ impl NadaApp {
                             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
                                 let pill_bg_idx = ui.painter().add(Shape::Noop);
+                                let st_tr = self.language.strings();
                                 let tabs = [
-                                    (SearchTab::Tracks, "exp_tab_tracks", "Lagu", 50.0),
-                                    (SearchTab::Videos, "exp_tab_videos", "Video", 52.0),
-                                    (SearchTab::Albums, "exp_tab_albums", "Album", 54.0),
-                                    (SearchTab::Artists, "exp_tab_artists", "Artis", 50.0),
+                                    (SearchTab::Tracks, "exp_tab_tracks", st_tr.tab_songs, 50.0),
+                                    (SearchTab::Videos, "exp_tab_videos", st_tr.tab_videos, 52.0),
+                                    (SearchTab::Albums, "exp_tab_albums", st_tr.tab_albums, 54.0),
+                                    (SearchTab::Artists, "exp_tab_artists", st_tr.tab_artists, 50.0),
                                 ];
                                 let target_idx = tabs
                                     .iter()
@@ -11530,7 +11539,7 @@ impl NadaApp {
                                 let clear_w = if self.search_query.is_empty() { 0.0 } else { 24.0 };
                                 let edit_w = (ui.available_width() - clear_w - 4.0).max(60.0);
                                 let edit = egui::TextEdit::singleline(&mut self.search_query)
-                                    .hint_text("Cari lagu, artis, album, atau video…")
+                                    .hint_text(self.language.strings().search_placeholder)
                                     .frame(Frame::NONE)
                                     .desired_width(edit_w)
                                     .text_color(TEXT_MAIN);

@@ -980,7 +980,11 @@ impl QuickJsHost {
                             }
                             let deadline = Instant::now() + timeout;
                             loop {
-                                let _ = ctx.with(|c| c.drain_jobs());
+                                match rt.execute_pending_job() {
+                                    Ok(true) => continue,
+                                    Ok(false) => {}
+                                    Err(_) => {}
+                                }
                                 let now = Instant::now();
                                 if now >= deadline {
                                     if let Ok(raw) = cb_rx.try_recv() {
@@ -1023,7 +1027,7 @@ impl QuickJsHost {
                                     .map_err(|e| format!("QuickJS sync eval error: {e}"))?;
                                 parse_sync_json_result(&s)
                             });
-                            let _ = ctx.with(|c| c.drain_jobs());
+                            while let Ok(true) = rt.execute_pending_job() {}
                             js_deadline_ms.store(0, Ordering::Release);
                             let _ = reply.send(res);
                         }

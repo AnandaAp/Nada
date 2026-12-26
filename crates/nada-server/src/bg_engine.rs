@@ -27,6 +27,7 @@ pub struct CallbackBridge {
     pending: Arc<Mutex<HashMap<String, mpsc::Sender<String>>>>,
     next_id: AtomicU64,
     shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    join_handle: Option<std::thread::JoinHandle<()>>,
 }
 
 fn generate_bridge_token() -> Result<String, String> {
@@ -245,7 +246,7 @@ impl CallbackBridge {
             active_workers,
         };
 
-        std::thread::Builder::new()
+        let join_handle = std::thread::Builder::new()
             .name("nada-cb-bridge".to_string())
             .spawn(move || {
                 let Ok(rt) = tokio::runtime::Builder::new_current_thread()
@@ -276,6 +277,7 @@ impl CallbackBridge {
             pending,
             next_id: AtomicU64::new(1),
             shutdown_tx: Some(shutdown_tx),
+            join_handle: Some(join_handle),
         })
     }
 
@@ -310,6 +312,9 @@ impl Drop for CallbackBridge {
     fn drop(&mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
+        }
+        if let Some(handle) = self.join_handle.take() {
+            let _ = handle.join();
         }
     }
 }

@@ -93,7 +93,6 @@ jobs:
 
       - name: Download Web-UI WASM dist artifact
         uses: actions/download-artifact@v7
-        continue-on-error: true
         with:
           name: nada-web-dist
           path: android-pkg/web
@@ -264,7 +263,6 @@ jobs:
 
       - name: Download Termux Android release artifact
         uses: actions/download-artifact@v7
-        continue-on-error: true
         with:
           name: nada-android-termux
           path: release-extra
@@ -398,15 +396,18 @@ jobs:
             release-extra/Nada-PublicCert.cer
             release-extra/SHA256SUMS.txt
 
+  cleanup:
+    name: Purge GitHub Actions Rust Caches
+    needs: [ci, build-android-termux, release]
+    if: always()
+    permissions:
+      actions: write
+    runs-on: ubuntu-latest
+    steps:
       - name: Purge GitHub Actions Rust Caches
-        if: always()
         continue-on-error: true
-        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          Write-Host "Purging GitHub Actions caches for ${{ github.repository }}..."
-          gh cache delete --all --repo "${{ github.repository }}" 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "No caches remaining or cache cleanup skipped."
-          }
+          echo "Purging GitHub Actions caches for ${{ github.repository }}..."
+          gh cache delete --all --repo "${{ github.repository }}" 2>/dev/null || echo "No caches remaining or cache cleanup skipped."

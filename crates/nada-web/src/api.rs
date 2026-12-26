@@ -316,9 +316,13 @@ pub async fn fetch_lyrics(title: &str, artist: &str) -> Result<Option<LyricsData
     let url = format!("https://lrclib.net/api/get?track_name={t}&artist_name={a}");
     if let Ok(resp) = Request::get(&url).send().await {
         if resp.ok() {
-            if let Ok(entry) = resp.json::<LrcLibResponse>().await {
-                if let Some(data) = from_lrclib(entry) {
-                    return Ok(Some(data));
+            if let Ok(raw) = resp.text().await {
+                if raw.len() <= MAX_LYRICS_BYTES * 2 {
+                    if let Ok(entry) = serde_json::from_str::<LrcLibResponse>(&raw) {
+                        if let Some(data) = from_lrclib(entry) {
+                            return Ok(Some(data));
+                        }
+                    }
                 }
             }
         }
@@ -331,7 +335,14 @@ pub async fn fetch_lyrics(title: &str, artist: &str) -> Result<Option<LyricsData
     if !resp.ok() {
         return Ok(None);
     }
-    let list: Vec<LrcLibResponse> = resp.json().await.unwrap_or_default();
+    let raw = resp
+        .text()
+        .await
+        .map_err(|_| "Gagal membaca respons LRCLIB".to_string())?;
+    if raw.len() > MAX_LYRICS_BYTES * 2 {
+        return Ok(None);
+    }
+    let list: Vec<LrcLibResponse> = serde_json::from_str(&raw).unwrap_or_default();
     for entry in list {
         if let Some(data) = from_lrclib(entry) {
             return Ok(Some(data));

@@ -673,52 +673,130 @@ fn App() -> impl IntoView {
                 <div class="toast">{move || toast_msg.get().unwrap_or_default()}</div>
             </Show>
 
+            <aside class="nada-sidebar" aria-label="Sidebar">
+                <button class="sb-brand" title="Beranda" on:click=move |_| set_view.set(ActiveView::Home)>
+                    <span>"nada"</span><span class="sb-brand-dot">"."</span>
+                </button>
+                <div class="sb-nav">
+                    <button
+                        class=move || if matches!(view.get(), ActiveView::Home) { "sb-item is-active" } else { "sb-item" }
+                        on:click=move |_| set_view.set(ActiveView::Home)
+                    >
+                        {icons::icon_home()}<span>{move || language.get().strings().nav_home}</span>
+                    </button>
+                    <button
+                        class=move || if matches!(view.get(), ActiveView::Search) { "sb-item is-active" } else { "sb-item" }
+                        on:click=move |_| set_view.set(ActiveView::Search)
+                    >
+                        {icons::icon_search()}<span>{move || language.get().strings().nav_search}</span>
+                    </button>
+                    <button
+                        class=move || if matches!(view.get(), ActiveView::Library | ActiveView::LikedTracks | ActiveView::Playlist { .. }) { "sb-item is-active" } else { "sb-item" }
+                        on:click=move |_| set_view.set(ActiveView::Library)
+                    >
+                        {icons::icon_library()}<span>{move || language.get().strings().nav_library}</span>
+                    </button>
+                    <button
+                        class=move || if matches!(view.get(), ActiveView::Queue) { "sb-item is-active" } else { "sb-item" }
+                        on:click=move |_| set_view.set(ActiveView::Queue)
+                    >
+                        {icons::icon_queue()}<span>{move || language.get().strings().nav_queue}</span>
+                    </button>
+                    <button
+                        class=move || if matches!(view.get(), ActiveView::Settings) { "sb-item is-active" } else { "sb-item" }
+                        on:click=move |_| set_view.set(ActiveView::Settings)
+                    >
+                        {icons::icon_settings()}<span>{move || language.get().strings().nav_settings}</span>
+                    </button>
+                </div>
+                <div class="sb-divider"></div>
+                <div class="sb-pl-head">
+                    <span>{move || language.get().strings().nav_playlists_header}</span>
+                    <button
+                        class="sb-pl-add"
+                        title="Buat Playlist Baru"
+                        on:click=move |_| {
+                            set_create_seed_track.set(None);
+                            set_new_pl_name.set(String::new());
+                            set_new_pl_desc.set(String::new());
+                            set_show_create_modal.set(true);
+                        }
+                    >
+                        {icons::icon_plus()}
+                    </button>
+                </div>
+                <div class="sb-pl-list">
+                    {move || {
+                        let pls = playlists.get();
+                        if pls.is_empty() {
+                            view! { <div class="sb-pl-empty">"Belum ada playlist."</div> }.into_any()
+                        } else {
+                            pls.into_iter().map(|pl| {
+                                let pid = pl.id.clone();
+                                let pid_cls = pl.id.clone();
+                                view! {
+                                    <button
+                                        class=move || if matches!(view.get(), ActiveView::Playlist { id } if id == pid_cls) { "sb-item is-active" } else { "sb-item" }
+                                        on:click=move |_| set_view.set(ActiveView::Playlist { id: pid.clone() })
+                                    >
+                                        {icons::icon_queue()}
+                                        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{pl.name}</span>
+                                    </button>
+                                }
+                            }).collect_view().into_any()
+                        }
+                    }}
+                </div>
+            </aside>
+
             <header class="topbar">
                 <button class="brand" title="Beranda" on:click=move |_| set_view.set(ActiveView::Home)>
                     <img class="brand-logo" src="logo.png" alt="Nada" />
+                </button>
+                <button
+                    class="btn btn-icon"
+                    title="Kembali"
+                    on:click=move |_| set_view.set(ActiveView::Home)
+                >
+                    "‹"
                 </button>
                 <form class="search-form" on:submit=on_search_submit>
                     <input
                         class="search-input"
                         type="search"
-                        placeholder="Cari lagu, artis, atau video..."
+                        placeholder=move || language.get().strings().search_placeholder
                         prop:value=move || search_query.get()
                         on:input=move |e| set_search_query.set(event_target_value(&e))
                     />
-                    <button class="btn btn-accent" type="submit" title="Cari">
-                        {icons::icon_search()}
-                    </button>
                 </form>
+                <div class="topbar-tabs-capsule" role="tablist">
+                    <button
+                        class=move || if search_tab.get() == SearchTab::Tracks { "topbar-tab-btn is-active" } else { "topbar-tab-btn" }
+                        on:click=move |_| { set_search_tab.set(SearchTab::Tracks); if !search_query.get_untracked().trim().is_empty() { set_view.set(ActiveView::Search); } }
+                    >
+                        {move || language.get().strings().tab_songs}
+                    </button>
+                    <button
+                        class=move || if search_tab.get() == SearchTab::Videos { "topbar-tab-btn is-active" } else { "topbar-tab-btn" }
+                        on:click=move |_| { set_search_tab.set(SearchTab::Videos); if !search_query.get_untracked().trim().is_empty() { set_view.set(ActiveView::Search); } }
+                    >
+                        {move || language.get().strings().tab_videos}
+                    </button>
+                    <button
+                        class=move || if search_tab.get() == SearchTab::Albums { "topbar-tab-btn is-active" } else { "topbar-tab-btn" }
+                        on:click=move |_| { set_search_tab.set(SearchTab::Albums); if !search_query.get_untracked().trim().is_empty() { set_view.set(ActiveView::Search); } }
+                    >
+                        {move || language.get().strings().tab_albums}
+                    </button>
+                    <button
+                        class=move || if search_tab.get() == SearchTab::Artists { "topbar-tab-btn is-active" } else { "topbar-tab-btn" }
+                        on:click=move |_| { set_search_tab.set(SearchTab::Artists); if !search_query.get_untracked().trim().is_empty() { set_view.set(ActiveView::Search); } }
+                    >
+                        {move || language.get().strings().tab_artists}
+                    </button>
+                </div>
                 <button
-                    class=move || if want_video.get() { "btn btn-active" } else { "btn" }
-                    title="Toggle mode Video"
-                    on:click=move |_| {
-                        let next = !want_video.get_untracked();
-                        set_want_video.set(next);
-                        show_toast(if next { "Mode Video aktif" } else { "Mode Audio aktif" });
-                        if let Some(streams) = active_streams.get_untracked() {
-                            let resume_at = current_time.get_untracked();
-                            if let Some(plan) = pick_media_plan(&streams, next, video_quality.get_untracked()) {
-                                set_media_plan.set(Some(plan));
-                                if resume_at > 0.5 {
-                                    if let Some(win) = web_sys::window() {
-                                        let cb = Closure::once(move || seek_to(resume_at));
-                                        let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(
-                                            cb.as_ref().unchecked_ref(),
-                                            250,
-                                        );
-                                        cb.forget();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                >
-                    {icons::icon_video()}
-                    <span>{move || if want_video.get() { "Video" } else { "Audio" }}</span>
-                </button>
-                <button
-                    class="btn"
+                    class="btn btn-icon"
                     title="Bearer Token"
                     on:click=move |_| set_show_auth.update(|v| *v = !*v)
                 >
@@ -1852,7 +1930,7 @@ fn App() -> impl IntoView {
                             </div>
                             <div class="settings-group">
                                 <div class="settings-group-label">"TENTANG"</div>
-                                <div class="settings-row-title">"Nada Web-UI v0.4.0-rc01"</div>
+                                <div class="settings-row-title">"Nada Web-UI v0.4.0-rc02"</div>
                                 <div class="settings-row-sub">"100% Rust WASM (Leptos) · iLaras v2.0 + Glisse Liquid Glass"</div>
                             </div>
                         </div>
@@ -2271,7 +2349,7 @@ fn App() -> impl IntoView {
                 </Show>
 
                 <footer class="player-dock">
-                <div class="dock-row">
+                <div class="dock-grid">
                     <div class="dock-now">
                         {move || {
                             if let Some(t) = queue_state.get().current_track().cloned() {
@@ -2310,57 +2388,128 @@ fn App() -> impl IntoView {
                         }}
                     </div>
 
-                    <div class="dock-controls">
+                    <div class="dock-center">
+                        <div class="dock-controls">
+                            <button
+                                class=move || if queue_state.get().shuffle { "btn btn-icon btn-active" } else { "btn btn-icon" }
+                                title="Shuffle (S)"
+                                on:click=move |_| {
+                                    let seed = (js_sys::Date::now() as u64) ^ 0x517c_c1b7_2722_0a95;
+                                    let mut active = false;
+                                    set_queue_state.update(|q| {
+                                        q.toggle_shuffle(seed);
+                                        active = q.shuffle;
+                                    });
+                                    show_toast(if active { "Shuffle aktif" } else { "Shuffle mati" });
+                                }
+                            >
+                                {icons::icon_shuffle()}
+                            </button>
+                            <button class="btn btn-icon" title="Sebelumnya" on:click=move |_| on_prev()>
+                                {icons::icon_prev()}
+                            </button>
+                            <button
+                                class=move || if buffering.get() { "btn btn-play btn-accent is-loading" } else { "btn btn-play btn-accent" }
+                                title="Play / Pause (Space)"
+                                on:click=move |_| set_playback(!is_playing.get_untracked())
+                            >
+                                {move || if is_playing.get() { icons::icon_pause().into_any() } else { icons::icon_play().into_any() }}
+                            </button>
+                            <button class="btn btn-icon" title="Berikutnya" on:click=move |_| on_next(true)>
+                                {icons::icon_next()}
+                            </button>
+                            <button
+                                class=move || if queue_state.get().repeat != RepeatMode::Off { "btn btn-icon btn-active" } else { "btn btn-icon" }
+                                title="Repeat (R)"
+                                on:click=move |_| {
+                                    let mut next_mode = RepeatMode::Off;
+                                    set_queue_state.update(|q| {
+                                        q.repeat = q.repeat.next();
+                                        next_mode = q.repeat;
+                                    });
+                                    let label = match next_mode {
+                                        RepeatMode::Off => "Repeat: Mati",
+                                        RepeatMode::All => "Repeat: Semua",
+                                        RepeatMode::One => "Repeat: Satu",
+                                    };
+                                    show_toast(label);
+                                }
+                            >
+                                {icons::icon_repeat()}
+                                <Show when=move || queue_state.get().repeat == RepeatMode::One>
+                                    <span class="repeat-badge">"1"</span>
+                                </Show>
+                            </button>
+                        </div>
+                        <div class="seek-row">
+                            <span>{move || format_duration(current_time.get())}</span>
+                            <input
+                                type="range"
+                                min="0"
+                                max=move || duration.get().max(1.0).to_string()
+                                step="0.5"
+                                prop:value=move || current_time.get().to_string()
+                                on:input=on_seek
+                            />
+                            <span>{move || format_duration(duration.get())}</span>
+                        </div>
+                    </div>
+
+                    <div class="dock-right">
                         <button
-                            class=move || if queue_state.get().shuffle { "btn btn-icon btn-active" } else { "btn btn-icon" }
-                            title="Shuffle (S)"
+                            class=move || if want_video.get() { "btn btn-active" } else { "btn" }
+                            title="Toggle mode Video"
                             on:click=move |_| {
-                                let seed = (js_sys::Date::now() as u64) ^ 0x517c_c1b7_2722_0a95;
-                                let mut active = false;
-                                set_queue_state.update(|q| {
-                                    q.toggle_shuffle(seed);
-                                    active = q.shuffle;
-                                });
-                                show_toast(if active { "Shuffle aktif" } else { "Shuffle mati" });
+                                let next = !want_video.get_untracked();
+                                set_want_video.set(next);
+                                show_toast(if next { "Mode Video aktif" } else { "Mode Audio aktif" });
+                                if let Some(streams) = active_streams.get_untracked() {
+                                    let resume_at = current_time.get_untracked();
+                                    if let Some(plan) = pick_media_plan(&streams, next, video_quality.get_untracked()) {
+                                        set_media_plan.set(Some(plan));
+                                        if resume_at > 0.5 {
+                                            if let Some(win) = web_sys::window() {
+                                                let cb = Closure::once(move || seek_to(resume_at));
+                                                let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(
+                                                    cb.as_ref().unchecked_ref(),
+                                                    250,
+                                                );
+                                                cb.forget();
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         >
-                            {icons::icon_shuffle()}
+                            {icons::icon_video()}
+                            <span>{move || if want_video.get() { "Video" } else { "Audio" }}</span>
                         </button>
-                        <button class="btn btn-icon" title="Sebelumnya" on:click=move |_| on_prev()>
-                            {icons::icon_prev()}
-                        </button>
-                        <button
-                            class=move || if buffering.get() { "btn btn-play btn-accent is-loading" } else { "btn btn-play btn-accent" }
-                            title="Play / Pause (Space)"
-                            on:click=move |_| set_playback(!is_playing.get_untracked())
-                        >
-                            {move || if is_playing.get() { icons::icon_pause().into_any() } else { icons::icon_play().into_any() }}
-                        </button>
-                        <button class="btn btn-icon" title="Berikutnya" on:click=move |_| on_next(true)>
-                            {icons::icon_next()}
-                        </button>
-                        <button
-                            class=move || if queue_state.get().repeat != RepeatMode::Off { "btn btn-icon btn-active" } else { "btn btn-icon" }
-                            title="Repeat (R)"
-                            on:click=move |_| {
-                                let mut next_mode = RepeatMode::Off;
-                                set_queue_state.update(|q| {
-                                    q.repeat = q.repeat.next();
-                                    next_mode = q.repeat;
-                                });
-                                let label = match next_mode {
-                                    RepeatMode::Off => "Repeat: Mati",
-                                    RepeatMode::All => "Repeat: Semua",
-                                    RepeatMode::One => "Repeat: Satu",
-                                };
-                                show_toast(label);
-                            }
-                        >
-                            {icons::icon_repeat()}
-                            <Show when=move || queue_state.get().repeat == RepeatMode::One>
-                                <span class="repeat-badge">"1"</span>
-                            </Show>
-                        </button>
+                        <div class="volume-box">
+                            <button
+                                class="btn btn-icon"
+                                title="Mute / Unmute (M)"
+                                on:click=move |_| {
+                                    let cur = volume.get_untracked();
+                                    if cur > 0.001 {
+                                        set_pre_mute_volume.set(cur);
+                                        set_volume.set(0.0);
+                                    } else {
+                                        set_volume.set(pre_mute_volume.get_untracked().max(0.2));
+                                    }
+                                }
+                            >
+                                {move || icons::icon_volume(volume.get() <= 0.001)}
+                            </button>
+                            <input
+                                class="volume-slider"
+                                type="range"
+                                min="0"
+                                max="1"
+                                step="0.02"
+                                prop:value=move || volume.get().to_string()
+                                on:input=on_volume
+                            />
+                        </div>
                         <button
                             class=move || if queue_open.get() { "btn btn-icon btn-active" } else { "btn btn-icon" }
                             title="Antrean"
@@ -2368,45 +2517,6 @@ fn App() -> impl IntoView {
                         >
                             {icons::icon_queue()}
                         </button>
-                    </div>
-                </div>
-
-                <div class="seek-row">
-                    <span>{move || format_duration(current_time.get())}</span>
-                    <input
-                        type="range"
-                        min="0"
-                        max=move || duration.get().max(1.0).to_string()
-                        step="0.5"
-                        prop:value=move || current_time.get().to_string()
-                        on:input=on_seek
-                    />
-                    <span>{move || format_duration(duration.get())}</span>
-                    <div class="volume-box">
-                        <button
-                            class="btn btn-icon"
-                            title="Mute / Unmute (M)"
-                            on:click=move |_| {
-                                let cur = volume.get_untracked();
-                                if cur > 0.001 {
-                                    set_pre_mute_volume.set(cur);
-                                    set_volume.set(0.0);
-                                } else {
-                                    set_volume.set(pre_mute_volume.get_untracked().max(0.2));
-                                }
-                            }
-                        >
-                            {move || icons::icon_volume(volume.get() <= 0.001)}
-                        </button>
-                        <input
-                            class="volume-slider"
-                            type="range"
-                            min="0"
-                            max="1"
-                            step="0.02"
-                            prop:value=move || volume.get().to_string()
-                            on:input=on_volume
-                        />
                     </div>
                 </div>
             </footer>

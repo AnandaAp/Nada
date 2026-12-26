@@ -1642,6 +1642,258 @@ html, body {
   margin: 10px 0 5px;
 }
 
+/* ============================================================================
+ * RC02 — 1:1 Desktop Nada 2.0 Floating Glass 3-Pane Layout
+ * ============================================================================ */
+
+.nada-sidebar {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  bottom: 98px;
+  width: 224px;
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 12px 12px;
+  border-radius: 18px;
+  background: rgba(20, 20, 26, 0.84);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  border: 1px solid var(--glass-edge);
+  box-shadow: inset 0 1px 0 var(--glass-rim), 0 14px 36px rgba(0, 0, 0, 0.45);
+}
+
+.sb-brand {
+  display: inline-flex;
+  align-items: baseline;
+  background: transparent;
+  border: none;
+  padding: 0 6px;
+  margin-bottom: 18px;
+  cursor: pointer;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-main);
+  text-align: left;
+}
+
+.sb-brand-dot {
+  color: var(--accent-gold);
+}
+
+.sb-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sb-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.sb-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-main);
+}
+
+.sb-item.is-active {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.sb-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.07);
+  margin: 14px 4px 10px;
+}
+
+.sb-pl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-dimmed);
+}
+
+.sb-pl-add {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.sb-pl-add:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--accent-gold);
+}
+
+.sb-pl-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sb-pl-empty {
+  font-size: 11.5px;
+  color: var(--text-dimmed);
+  padding: 4px 8px;
+}
+
+.topbar-tabs-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(12, 12, 16, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.topbar-tab-btn {
+  border: none;
+  border-radius: 9px;
+  padding: 6px 12px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.topbar-tab-btn:hover {
+  color: var(--text-main);
+}
+
+.topbar-tab-btn.is-active {
+  background: var(--accent-brass);
+  color: var(--bg-studio);
+  font-weight: 600;
+}
+
+.dock-grid {
+  display: grid;
+  grid-template-columns: minmax(190px, 1fr) minmax(280px, 1.5fr) minmax(190px, 1fr);
+  align-items: center;
+  gap: 16px;
+}
+
+.dock-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dock-center .dock-controls {
+  justify-content: center;
+  gap: 8px;
+}
+
+.dock-center .seek-row {
+  width: 100%;
+  margin-top: 0;
+  gap: 8px;
+}
+
+.dock-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (min-width: 860px) {
+  .app-shell {
+    max-width: none !important;
+    margin: 0 0 0 244px !important;
+    padding: 12px 16px 108px 8px !important;
+  }
+
+  .nada-nav {
+    display: none !important;
+  }
+
+  .topbar {
+    flex-wrap: nowrap;
+    padding: 8px 10px;
+    border-radius: 16px;
+    margin-bottom: 16px;
+  }
+
+  .topbar .brand {
+    display: none;
+  }
+
+  .bottom-dock-stack {
+    position: fixed !important;
+    left: 12px !important;
+    right: 12px !important;
+    bottom: 12px !important;
+    width: auto !important;
+    max-width: none !important;
+    transform: none !important;
+    z-index: 30;
+  }
+
+  .player-dock {
+    padding: 10px 18px;
+    border-radius: 18px;
+  }
+
+  .card-grid {
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  }
+}
+
+@media (max-width: 859px) {
+  .nada-sidebar {
+    display: none;
+  }
+
+  .topbar-tabs-capsule {
+    display: none;
+  }
+
+  .dock-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .dock-right {
+    justify-content: space-between;
+  }
+}
+
 .icon-chip.is-pinned {
   color: var(--accent-gold);
 }

@@ -20,6 +20,9 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 getrandom = "0.3"
 dirs = "7"
 
+[target.'cfg(target_os = "android")'.dependencies]
+rquickjs = { version = "0.9", features = ["bindgen"] }
+
 [target.'cfg(windows)'.dependencies]
 wry = { version = "0.53", default-features = false }
 raw-window-handle = "0.6"

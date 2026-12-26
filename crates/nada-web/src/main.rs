@@ -179,6 +179,10 @@ fn App() -> impl IntoView {
     let (new_pl_name, set_new_pl_name) = signal(String::new());
     let (new_pl_desc, set_new_pl_desc) = signal(String::new());
     let (playlist_modal_track, set_playlist_modal_track) = signal(Option::<Track>::None);
+    let (add_pl_query, set_add_pl_query) = signal(String::new());
+    let (show_create_modal, set_show_create_modal) = signal(false);
+    let (create_seed_track, set_create_seed_track) = signal(Option::<Track>::None);
+    let (pinned_ids, set_pinned_ids) = signal(Vec::<String>::new());
     let (dragging_idx, set_dragging_idx) = signal(Option::<usize>::None);
     let (drop_over_idx, set_drop_over_idx) = signal(Option::<usize>::None);
 
@@ -322,6 +326,7 @@ fn App() -> impl IntoView {
         let Some(track) = tracks.get(index).cloned() else {
             return;
         };
+        set_pinned_ids.set(Vec::new());
         set_queue_state.update(|qs| qs.set_queue(tracks, index));
         resolve_and_play(track);
     };
@@ -1543,7 +1548,19 @@ fn App() -> impl IntoView {
                                                     view! {
                                                         <div class=if active { "queue-page-row playing" } else { "queue-page-row" }>
                                                             <span class="queue-num">{format!("{:02}", idx + 1)}</span>
-                                                            <button class="queue-row-main" on:click=move |_| start_track_at(list_clone.clone(), idx)>
+                                                            <button class="queue-row-main" on:click=move |_| {
+                                                                let qs = queue_state.get_untracked();
+                                                                let all_synced = !list_clone.is_empty()
+                                                                    && qs.queue.len() == list_clone.len()
+                                                                    && list_clone.iter().all(|pt| qs.queue.iter().any(|qt| qt.id == pt.id));
+                                                                if all_synced {
+                                                                    if let Some(qi) = qs.queue.iter().position(|q| q.id == list_clone[idx].id) {
+                                                                        play_index(qi);
+                                                                        return;
+                                                                    }
+                                                                }
+                                                                start_track_at(list_clone.clone(), idx);
+                                                            }>
                                                                 <img class="queue-thumb" src=cover loading="lazy" alt=t.name.clone() />
                                                                 <div class="track-meta">
                                                                     <div class="queue-item-title">{t.name.clone()}</div>
@@ -1581,6 +1598,7 @@ fn App() -> impl IntoView {
                                 </div>
                                 <div style="display:flex;gap:8px;">
                                     <button class="btn" on:click=move |_| {
+                                        set_pinned_ids.set(Vec::new());
                                         set_queue_state.update(|qs| {
                                             qs.queue.clear();
                                             qs.original_queue.clear();
@@ -1652,10 +1670,57 @@ fn App() -> impl IntoView {
                                                             </div>
                                                         </button>
                                                         <span class="track-dur">{dur_str}</span>
+                                                        {
+                                                            let pin_tid = t.id.clone();
+                                                            let pin_tid_cls = t.id.clone();
+                                                            view! {
+                                                                <button
+                                                                    class=move || {
+                                                                        if pinned_ids.get().contains(&pin_tid_cls) {
+                                                                            "icon-chip is-pinned"
+                                                                        } else {
+                                                                            "icon-chip"
+                                                                        }
+                                                                    }
+                                                                    title=move || {
+                                                                        if pinned_ids.get().contains(&pin_tid) {
+                                                                            "Lepas sematan"
+                                                                        } else {
+                                                                            "Sematkan ke posisi pertama"
+                                                                        }
+                                                                    }
+                                                                    on:click=move |_| {
+                                                                        let tid_now = t.id.clone();
+                                                                        let was_pinned = pinned_ids.get_untracked().contains(&tid_now);
+                                                                        if was_pinned {
+                                                                            set_pinned_ids.update(|p| p.retain(|x| x != &tid_now));
+                                                                            show_toast("Sematan dilepas");
+                                                                        } else {
+                                                                            set_pinned_ids.update(|p| p.insert(0, tid_now.clone()));
+                                                                            if idx > 0 {
+                                                                                set_queue_state.update(|q| {
+                                                                                    if idx < q.queue.len() {
+                                                                                        let moved = q.queue.remove(idx);
+                                                                                        q.queue.insert(0, moved);
+                                                                                        if let Some(ci) = q.queue_index {
+                                                                                            q.queue_index = Some(if ci == idx { 0 } else if ci < idx { ci + 1 } else { ci });
+                                                                                        }
+                                                                                    }
+                                                                                });
+                                                                            }
+                                                                            show_toast("Lagu disematkan ke posisi pertama");
+                                                                        }
+                                                                    }
+                                                                >
+                                                                    {icons::icon_pin()}
+                                                                </button>
+                                                            }
+                                                        }
                                                         <button class="icon-chip" title="Hapus" on:click=move |_| {
                                                             set_queue_state.update(|q| {
                                                                 if idx < q.queue.len() {
-                                                                    q.queue.remove(idx);
+                                                                    let removed = q.queue.remove(idx);
+                                                                    set_pinned_ids.update(|p| p.retain(|x| x != &removed.id));
                                                                     if q.queue.is_empty() {
                                                                         q.queue_index = None;
                                                                     } else if let Some(ci) = q.queue_index {
@@ -1761,7 +1826,7 @@ fn App() -> impl IntoView {
                             </div>
                             <div class="settings-group">
                                 <div class="settings-group-label">"TENTANG"</div>
-                                <div class="settings-row-title">"Nada Web-UI v0.4.0-beta16"</div>
+                                <div class="settings-row-title">"Nada Web-UI v0.4.0-beta17"</div>
                                 <div class="settings-row-sub">"100% Rust WASM (Leptos) · iLaras v2.0 + Glisse Liquid Glass"</div>
                             </div>
                         </div>
@@ -1770,65 +1835,203 @@ fn App() -> impl IntoView {
             }}
 
             <Show when=move || playlist_modal_track.get().is_some()>
-                <div class="modal-backdrop" on:click=move |_| set_playlist_modal_track.set(None)>
+                <div class="modal-backdrop" on:click=move |_| {
+                    set_playlist_modal_track.set(None);
+                    set_add_pl_query.set(String::new());
+                }>
                     <div class="modal-card" on:click=|ev: ev::MouseEvent| ev.stop_propagation()>
-                        <div class="modal-title">"Tambahkan ke Playlist"</div>
-                        <div class="modal-sub">{move || playlist_modal_track.get().map(|t| t.name).unwrap_or_default()}</div>
-                        <div class="modal-list">
-                            {move || {
-                                let pls = playlists.get();
-                                if pls.is_empty() {
-                                    view! { <div class="queue-empty">"Belum ada playlist. Buat baru di bawah."</div> }.into_any()
-                                } else {
-                                    pls.into_iter().map(|pl| {
-                                        let pid = pl.id.clone();
-                                        let pname = pl.name.clone();
-                                        view! {
-                                            <button class="btn" style="justify-content:space-between;" on:click=move |_| {
-                                                if let Some(t) = playlist_modal_track.get_untracked() {
-                                                    set_playlists.update(|list| {
-                                                        if let Some(p) = list.iter_mut().find(|p| p.id == pid) {
-                                                            if !p.tracks.iter().any(|x| x.id == t.id) {
-                                                                p.tracks.push(t);
-                                                            }
-                                                        }
-                                                    });
-                                                    show_toast(&format!("Ditambahkan ke {pname}"));
-                                                }
-                                                set_playlist_modal_track.set(None);
-                                            }>
-                                                <span>{pl.name}</span>
-                                                <span class="settings-row-sub">{format!("{} lagu", pl.tracks.len())}</span>
-                                            </button>
-                                        }
-                                    }).collect_view().into_any()
-                                }
-                            }}
-                        </div>
-                        <form
-                            style="display:flex;gap:8px;margin-bottom:10px;"
-                            on:submit=move |ev: ev::SubmitEvent| {
-                                ev.prevent_default();
-                                let name = new_pl_name.get_untracked().trim().to_string();
-                                if name.is_empty() { return; }
-                                if let Some(t) = playlist_modal_track.get_untracked() {
-                                    let id = format!("pl_{}", js_sys::Date::now() as u64);
-                                    set_playlists.update(|pls| pls.insert(0, storage::WebPlaylist { id, name: name.clone(), description: String::new(), tracks: vec![t] }));
-                                    set_new_pl_name.set(String::new());
+                        <div class="modal-header">
+                            <h3 class="modal-title">"Tambahkan ke Playlist"</h3>
+                            <button
+                                class="modal-close"
+                                aria-label="Tutup"
+                                on:click=move |_| {
                                     set_playlist_modal_track.set(None);
-                                    show_toast(&format!("Playlist dibuat: {name}"));
+                                    set_add_pl_query.set(String::new());
                                 }
+                            >
+                                "×"
+                            </button>
+                        </div>
+                        {move || playlist_modal_track.get().map(|tr| {
+                            let cover = api::cover_proxy_url(tr.cover.as_deref());
+                            let in_count = playlists.get().iter().filter(|p| p.tracks.iter().any(|x| x.id == tr.id)).count();
+                            view! {
+                                <div class="modal-track-strip">
+                                    <img class="modal-track-thumb" src=cover alt=tr.name.clone() />
+                                    <div class="modal-track-meta">
+                                        <div class="modal-track-title">{tr.name}</div>
+                                        <div class="modal-track-artist">{tr.artist}</div>
+                                    </div>
+                                    {(in_count > 0).then(|| view! {
+                                        <span class="modal-chip-jade">{format!("Di {in_count} playlist")}</span>
+                                    })}
+                                </div>
                             }
-                        >
+                        })}
+                        <Show when=move || { playlists.get().len() > 4 }>
                             <input
                                 class="search-input"
-                                placeholder="Playlist baru…"
+                                style="width:100%;margin-bottom:12px;"
+                                placeholder="Cari playlist..."
+                                prop:value=move || add_pl_query.get()
+                                on:input=move |e| set_add_pl_query.set(event_target_value(&e))
+                            />
+                        </Show>
+                        <div class="modal-section-row">
+                            <span class="modal-section-label">"PLAYLIST LOKAL"</span>
+                            <span class="modal-section-count">
+                                {move || format!("{} playlist", playlists.get().len())}
+                            </span>
+                        </div>
+                        <div class="modal-list">
+                            {move || {
+                                let target_track = playlist_modal_track.get();
+                                let pls = playlists.get();
+                                let q = add_pl_query.get().trim().to_lowercase();
+                                if pls.is_empty() {
+                                    return view! {
+                                        <div class="queue-empty">"Belum ada playlist lokal. Buat playlist baru di bawah."</div>
+                                    }.into_any();
+                                }
+                                let filtered: Vec<_> = pls
+                                    .into_iter()
+                                    .filter(|p| q.is_empty() || p.name.to_lowercase().contains(&q))
+                                    .collect();
+                                if filtered.is_empty() {
+                                    return view! {
+                                        <div class="queue-empty">"Tidak ada playlist yang cocok"</div>
+                                    }.into_any();
+                                }
+                                let tid_opt = target_track.as_ref().map(|t| t.id.clone());
+                                filtered.into_iter().map(|pl| {
+                                    let pid = pl.id.clone();
+                                    let pname = pl.name.clone();
+                                    let already_in = tid_opt.as_deref().is_some_and(|tid| pl.tracks.iter().any(|x| x.id == tid));
+                                    let pl_cov = pl.tracks.iter().find_map(|x| x.cover.as_deref()).map(|u| api::cover_proxy_url(Some(u)));
+                                    view! {
+                                        <button
+                                            class=if already_in { "modal-pl-row is-selected" } else { "modal-pl-row" }
+                                            on:click=move |_| {
+                                                if let Some(t) = playlist_modal_track.get_untracked() {
+                                                    if already_in {
+                                                        set_playlists.update(|list| {
+                                                            if let Some(p) = list.iter_mut().find(|p| p.id == pid) {
+                                                                p.tracks.retain(|x| x.id != t.id);
+                                                            }
+                                                        });
+                                                        show_toast(&format!("Dihapus dari {pname}"));
+                                                    } else {
+                                                        set_playlists.update(|list| {
+                                                            if let Some(p) = list.iter_mut().find(|p| p.id == pid) {
+                                                                if !p.tracks.iter().any(|x| x.id == t.id) {
+                                                                    p.tracks.push(t);
+                                                                }
+                                                            }
+                                                        });
+                                                        show_toast(&format!("Ditambahkan ke {pname}"));
+                                                    }
+                                                }
+                                            }
+                                        >
+                                            {match pl_cov {
+                                                Some(u) => view! { <img class="modal-pl-cover" src=u alt=pl.name.clone() /> }.into_any(),
+                                                None => view! { <div class="modal-pl-cover">{icons::icon_library()}</div> }.into_any(),
+                                            }}
+                                            <div class="modal-track-meta">
+                                                <div class="modal-track-title">{pl.name}</div>
+                                                <div class="modal-track-artist">{format!("{} lagu", pl.tracks.len())}</div>
+                                            </div>
+                                            <span class="modal-toggle-circle">
+                                                {if already_in {
+                                                    icons::icon_check().into_any()
+                                                } else {
+                                                    icons::icon_plus().into_any()
+                                                }}
+                                            </span>
+                                        </button>
+                                    }
+                                }).collect_view().into_any()
+                            }}
+                        </div>
+                        <div class="modal-divider"></div>
+                        <button
+                            class="modal-cta-jade"
+                            on:click=move |_| {
+                                set_create_seed_track.set(playlist_modal_track.get_untracked());
+                                set_new_pl_name.set(String::new());
+                                set_new_pl_desc.set(String::new());
+                                set_playlist_modal_track.set(None);
+                                set_add_pl_query.set(String::new());
+                                set_show_create_modal.set(true);
+                            }
+                        >
+                            "Playlist Baru"
+                        </button>
+                    </div>
+                </div>
+            </Show>
+
+            <Show when=move || show_create_modal.get()>
+                <div class="modal-backdrop" on:click=move |_| {
+                    set_show_create_modal.set(false);
+                    set_create_seed_track.set(None);
+                }>
+                    <div class="modal-card" style="max-width:460px;" on:click=|ev: ev::MouseEvent| ev.stop_propagation()>
+                        <div class="modal-header">
+                            <div>
+                                <div class="pl-eyebrow">"PUSTAKA NADA"</div>
+                                <h3 class="modal-title">"Buat Playlist Baru"</h3>
+                            </div>
+                            <button
+                                class="modal-close"
+                                aria-label="Tutup"
+                                on:click=move |_| {
+                                    set_show_create_modal.set(false);
+                                    set_create_seed_track.set(None);
+                                }
+                            >
+                                "×"
+                            </button>
+                        </div>
+                        <form on:submit=move |ev: ev::SubmitEvent| {
+                            ev.prevent_default();
+                            let name = new_pl_name.get_untracked().trim().to_string();
+                            if name.is_empty() {
+                                show_toast("Nama playlist tidak boleh kosong");
+                                return;
+                            }
+                            let desc = new_pl_desc.get_untracked().trim().to_string();
+                            let seeds = create_seed_track.get_untracked().into_iter().collect::<Vec<_>>();
+                            let id = format!("pl_{}", js_sys::Date::now() as u64);
+                            set_playlists.update(|pls| {
+                                pls.insert(0, storage::WebPlaylist { id: id.clone(), name: name.clone(), description: desc, tracks: seeds });
+                            });
+                            set_new_pl_name.set(String::new());
+                            set_new_pl_desc.set(String::new());
+                            set_create_seed_track.set(None);
+                            set_show_create_modal.set(false);
+                            show_toast(&format!("Playlist dibuat: {name}"));
+                        }>
+                            <label class="modal-field-label">"Nama Playlist"</label>
+                            <input
+                                class="search-input"
+                                style="width:100%;"
+                                placeholder="Contoh: Senja di Jakarta"
                                 prop:value=move || new_pl_name.get()
                                 on:input=move |e| set_new_pl_name.set(event_target_value(&e))
                             />
-                            <button class="btn btn-accent" type="submit">{icons::icon_plus()}</button>
+                            <label class="modal-field-label" style="color:var(--text-muted);font-weight:400;">"Deskripsi (opsional)"</label>
+                            <input
+                                class="search-input"
+                                style="width:100%;"
+                                placeholder="Suasana atau tema playlist…"
+                                prop:value=move || new_pl_desc.get()
+                                on:input=move |e| set_new_pl_desc.set(event_target_value(&e))
+                            />
+                            <div class="modal-divider"></div>
+                            <button class="modal-cta-brass" type="submit">"Buat Playlist"</button>
                         </form>
-                        <button class="btn" style="width:100%;" on:click=move |_| set_playlist_modal_track.set(None)>"Tutup"</button>
                     </div>
                 </div>
             </Show>

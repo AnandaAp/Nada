@@ -1708,8 +1708,10 @@ pub struct NadaApp {
     playlist_modal: PlaylistModal,
     pl_modal_open_at: Option<Instant>,
     pl_modal_swap_at: Instant,
+    pl_modal_closing_at: Option<Instant>,
     pl_modal_last_key: u8,
     pl_modal_anim_w: f32,
+    pl_form_col_h: f32,
     new_pl_name: String,
     new_pl_desc: String,
     new_pl_cover_path: Option<String>,
@@ -2066,8 +2068,10 @@ impl NadaApp {
             playlist_modal: PlaylistModal::None,
             pl_modal_open_at: None,
             pl_modal_swap_at: Instant::now(),
+            pl_modal_closing_at: None,
             pl_modal_last_key: 0,
             pl_modal_anim_w: 0.0,
+            pl_form_col_h: 116.0,
             new_pl_name: String::new(),
             new_pl_desc: String::new(),
             new_pl_cover_path: None,
@@ -7114,6 +7118,7 @@ impl NadaApp {
             PlaylistModal::None => {
                 self.pl_modal_last_key = 0;
                 self.pl_modal_open_at = None;
+                self.pl_modal_closing_at = None;
                 self.pl_modal_anim_w = 0.0;
                 return false;
             }
@@ -7127,15 +7132,35 @@ impl NadaApp {
             if self.pl_modal_last_key == 0 {
                 self.pl_modal_open_at = Some(now);
             }
+            self.pl_modal_closing_at = None;
             self.pl_modal_swap_at = now;
             self.pl_modal_last_key = modal_key;
         }
+        let mut close_factor = 1.0_f32;
+        let mut close_drop = 0.0_f32;
+        let mut closing_active = false;
+        if let Some(closing_at) = self.pl_modal_closing_at {
+            let ct = (closing_at.elapsed().as_secs_f32() / 0.16).clamp(0.0, 1.0);
+            if ct >= 1.0 {
+                self.playlist_modal = PlaylistModal::None;
+                self.pl_modal_closing_at = None;
+                self.pl_modal_last_key = 0;
+                self.pl_modal_open_at = None;
+                self.pl_modal_anim_w = 0.0;
+                self.add_pl_query.clear();
+                return false;
+            }
+            close_factor = 1.0 - ct.powi(2);
+            close_drop = ct.powi(2) * 14.0;
+            closing_active = true;
+        }
         let open_elapsed = self.pl_modal_open_at.map(|t| t.elapsed().as_secs_f32()).unwrap_or(1.0);
         let scrim_t = (open_elapsed / 0.18).clamp(0.0, 1.0);
-        let scrim_ease = 1.0 - (1.0 - scrim_t).powi(3);
+        let scrim_ease = (1.0 - (1.0 - scrim_t).powi(3)) * close_factor;
         let swap_t = (self.pl_modal_swap_at.elapsed().as_secs_f32() / 0.26).clamp(0.0, 1.0);
-        let swap_ease = 1.0 - (1.0 - swap_t).powi(5);
-        let y_off = (1.0 - swap_ease) * 14.0;
+        let swap_ease = (1.0 - (1.0 - swap_t).powi(5)) * close_factor;
+        let y_off = (1.0 - (1.0 - (1.0 - swap_t).powi(5))) * 14.0 + close_drop;
+        let mut request_dismiss = false;
 
         let screen = ctx.content_rect();
         egui::Area::new(Id::unique("nada_pl_modal_scrim"))
@@ -7148,9 +7173,8 @@ impl NadaApp {
                     CornerRadius::ZERO,
                     Color32::from_rgba_unmultiplied(6, 7, 11, (175.0 * scrim_ease) as u8),
                 );
-                if resp.clicked() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    self.playlist_modal = PlaylistModal::None;
-                    self.add_pl_query.clear();
+                if !closing_active && (resp.clicked() || ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+                    request_dismiss = true;
                 }
             });
 
@@ -7177,7 +7201,7 @@ impl NadaApp {
                 target_modal_w
             }
         };
-        if scrim_t < 1.0 || swap_t < 1.0 {
+        if scrim_t < 1.0 || swap_t < 1.0 || closing_active {
             ctx.request_repaint();
         }
         let state = self.playlist_modal.clone();
@@ -7234,7 +7258,7 @@ impl NadaApp {
                                     .on_hover_text("Tutup")
                                     .clicked()
                                     {
-                                        self.playlist_modal = PlaylistModal::None;
+                                        request_dismiss = true;
                                     }
                                 });
                             });
@@ -7260,7 +7284,8 @@ impl NadaApp {
                             let mut pick_cover = false;
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 14.0;
-                                let cov_sz = if wide_modal { 104.0 } else { 84.0 };
+                                let max_cov = if wide_modal { 148.0 } else { 126.0 };
+                                let cov_sz = self.pl_form_col_h.clamp(88.0, max_cov);
                                 let (cov_r, cov_resp) =
                                     ui.allocate_exact_size(Vec2::splat(cov_sz), Sense::click());
                                 if cov_resp.hovered() {
@@ -7331,7 +7356,7 @@ impl NadaApp {
                                     pick_cover = true;
                                 }
 
-                                ui.vertical(|ui| {
+                                let form_resp = ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 4.0;
                                     ui.label(
                                         RichText::new("Nama Playlist")
@@ -7386,6 +7411,11 @@ impl NadaApp {
                                             );
                                         });
                                 });
+                                let measured_h = form_resp.response.rect.height();
+                                if measured_h > 40.0 && (measured_h - self.pl_form_col_h).abs() > 0.5 {
+                                    self.pl_form_col_h = measured_h;
+                                    ctx.request_repaint();
+                                }
                             });
                             if pick_cover {
                                 if let Some(path) = self.pick_playlist_cover_file(ctx) {
@@ -7546,10 +7576,9 @@ impl NadaApp {
                             } else {
                                 "Buat Playlist"
                             };
-                            if glisse_icon_text_button(
+                            if glisse_button(
                                 ui,
                                 "pl_create_save_btn",
-                                IconKind::AddPlaylist,
                                 btn_label,
                                 Vec2::new(ui.available_width(), 38.0),
                                 GlisseVariant::Filled(ACCENT_BRASS),
@@ -7666,8 +7695,7 @@ impl NadaApp {
                                     .on_hover_text("Tutup")
                                     .clicked()
                                     {
-                                        self.playlist_modal = PlaylistModal::None;
-                                        self.add_pl_query.clear();
+                                        request_dismiss = true;
                                     }
                                 });
                             });
@@ -8177,10 +8205,9 @@ impl NadaApp {
                                     ),
                                 );
                                 ui.add_space(14.0);
-                                if glisse_icon_text_button(
+                                if glisse_button(
                                     ui,
                                     "add_pl_new_btn",
-                                    IconKind::AddPlaylist,
                                     "Playlist Baru",
                                     Vec2::new(ui.available_width(), 38.0),
                                     GlisseVariant::Filled(STATUS_JADE),
@@ -8401,6 +8428,10 @@ impl NadaApp {
                     paint_floating_glass(inner.response.rect, 20, (244.0 * scrim_ease) as u8),
                 );
             });
+        if request_dismiss && self.pl_modal_closing_at.is_none() {
+            self.pl_modal_closing_at = Some(Instant::now());
+            ctx.request_repaint();
+        }
         true
     }
 

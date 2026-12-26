@@ -28,7 +28,9 @@ use crate::profile::{
 use crate::remote::DesktopBackend;
 use crate::updater::{check_for_updates, UpdateCheckResult};
 use crate::{HomeItem, StreamsResponse, Track};
-use nada_core::{format_subscriber_count, AlbumDetail, AlbumSummary, ArtistDetail, ArtistSummary};
+use nada_core::{
+    format_subscriber_count, AlbumDetail, AlbumSummary, ArtistDetail, ArtistSummary, Language,
+};
 use tray_icon::menu::CheckMenuItem;
 
 // ============================================================================
@@ -1087,6 +1089,7 @@ struct UserPrefs {
     total_plays: u64,
     artist_plays: HashMap<String, u32>,
     eq: EqSettings,
+    language: Language,
 }
 
 impl Default for UserPrefs {
@@ -1110,6 +1113,7 @@ impl Default for UserPrefs {
             total_plays: 0,
             artist_plays: HashMap::new(),
             eq: EqSettings::default(),
+            language: Language::default(),
         }
     }
 }
@@ -1728,6 +1732,7 @@ pub struct NadaApp {
     add_pl_query: String,
     // Equalizer 5-band & Offline manager (Batch 5)
     eq: EqSettings,
+    language: Language,
     offline_dir: PathBuf,
     offline_index: OfflineIndex,
     offline_modal: OfflineModal,
@@ -2087,6 +2092,7 @@ impl NadaApp {
             pinned_queue_ids: Vec::new(),
             add_pl_query: String::new(),
             eq: prefs.eq,
+            language: prefs.language,
             offline_dir: offline_path,
             offline_index,
             offline_modal: OfflineModal::None,
@@ -2146,6 +2152,7 @@ impl NadaApp {
             total_plays: self.total_plays,
             artist_plays: self.artist_plays.clone(),
             eq: self.eq.clone(),
+            language: self.language,
         };
         if let Some(parent) = self.prefs_path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -7260,9 +7267,9 @@ impl NadaApp {
                                     );
                                     ui.label(
                                         RichText::new(if is_edit {
-                                            "Edit Playlist"
+                                            self.language.strings().modal_edit_pl_title
                                         } else {
-                                            "Buat Playlist Baru"
+                                            self.language.strings().modal_create_pl_title
                                         })
                                         .strong()
                                         .size(18.0)
@@ -7644,9 +7651,9 @@ impl NadaApp {
                             context_menu_divider(ui);
                             ui.add_space(10.0);
                             let btn_label = if is_edit {
-                                "Simpan Perubahan"
+                                self.language.strings().modal_save_changes
                             } else {
-                                "Buat Playlist"
+                                self.language.strings().modal_create_pl_cta
                             };
                             if glisse_button(
                                 ui,
@@ -7751,7 +7758,7 @@ impl NadaApp {
                             // ── Header (28px): Title + 28×28 circular glass close button ──
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("Tambahkan ke Playlist")
+                                    RichText::new(self.language.strings().modal_add_pl_title)
                                         .strong()
                                         .size(16.0)
                                         .color(TEXT_MAIN),
@@ -8282,7 +8289,7 @@ impl NadaApp {
                                 if glisse_button(
                                     ui,
                                     "add_pl_new_btn",
-                                    "Playlist Baru",
+                                    self.language.strings().modal_new_pl_cta,
                                     Vec2::new(ui.available_width(), 38.0),
                                     GlisseVariant::Filled(STATUS_JADE),
                                 )
@@ -9335,7 +9342,7 @@ impl NadaApp {
                                     tp.text(
                                         more_c + Vec2::new(0.0, 10.5),
                                         egui::Align2::CENTER_CENTER,
-                                        "Lainnya",
+                                        self.language.strings().queue_more,
                                         FontId::proportional(10.5),
                                         fg_more,
                                     );
@@ -9350,7 +9357,7 @@ impl NadaApp {
                                     tp.text(
                                         del_c + Vec2::new(0.0, 10.5),
                                         egui::Align2::CENTER_CENTER,
-                                        "Hapus",
+                                        self.language.strings().queue_delete,
                                         FontId::proportional(10.5),
                                         fg_del,
                                     );
@@ -10031,10 +10038,11 @@ impl NadaApp {
                 ui.set_width(content_w);
 
                 // Screen Header
-                ui.label(RichText::new("PREFERENSI").monospace().size(10.0).color(ACCENT_GOLD));
-                ui.label(RichText::new("Pengaturan").strong().size(20.0).color(TEXT_MAIN));
+                let st_tr = self.language.strings();
+                ui.label(RichText::new(st_tr.settings_eyebrow).monospace().size(10.0).color(ACCENT_GOLD));
+                ui.label(RichText::new(st_tr.settings_title).strong().size(20.0).color(TEXT_MAIN));
                 ui.label(
-                    RichText::new("Atur audio, penyimpanan lokal, dan perilaku aplikasi.")
+                    RichText::new(st_tr.settings_subtitle)
                         .size(12.0)
                         .color(TEXT_MUTED),
                 );
@@ -10367,9 +10375,10 @@ impl NadaApp {
                 }
 
                 ui.add_space(16.0);
-                // ── Grup 3: Sistem & Aplikasi (Glisse Toggle Switch!) ──
+                // ── Grup 3: Sistem & Aplikasi (Glisse Toggle Switch + Bahasa/Language!) ──
+                let tr = self.language.strings();
                 ui.label(
-                    RichText::new("SISTEM & APLIKASI")
+                    RichText::new(tr.settings_group_system)
                         .monospace()
                         .size(10.0)
                         .color(TEXT_DIMMED),
@@ -10380,6 +10389,7 @@ impl NadaApp {
                 let tray_on = self.close_action == Some(CloseAction::MinimizeToTray);
                 let mut toggle_startup = false;
                 let mut toggle_tray = false;
+                let mut next_lang: Option<Language> = None;
                 Frame::new()
                     .fill(SURFACE_PANEL)
                     .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
@@ -10390,9 +10400,9 @@ impl NadaApp {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.set_max_width((card_inner_w - 64.0).max(120.0));
-                                ui.label(RichText::new("Jalankan saat startup").strong().size(13.0).color(TEXT_MAIN));
+                                ui.label(RichText::new(tr.settings_startup_title).strong().size(13.0).color(TEXT_MAIN));
                                 ui.label(
-                                    RichText::new("Buka otomatis saat Windows menyala")
+                                    RichText::new(tr.settings_startup_sub)
                                         .size(11.5)
                                         .color(TEXT_MUTED),
                                 );
@@ -10414,9 +10424,9 @@ impl NadaApp {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.set_max_width((card_inner_w - 64.0).max(120.0));
-                                ui.label(RichText::new("Jalankan di system tray").strong().size(13.0).color(TEXT_MAIN));
+                                ui.label(RichText::new(tr.settings_tray_title).strong().size(13.0).color(TEXT_MAIN));
                                 ui.label(
-                                    RichText::new("Tetap berjalan saat jendela ditutup")
+                                    RichText::new(tr.settings_tray_sub)
                                         .size(11.5)
                                         .color(TEXT_MUTED),
                                 );
@@ -10430,7 +10440,51 @@ impl NadaApp {
                                 }
                             });
                         });
+
+                        ui.add_space(10.0);
+                        ui.separator();
+                        ui.add_space(10.0);
+
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_max_width((card_inner_w - 196.0).max(110.0));
+                                ui.label(RichText::new(tr.settings_language_title).strong().size(13.0).color(TEXT_MAIN));
+                                ui.label(
+                                    RichText::new(tr.settings_language_sub)
+                                        .size(11.5)
+                                        .color(TEXT_MUTED),
+                                );
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                for lang in [Language::En, Language::Id] {
+                                    let active = self.language == lang;
+                                    if glisse_button(
+                                        ui,
+                                        ("set_lang_btn", lang.code()),
+                                        lang.label(),
+                                        Vec2::new(84.0, 30.0),
+                                        if active {
+                                            GlisseVariant::Filled(ACCENT_BRASS)
+                                        } else {
+                                            GlisseVariant::Glass
+                                        },
+                                    )
+                                    .clicked()
+                                        && !active
+                                    {
+                                        next_lang = Some(lang);
+                                    }
+                                    ui.add_space(6.0);
+                                }
+                            });
+                        });
                     });
+
+                if let Some(lang) = next_lang {
+                    self.language = lang;
+                    self.save_prefs();
+                    self.show_toast(format!("{} : {}", lang.strings().settings_language_title, lang.full_label()));
+                }
 
                 if toggle_startup {
                     let next = !startup_on;
@@ -11197,31 +11251,32 @@ impl NadaApp {
 
                     ui.add_space(16.0);
                     let w = ui.available_width();
-                    if Self::sidebar_nav_item(ui, "sb_home_btn", IconKind::Home, "Beranda", w, self.view == ActiveView::Home).clicked() {
+                    let tr = self.language.strings();
+                    if Self::sidebar_nav_item(ui, "sb_home_btn", IconKind::Home, tr.nav_home, w, self.view == ActiveView::Home).clicked() {
                         if self.view != ActiveView::Home {
                             self.push_nav_history();
                         }
                         self.load_home(ctx.clone());
                     }
                     ui.add_space(2.0);
-                    if Self::sidebar_nav_item(ui, "sb_search_btn", IconKind::Search, "Cari", w, self.view == ActiveView::Search).clicked() {
+                    if Self::sidebar_nav_item(ui, "sb_search_btn", IconKind::Search, tr.nav_search, w, self.view == ActiveView::Search).clicked() {
                         self.navigate_to(ActiveView::Search);
                     }
                     ui.add_space(2.0);
-                    if Self::sidebar_nav_item(ui, "sb_library_btn", IconKind::Library, "Pustaka", w, self.view == ActiveView::Library).clicked() {
+                    if Self::sidebar_nav_item(ui, "sb_library_btn", IconKind::Library, tr.nav_library, w, self.view == ActiveView::Library).clicked() {
                         self.navigate_to(ActiveView::Library);
                     }
                     ui.add_space(2.0);
-                    if Self::sidebar_nav_item(ui, "sb_queue_btn", IconKind::Queue, "Antrean", w, self.view == ActiveView::Queue).clicked() {
+                    if Self::sidebar_nav_item(ui, "sb_queue_btn", IconKind::Queue, tr.nav_queue, w, self.view == ActiveView::Queue).clicked() {
                         self.queue_open = false;
                         self.navigate_to(ActiveView::Queue);
                     }
                     ui.add_space(2.0);
-                    if Self::sidebar_nav_item(ui, "sb_profile_btn", IconKind::Profile, "Profil", w, self.view == ActiveView::Profile).clicked() {
+                    if Self::sidebar_nav_item(ui, "sb_profile_btn", IconKind::Profile, tr.nav_profile, w, self.view == ActiveView::Profile).clicked() {
                         self.navigate_to(ActiveView::Profile);
                     }
                     ui.add_space(2.0);
-                    if Self::sidebar_nav_item(ui, "sb_settings_btn", IconKind::Settings, "Pengaturan", w, self.view == ActiveView::Settings).clicked() {
+                    if Self::sidebar_nav_item(ui, "sb_settings_btn", IconKind::Settings, tr.nav_settings, w, self.view == ActiveView::Settings).clicked() {
                         self.navigate_to(ActiveView::Settings);
                     }
 
@@ -11233,7 +11288,7 @@ impl NadaApp {
                     ui.horizontal(|ui| {
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new("PLAYLIST")
+                            RichText::new(tr.nav_playlists_header)
                                 .size(10.5)
                                 .strong()
                                 .color(TEXT_DIMMED),

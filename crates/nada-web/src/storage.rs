@@ -1,4 +1,4 @@
-use nada_core::{QueueState, RepeatMode, Track, VideoQualityPref};
+use nada_core::{Language, QueueState, RepeatMode, Track, VideoQualityPref};
 use serde::{Deserialize, Serialize};
 
 const PREFS_KEY: &str = "nada_web_prefs_v1";
@@ -21,6 +21,7 @@ pub struct WebPrefs {
     pub autoplay: bool,
     pub want_video: bool,
     pub video_quality: VideoQualityPref,
+    pub language: Language,
     pub queue: Vec<Track>,
     pub original_queue: Vec<Track>,
     pub queue_index: Option<usize>,
@@ -38,6 +39,7 @@ impl Default for WebPrefs {
             autoplay: true,
             want_video: false,
             video_quality: VideoQualityPref::Auto,
+            language: Language::default(),
             queue: Vec::new(),
             original_queue: Vec::new(),
             queue_index: None,

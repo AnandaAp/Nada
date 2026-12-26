@@ -3,7 +3,7 @@ use leptos::html;
 use leptos::prelude::*;
 use nada_core::{
     format_duration, format_subscriber_count, target_video_height, AlbumDetail, AlbumSummary,
-    ArtistDetail, ArtistSummary, HomeItem, RepeatMode, SearchTab, StreamsResponse, Track,
+    ArtistDetail, ArtistSummary, HomeItem, Language, RepeatMode, SearchTab, StreamsResponse, Track,
     VideoQualityPref,
 };
 use wasm_bindgen::closure::Closure;
@@ -164,6 +164,7 @@ fn App() -> impl IntoView {
     let (queue_open, set_queue_open) = signal(false);
     let (want_video, set_want_video) = signal(initial_prefs.want_video);
     let (video_quality, set_video_quality) = signal(initial_prefs.video_quality);
+    let (language, set_language) = signal(initial_prefs.language);
     let (active_streams, set_active_streams) = signal(Option::<StreamsResponse>::None);
     let (media_plan, set_media_plan) = signal(Option::<MediaSourcePlan>::None);
     let (is_playing, set_is_playing) = signal(false);
@@ -217,6 +218,7 @@ fn App() -> impl IntoView {
             autoplay: qs.autoplay,
             want_video: want_video.get(),
             video_quality: video_quality.get(),
+            language: language.get(),
             queue: qs.queue,
             original_queue: qs.original_queue,
             queue_index: qs.queue_index,
@@ -1746,10 +1748,10 @@ fn App() -> impl IntoView {
                     view! {
                         <div>
                             <div class="shelf-header">
-                                <h2 class="shelf-title">"Pengaturan"</h2>
+                                <h2 class="shelf-title">{move || language.get().strings().settings_title}</h2>
                             </div>
                             <div class="settings-group">
-                                <div class="settings-group-label">"AUDIO & PEMUTARAN"</div>
+                                <div class="settings-group-label">{move || language.get().strings().settings_group_audio}</div>
                                 <div>
                                     <div class="settings-row-title">"Kualitas Video Bawaan"</div>
                                     <div class="settings-row-sub">"Resolusi stream video untuk pemutaran web (otomatis atau tetap)."</div>
@@ -1825,8 +1827,32 @@ fn App() -> impl IntoView {
                                 </div>
                             </div>
                             <div class="settings-group">
+                                <div class="settings-group-label">{move || language.get().strings().settings_group_system}</div>
+                                <div class="settings-row">
+                                    <div>
+                                        <div class="settings-row-title">{move || language.get().strings().settings_language_title}</div>
+                                        <div class="settings-row-sub">{move || language.get().strings().settings_language_sub}</div>
+                                    </div>
+                                </div>
+                                <div class="seg-pills" style="margin-top:8px;">
+                                    {Language::ALL.into_iter().map(|lang| {
+                                        view! {
+                                            <button
+                                                class=move || if language.get() == lang { "seg-pill is-active" } else { "seg-pill" }
+                                                on:click=move |_| {
+                                                    set_language.set(lang);
+                                                    show_toast(&format!("{}: {}", lang.strings().settings_language_title, lang.full_label()));
+                                                }
+                                            >
+                                                {lang.full_label()}
+                                            </button>
+                                        }
+                                    }).collect_view()}
+                                </div>
+                            </div>
+                            <div class="settings-group">
                                 <div class="settings-group-label">"TENTANG"</div>
-                                <div class="settings-row-title">"Nada Web-UI v0.4.0-beta18"</div>
+                                <div class="settings-row-title">"Nada Web-UI v0.4.0-beta19"</div>
                                 <div class="settings-row-sub">"100% Rust WASM (Leptos) · iLaras v2.0 + Glisse Liquid Glass"</div>
                             </div>
                         </div>
@@ -1841,7 +1867,7 @@ fn App() -> impl IntoView {
                 }>
                     <div class="modal-card" on:click=|ev: ev::MouseEvent| ev.stop_propagation()>
                         <div class="modal-header">
-                            <h3 class="modal-title">"Tambahkan ke Playlist"</h3>
+                            <h3 class="modal-title">{move || language.get().strings().modal_add_pl_title}</h3>
                             <button
                                 class="modal-close"
                                 aria-label="Tutup"
@@ -1966,7 +1992,7 @@ fn App() -> impl IntoView {
                                 set_show_create_modal.set(true);
                             }
                         >
-                            "Playlist Baru"
+                            {move || language.get().strings().modal_new_pl_cta}
                         </button>
                     </div>
                 </div>
@@ -1981,7 +2007,7 @@ fn App() -> impl IntoView {
                         <div class="modal-header">
                             <div>
                                 <div class="pl-eyebrow">"PUSTAKA NADA"</div>
-                                <h3 class="modal-title">"Buat Playlist Baru"</h3>
+                                <h3 class="modal-title">{move || language.get().strings().modal_create_pl_title}</h3>
                             </div>
                             <button
                                 class="modal-close"
@@ -2030,7 +2056,7 @@ fn App() -> impl IntoView {
                                 on:input=move |e| set_new_pl_desc.set(event_target_value(&e))
                             />
                             <div class="modal-divider"></div>
-                            <button class="modal-cta-brass" type="submit">"Buat Playlist"</button>
+                            <button class="modal-cta-brass" type="submit">{move || language.get().strings().modal_create_pl_cta}</button>
                         </form>
                     </div>
                 </div>

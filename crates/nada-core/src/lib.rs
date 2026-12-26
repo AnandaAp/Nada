@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+pub mod i18n;
+pub use i18n::{Language, Strings};
+
 // ============================================================================
 // Shared Domain Models (Desktop Native & Web WASM)
 // ============================================================================

@@ -202,8 +202,18 @@ pub fn parse_cors_origins(raw: Option<&str>) -> Result<CorsMode, String> {
         if p.is_empty() {
             continue;
         }
-        if !p.starts_with("http://") && !p.starts_with("https://") {
-            return Err(format!("Invalid NADA_CORS_ORIGIN entry (must start with http:// or https://): {p}"));
+        let parsed = reqwest::Url::parse(p)
+            .map_err(|_| format!("Invalid NADA_CORS_ORIGIN URL: {p}"))?;
+        if !matches!(parsed.scheme(), "http" | "https")
+            || parsed.host_str().is_none()
+            || !matches!(parsed.path(), "" | "/")
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+            || p.ends_with('/')
+        {
+            return Err(format!(
+                "Invalid NADA_CORS_ORIGIN origin (use scheme://host[:port] with no path/trailing slash): {p}"
+            ));
         }
         let hv = HeaderValue::from_str(p)
             .map_err(|_| format!("Invalid NADA_CORS_ORIGIN header value: {p}"))?;
@@ -232,22 +242,6 @@ pub fn build_router_with_options(
     web_dir: Option<PathBuf>,
     opts: RouterOptions,
 ) -> Router {
-    let mut cors = CorsLayer::new()
-        .allow_methods([Method::GET, Method::HEAD, Method::OPTIONS])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::RANGE])
-        .expose_headers([
-            header::CONTENT_LENGTH,
-            header::CONTENT_RANGE,
-            header::ACCEPT_RANGES,
-            header::CONTENT_TYPE,
-            header::RETRY_AFTER,
-        ]);
-    cors = match opts.cors {
-        CorsMode::SameOrigin => cors,
-        CorsMode::Any => cors.allow_origin(Any),
-        CorsMode::AllowList(list) => cors.allow_origin(AllowOrigin::list(list)),
-    };
-
     let mut router = Router::new()
         .route("/health", get(health))
         .route("/api/home", get(api_home))
@@ -261,14 +255,38 @@ pub fn build_router_with_options(
         .route("/api/radio", get(api_radio))
         .route("/api/cover", get(api_cover))
         .route("/s/{token}", get(stream_proxy_forward))
-        .with_state(state)
-        .layer(cors);
+        .with_state(state);
 
-    if opts.hsts_enabled {
-        router = router.layer(SetResponseHeaderLayer::overriding(
-            header::STRICT_TRANSPORT_SECURITY,
-            HeaderValue::from_static("max-age=31536000"),
-        ));
+    match opts.cors {
+        CorsMode::SameOrigin => {}
+        CorsMode::Any => {
+            let cors = CorsLayer::new()
+                .allow_origin(Any)
+                .allow_methods([Method::GET, Method::HEAD, Method::OPTIONS])
+                .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::RANGE])
+                .expose_headers([
+                    header::CONTENT_LENGTH,
+                    header::CONTENT_RANGE,
+                    header::ACCEPT_RANGES,
+                    header::CONTENT_TYPE,
+                    header::RETRY_AFTER,
+                ]);
+            router = router.layer(cors);
+        }
+        CorsMode::AllowList(list) => {
+            let cors = CorsLayer::new()
+                .allow_origin(AllowOrigin::list(list))
+                .allow_methods([Method::GET, Method::HEAD, Method::OPTIONS])
+                .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::RANGE])
+                .expose_headers([
+                    header::CONTENT_LENGTH,
+                    header::CONTENT_RANGE,
+                    header::ACCEPT_RANGES,
+                    header::CONTENT_TYPE,
+                    header::RETRY_AFTER,
+                ]);
+            router = router.layer(cors);
+        }
     }
 
     if let Some(dir) = web_dir {
@@ -277,6 +295,14 @@ pub fn build_router_with_options(
             let service = ServeDir::new(dir).fallback(ServeFile::new(index));
             router = router.fallback_service(service);
         }
+    }
+
+    // Apply HSTS AFTER fallback_service so index.html and static assets receive the header too.
+    if opts.hsts_enabled {
+        router = router.layer(SetResponseHeaderLayer::overriding(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000"),
+        ));
     }
 
     router

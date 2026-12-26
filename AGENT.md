@@ -40,7 +40,7 @@ Autonomous agents must **NEVER** violate the following five core invariants unde
 #### Invariant 2: Zero External Binary Policy
 - **NO Companion Sidecars**: Strictly prohibited from adding helper sidecar executables such as `rustypipe-botguard.exe`, `yt-dlp.exe`, or `ffmpeg.exe`.
 - **NO Bundled Runtimes**: Neither Node.js, Deno, nor Python runtimes may be packaged into the release distribution.
-- **Pure Native Stack**: UI, media decoding, scraping, stream caching, and BotGuard/cipher execution must run natively via Rust crates (`eframe`/`egui`, `rodio`/`symphonia`/`rust_h264`, `rquickjs` plus the Windows `wry` WebView2 host as the preferred JS engine with a QuickJS fallback, `rustypipe`, `tokio`, `tiny_http`, `reqwest` with `rustls-tls`).
+- **Pure Native Stack**: UI, media decoding, scraping, stream caching, and BotGuard/cipher execution must run natively via Rust crates (`eframe`/`egui`, `rodio`/`symphonia`/`rust_h264`, `rquickjs` plus the Windows `wry` WebView2 host as the preferred JS engine with a QuickJS fallback, `rustypipe`, `tokio`, `axum`, `reqwest` with `rustls-tls`).
 
 #### Invariant 3: Continuous Stream-Caching Proxy Protocols
 - **Elimination of the 1:04 Cutoff**: Direct unsegmented YouTube CDN connections drop around 1:04 due to upstream throttling and missing Proof-of-Origin tokens.
@@ -78,7 +78,7 @@ Autonomous agents must **NEVER** violate the following five core invariants unde
 | `crates/nada-server/src/main.rs` | Standalone Server Entry | Env-driven binary (`NADA_BIND`, `NADA_WORKERS`, `NADA_AUTH_TOKEN`, `NADA_WEB_DIR`) that serves the Axum app for Linux/Termux or remote use. |
 | `crates/nada-server/src/proxy.rs` | Streaming Proxy | Local Tokio HTTP server (`127.0.0.1:0`), `download_worker`, `CacheRangeReader`, ephemeral `.tmp` LRU cache (`MAX_DOWNLOADED_LRU = 10`). |
 | `crates/nada-server/src/streams.rs` | Stream Resolver | Candidate extraction, signature cipher parsing, `poToken` attachment, proxy registration. |
-| `crates/nada-server/src/bg_engine.rs` | BotGuard & JS Engine | `BgEngine`, authenticated `CallbackBridge` (`tiny_http`), `QuickJsHost` (`rquickjs`), `WebView2JsHost` (`wry`), `base.js` deobfuscator patching. |
+| `crates/nada-server/src/bg_engine.rs` | BotGuard & JS Engine | `BgEngine`, authenticated `CallbackBridge` (`axum`), `QuickJsHost` (`rquickjs`), `WebView2JsHost` (`wry`), `base.js` deobfuscator patching. |
 | `crates/nada-web/src/` | Rust WASM Web-UI | Leptos 0.7 CSR Web-UI (`main.rs`, `api.rs`, `browser.rs`, `storage.rs`, `icons.rs`) + `style.css` (iLaras v2.0 + Glisse Liquid Glass). `MediaSourcePlan` (audio-only / muxed / split DASH selection) is defined in `main.rs`. |
 | `src-tauri/src/main.rs` | Binary Entry | Windows GUI subsystem attribute (`windows_subsystem = "windows"` in release) and call to `nada::run()`. |
 | `src-tauri/src/lib.rs` | Desktop Host | `run()` entry, `eframe::run_native` viewport setup (fixed 430 px width, borderless, transparent), `tray-icon` menu, close-to-tray handling, run-at-startup, single-instance wake listener. |
@@ -87,7 +87,7 @@ Autonomous agents must **NEVER** violate the following five core invariants unde
 | `docs/DESIGN_SYSTEM.md` | Cross-Platform Design System | Authoritative 3-layer token table (Rust `egui` ↔ Web CSS `:root`), typography/radii scale, 19-icon vector spec, component state matrices, motion choreography, and Desktop-to-Web parity checklist. |
 | `src-tauri/src/media.rs` | Media Playback Engine | `MediaEngine`, `HttpRangeSource`, `rodio` + `symphonia` audio playback, `rust_h264` video decoding, `AudioClock` sync. |
 | `src-tauri/build.rs` | Build Script | Resolves `NADA_JNN_KEY` (env or `.env`) and embeds PE icons on Windows (`winres`). |
-| `Cargo.toml` | Workspace Manifest | 4-member workspace (`nada-core`, `nada-server`, `nada-web`, `src-tauri`), workspace version `0.3.0`, `rustypipe` pinned to `github.com/AnandaAp/rustypipe` (`rev = 71712e4`), release profile (`opt-level = "s"`, `lto = true`, `strip = true`, `panic = "abort"`, `codegen-units = 1`). |
+| `Cargo.toml` | Workspace Manifest | 4-member workspace (`nada-core`, `nada-server`, `nada-web`, `src-tauri`), workspace version `0.4.0-rc05`, `rustypipe` pinned to `github.com/AnandaAp/rustypipe` (`rev = 71712e4`), release profile (`opt-level = "s"`, `lto = true`, `strip = true`, `panic = "abort"`, `codegen-units = 1`). |
 | `src-tauri/tests/` | Integration Tests | Proxy E2E (`e2e_proxy.rs`) and `rustypipe` transport tests (`rustypipe_visitor_data.rs`). |
 | `.github/workflows/ci.yml` | GitHub Actions CI | Multi-target CI: Windows Desktop+Server tests/check, Linux/Termux Server tests/check, and WASM Web-UI `trunk build --release` (`CARGO_PROFILE_RELEASE_STRIP=none`). |
 | `.github/workflows/release.yml` | GitHub Actions Release | Runs CI gate, builds & signs Windows binary & NSIS installer, portable zip, WinGet manifests, and `SHA256SUMS.txt`. |
@@ -173,7 +173,7 @@ AI Agent **DILARANG KERAS** melanggar kelima invarian inti berikut dalam situasi
 #### Invarian 2: Kebijakan Bebas Biner Eksternal (Zero External Binary Policy)
 - **TANPA Sidecar Tambahan**: Dilarang menambahkan biner pendamping seperti `rustypipe-botguard.exe`, `yt-dlp.exe`, atau `ffmpeg.exe`.
 - **TANPA Runtime Eksternal**: Tidak boleh membundel runtime Node.js, Deno, maupun Python ke dalam distribusi rilis.
-- **Eksekusi Native Murni**: Seluruh UI, dekode media, scraping, proksi streaming, dan eksekusi BotGuard/cipher dijalankan murni oleh crate Rust (`eframe`/`egui`, `rodio`/`symphonia`/`rust_h264`, `rquickjs` serta host WebView2 Windows via `wry` sebagai mesin JS utama dengan fallback QuickJS, `rustypipe`, `tokio`, `tiny_http`, `reqwest` dengan `rustls-tls`).
+- **Eksekusi Native Murni**: Seluruh UI, dekode media, scraping, proksi streaming, dan eksekusi BotGuard/cipher dijalankan murni oleh crate Rust (`eframe`/`egui`, `rodio`/`symphonia`/`rust_h264`, `rquickjs` serta host WebView2 Windows via `wry` sebagai mesin JS utama dengan fallback QuickJS, `rustypipe`, `tokio`, `axum`, `reqwest` dengan `rustls-tls`).
 
 #### Invarian 3: Protokol Proksi Caching Streaming Kontinu
 - **Mengatasi Pemutusan 1:04**: Koneksi langsung tanpa segmentasi ke CDN YouTube terputus sekitar menit 1:04 akibat throttling upstream dan ketiadaan token Proof-of-Origin.
@@ -211,7 +211,7 @@ AI Agent **DILARANG KERAS** melanggar kelima invarian inti berikut dalam situasi
 | `crates/nada-server/src/main.rs` | Entry Server Standalone | Biner berbasis env (`NADA_BIND`, `NADA_WORKERS`, `NADA_AUTH_TOKEN`, `NADA_WEB_DIR`) yang menyajikan aplikasi Axum untuk Linux/Termux atau penggunaan remote. |
 | `crates/nada-server/src/proxy.rs` | Proksi Streaming | Server HTTP Tokio lokal (`127.0.0.1:0`), `download_worker`, `CacheRangeReader`, cache sementara LRU (`MAX_DOWNLOADED_LRU = 10`). |
 | `crates/nada-server/src/streams.rs` | Resolver Stream | Ekstraksi kandidat stream, parsing cipher tanda tangan, penyematan `poToken`, registrasi URL proksi. |
-| `crates/nada-server/src/bg_engine.rs` | Mesin BotGuard & JS | `BgEngine`, `CallbackBridge` terautentikasi (`tiny_http`), `QuickJsHost` (`rquickjs`), `WebView2JsHost` (`wry`), patching `base.js`. |
+| `crates/nada-server/src/bg_engine.rs` | Mesin BotGuard & JS | `BgEngine`, `CallbackBridge` terautentikasi (`axum`), `QuickJsHost` (`rquickjs`), `WebView2JsHost` (`wry`), patching `base.js`. |
 | `crates/nada-web/src/` | Web-UI Rust WASM | Web-UI Leptos 0.7 CSR (`main.rs`, `api.rs`, `browser.rs`, `storage.rs`, `icons.rs`) + `style.css` (iLaras v2.0 + Glisse Liquid Glass). `MediaSourcePlan` (pemilihan audio-only / muxed / DASH terpisah) didefinisikan di `main.rs`. |
 | `src-tauri/src/main.rs` | Titik Masuk Biner | Atribut `windows_subsystem = "windows"` pada rilis dan pemanggilan `nada::run()`. |
 | `src-tauri/src/lib.rs` | Host Desktop | Entry `run()`, konfigurasi viewport `eframe::run_native` (lebar tetap 430 px, borderless, transparan), menu `tray-icon`, perilaku close-to-tray, run-at-startup, listener `wake.port`. |
@@ -220,7 +220,7 @@ AI Agent **DILARANG KERAS** melanggar kelima invarian inti berikut dalam situasi
 | `docs/DESIGN_SYSTEM.md` | Sistem Desain Lintas Platform | Spesifikasi kanonis token 3-lapis (Rust `egui` ↔ CSS `:root`), skala tipografi/radius, 19 ikon vektor, matriks state komponen, koreografi animasi, dan checklist paritas Desktop-ke-Web. |
 | `src-tauri/src/media.rs` | Mesin Pemutaran Media | `MediaEngine`, `HttpRangeSource`, pemutar audio `rodio`/`symphonia`, dekoder video `rust_h264`, sinkronisasi `AudioClock`. |
 | `src-tauri/build.rs` | Skrip Build | Resolusi `NADA_JNN_KEY` (env atau `.env`) serta penyematan ikon PE Windows (`winres`). |
-| `Cargo.toml` | Manifes Workspace | Workspace 4 crate (`nada-core`, `nada-server`, `nada-web`, `src-tauri`), versi workspace `0.3.0`, `rustypipe` di-pin ke `github.com/AnandaAp/rustypipe` (`rev = 71712e4`), profil rilis (`opt-level = "s"`, `lto = true`, `strip = true`, `panic = "abort"`, `codegen-units = 1`). |
+| `Cargo.toml` | Manifes Workspace | Workspace 4 crate (`nada-core`, `nada-server`, `nada-web`, `src-tauri`), versi workspace `0.4.0-rc05`, `rustypipe` di-pin ke `github.com/AnandaAp/rustypipe` (`rev = 71712e4`), profil rilis (`opt-level = "s"`, `lto = true`, `strip = true`, `panic = "abort"`, `codegen-units = 1`). |
 | `src-tauri/tests/` | Pengujian Integrasi | Pengujian E2E proksi (`e2e_proxy.rs`) dan transport `rustypipe` (`rustypipe_visitor_data.rs`). |
 | `.github/workflows/ci.yml` | GitHub Actions CI | CI multi-target: tes & cek Windows Desktop+Server, Linux/Termux Server, serta WASM Web-UI `trunk build --release` (`CARGO_PROFILE_RELEASE_STRIP=none`). |
 | `.github/workflows/release.yml` | GitHub Actions Release | Menjalankan gerbang CI, membangun & menandatangani biner Windows, installer NSIS, portable zip, manifes WinGet, dan `SHA256SUMS.txt`. |

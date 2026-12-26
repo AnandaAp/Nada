@@ -18,10 +18,24 @@ use tower_http::services::{ServeDir, ServeFile};
 
 use crate::Backend;
 
+const MAX_COVER_BYTES: usize = 5 * 1024 * 1024;
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub backend: Arc<Backend>,
     pub http_client: reqwest::Client,
+    pub cover_client: reqwest::Client,
     pub auth_token: Option<String>,
 }
 
@@ -29,11 +43,30 @@ impl AppState {
     pub fn new(backend: Arc<Backend>, auth_token: Option<String>) -> Self {
         let http_client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        let cover_policy = reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 3 {
+                return attempt.stop();
+            }
+            let url = attempt.url();
+            if url.scheme() == "https" && is_allowed_cover_host(url.host_str().unwrap_or("")) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        });
+        let cover_client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(12))
+            .redirect(cover_policy)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             backend,
             http_client,
+            cover_client,
             auth_token: auth_token.filter(|t| !t.trim().is_empty()),
         }
     }
@@ -47,7 +80,7 @@ impl AppState {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .map(str::trim);
-        if provided == Some(expected.as_str()) {
+        if provided.is_some_and(|p| constant_time_eq(p.as_bytes(), expected.as_bytes())) {
             Ok(())
         } else {
             Err((
@@ -305,46 +338,89 @@ async fn api_cover(
         ));
     }
 
-    let resp = state
-        .http_client
+    let mut resp = state
+        .cover_client
         .get(parsed)
-        .timeout(Duration::from_secs(10))
         .send()
         .await
         .map_err(|e| {
             (
                 StatusCode::BAD_GATEWAY,
                 Json(ApiError {
-                    error: e.to_string(),
+                    error: e.without_url().to_string(),
                 }),
             )
         })?;
 
     let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    let content_type = resp
+    let raw_ct = resp
         .headers()
         .get(header::CONTENT_TYPE)
-        .cloned()
-        .unwrap_or_else(|| HeaderValue::from_static("image/jpeg"));
-    let bytes = resp.bytes().await.map_err(|e| {
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let content_type = match raw_ct.as_str() {
+        "image/jpeg" | "image/jpg" => HeaderValue::from_static("image/jpeg"),
+        "image/png" => HeaderValue::from_static("image/png"),
+        "image/webp" => HeaderValue::from_static("image/webp"),
+        "image/gif" => HeaderValue::from_static("image/gif"),
+        _ => {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                Json(ApiError {
+                    error: "Upstream returned unsupported media type".to_string(),
+                }),
+            ));
+        }
+    };
+    if let Some(len) = resp.content_length() {
+        if len as usize > MAX_COVER_BYTES {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(ApiError {
+                    error: "Cover image exceeds maximum allowed size".to_string(),
+                }),
+            ));
+        }
+    }
+    let mut buf = Vec::with_capacity(64 * 1024);
+    while let Some(chunk) = resp.chunk().await.map_err(|e| {
         (
             StatusCode::BAD_GATEWAY,
             Json(ApiError {
-                error: e.to_string(),
+                error: e.without_url().to_string(),
             }),
         )
-    })?;
+    })? {
+        if buf.len().saturating_add(chunk.len()) > MAX_COVER_BYTES {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(ApiError {
+                    error: "Cover image exceeds maximum allowed size".to_string(),
+                }),
+            ));
+        }
+        buf.extend_from_slice(&chunk);
+    }
 
     Ok((
         status,
         [
             (header::CONTENT_TYPE, content_type),
             (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+            (
                 header::CACHE_CONTROL,
                 HeaderValue::from_static("public, max-age=86400"),
             ),
         ],
-        bytes,
+        buf,
     )
         .into_response())
 }
@@ -353,6 +429,7 @@ async fn api_cover(
 /// Preserves HTTP 206 Range support, 1:04 cutoff protection, and disables reverse-proxy buffering.
 async fn stream_proxy_forward(
     State(state): State<AppState>,
+    method: Method,
     Path(token): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
@@ -367,10 +444,12 @@ async fn stream_proxy_forward(
     }
 
     let upstream_url = format!("http://127.0.0.1:{}/s/{token}", state.backend.proxy.port());
-    let mut req = state
-        .http_client
-        .get(&upstream_url)
-        .header("X-Nada-Proxy-Token", state.backend.proxy.auth_token());
+    let mut req = if method == Method::HEAD {
+        state.http_client.head(&upstream_url)
+    } else {
+        state.http_client.get(&upstream_url)
+    }
+    .header("X-Nada-Proxy-Token", state.backend.proxy.auth_token());
     if let Some(range) = headers.get(header::RANGE) {
         req = req.header(header::RANGE, range);
     }
@@ -379,7 +458,7 @@ async fn stream_proxy_forward(
         (
             StatusCode::BAD_GATEWAY,
             Json(ApiError {
-                error: format!("Stream proxy error: {e}"),
+                error: format!("Stream proxy error: {}", e.without_url()),
             }),
         )
     })?;

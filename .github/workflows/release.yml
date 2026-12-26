@@ -27,9 +27,100 @@ jobs:
     uses: ./.github/workflows/ci.yml
     secrets: inherit
 
+  build-android-termux:
+    name: Build Termux Server (aarch64-linux-android)
+    needs: ci
+    if: success()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Rust toolchain (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Setup Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: '.'
+          shared-key: 'nada-android-aarch64'
+          cache-on-failure: false
+
+      - name: Resolve Version & Build nada-server (aarch64-linux-android)
+        env:
+          NADA_JNN_KEY: ${{ secrets.NADA_JNN_KEY }}
+        run: |
+          set -euo pipefail
+          CONF_VERSION=$(grep -m1 '^version\s*=' src-tauri/Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ "${{ github.ref_type }}" = "tag" ] && [[ "${{ github.ref_name }}" == v* ]]; then
+            VERSION="${{ github.ref_name }}"
+            VERSION="${VERSION#v}"
+          else
+            VERSION="$CONF_VERSION"
+          fi
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            echo "Android NDK not found in runner environment!" >&2
+            exit 1
+          fi
+          TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "Using Android NDK: $NDK"
+
+          API_LEVEL=37
+          if [ ! -x "$TC/aarch64-linux-android${API_LEVEL}-clang" ]; then
+            echo "Warning: API ${API_LEVEL} clang not found in $NDK; listing available:" >&2
+            ls "$TC"/aarch64-linux-android*-clang >&2 || true
+            exit 1
+          fi
+          echo "Using Android API level: $API_LEVEL"
+
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/aarch64-linux-android${API_LEVEL}-clang"
+          export CC_aarch64_linux_android="$TC/aarch64-linux-android${API_LEVEL}-clang"
+          export CXX_aarch64_linux_android="$TC/aarch64-linux-android${API_LEVEL}-clang++"
+          export AR_aarch64_linux_android="$TC/llvm-ar"
+          export CFLAGS_aarch64_linux_android="--target=aarch64-linux-android${API_LEVEL}"
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot --target=aarch64-linux-android${API_LEVEL}"
+          if ! find /usr/lib -name 'libclang.so*' -print -quit | grep -q .; then
+            sudo apt-get update && sudo apt-get install -y libclang-dev
+          fi
+
+          cargo build --release -p nada-server --target aarch64-linux-android
+
+      - name: Download Web-UI WASM dist artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: nada-web-dist
+          path: android-pkg/web
+
+      - name: Package Termux Android tarball
+        run: |
+          set -euo pipefail
+          VERSION="$RELEASE_VERSION"
+          mkdir -p android-pkg
+          cp target/aarch64-linux-android/release/nada-server android-pkg/nada-server
+          chmod +x android-pkg/nada-server
+          cp scripts/termux/start-nada-server.sh android-pkg/start-nada-server.sh 2>/dev/null || true
+          cp LICENSE android-pkg/LICENSE 2>/dev/null || true
+          cp README.md android-pkg/README.md 2>/dev/null || true
+          mkdir -p android-out
+          tar -czf "android-out/Nada-v${VERSION}-aarch64-linux-android.tar.gz" -C android-pkg .
+          ls -lh android-out/
+
+      - name: Upload Termux Android release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nada-android-termux
+          path: android-out/*.tar.gz
+          retention-days: 3
+
   release:
     name: Build & Release Package
-    needs: ci
+    needs: [ci, build-android-termux]
     if: success()
     permissions:
       contents: write
@@ -156,7 +247,9 @@ jobs:
           $licensePath = (Resolve-Path "LICENSE").Path
           $privacyPath = (Resolve-Path "PRIVACY.txt").Path
           $outSetup = Join-Path (Resolve-Path "release-extra").Path "Nada_${version}_x64-setup.exe"
-          & $makensis "/DVERSION=$version" "/DEXE_PATH=$exe" "/DICON_PATH=$iconPath" "/DLICENSE_PATH=$licensePath" "/DPRIVACY_PATH=$privacyPath" "/DOUT_FILE=$outSetup" "scripts/installer.nsi"
+          $numericBase = ($version -replace '-.*$', '')
+          $fileVersion = "$numericBase.0"
+          & $makensis "/DVERSION=$version" "/DFILE_VERSION=$fileVersion" "/DEXE_PATH=$exe" "/DICON_PATH=$iconPath" "/DLICENSE_PATH=$licensePath" "/DPRIVACY_PATH=$privacyPath" "/DOUT_FILE=$outSetup" "scripts/installer.nsi"
           if ($LASTEXITCODE -ne 0) {
             throw "makensis failed with exit code $LASTEXITCODE"
           }
@@ -167,6 +260,12 @@ jobs:
             throw "SignTool failed on $outSetup with exit code $LASTEXITCODE"
           }
           Get-AuthenticodeSignature -FilePath $outSetup | Format-List
+
+      - name: Download Termux Android release artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: nada-android-termux
+          path: release-extra
 
       - name: Package Signed Assets & Generate Checksums
         shell: pwsh
@@ -204,6 +303,12 @@ jobs:
           $portableZip = Get-Item "release-extra/Nada-v$version-windows-portable.zip"
           $hashZip = (Get-FileHash -Path $portableZip.FullName -Algorithm SHA256).Hash.ToLower()
           $checksumList += "$hashZip  $($portableZip.Name)"
+
+          $androidTar = Get-ChildItem -Path "release-extra/*aarch64-linux-android.tar.gz" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($androidTar) {
+            $hashAndroid = (Get-FileHash -Path $androidTar.FullName -Algorithm SHA256).Hash.ToLower()
+            $checksumList += "$hashAndroid  $($androidTar.Name)"
+          }
 
           $checksumList | Out-File -FilePath "release-extra/SHA256SUMS.txt" -Encoding utf8
 
@@ -268,7 +373,7 @@ jobs:
           tag_name: ${{ env.RELEASE_TAG }}
           name: Nada ${{ env.RELEASE_TAG }}
           draft: ${{ github.event.inputs.release_draft == true }}
-          prerelease: ${{ github.event.inputs.prerelease == true }}
+          prerelease: ${{ github.event.inputs.prerelease == true || contains(github.ref_name, '-') }}
           body: |
             ### Nada ${{ env.RELEASE_TAG }}
 
@@ -277,6 +382,7 @@ jobs:
             #### Assets included:
             - **Installer (NSIS Setup, Signed)**: `Nada_${{ env.RELEASE_VERSION }}_x64-setup.exe`
             - **Portable Version (Signed)**: `Nada-v${{ env.RELEASE_VERSION }}-windows-portable.zip`
+            - **Termux Android Server + Web-UI (`aarch64-linux-android`)**: `Nada-v${{ env.RELEASE_VERSION }}-aarch64-linux-android.tar.gz`
             - **WinGet Manifests**: `Nada-v${{ env.RELEASE_VERSION }}-winget-manifests.zip`
             - **Public Certificate**: `Nada-PublicCert.cer`
             - **Checksums**: `SHA256SUMS.txt`
@@ -285,18 +391,23 @@ jobs:
           files: |
             release-extra/*.exe
             release-extra/Nada-*-windows-portable.zip
+            release-extra/Nada-*-aarch64-linux-android.tar.gz
             release-extra/Nada-*-winget-manifests.zip
             release-extra/Nada-PublicCert.cer
             release-extra/SHA256SUMS.txt
 
+  cleanup:
+    name: Purge GitHub Actions Rust Caches
+    needs: [ci, build-android-termux, release]
+    if: always()
+    permissions:
+      actions: write
+    runs-on: ubuntu-latest
+    steps:
       - name: Purge GitHub Actions Rust Caches
-        if: always()
-        shell: pwsh
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          Write-Host "Purging GitHub Actions caches for ${{ github.repository }}..."
-          gh cache delete --all --repo "${{ github.repository }}" 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "No caches remaining or cache cleanup skipped."
-          }
+          echo "Purging GitHub Actions caches for ${{ github.repository }}..."
+          gh cache delete --all --repo "${{ github.repository }}" 2>/dev/null || echo "No caches remaining or cache cleanup skipped."

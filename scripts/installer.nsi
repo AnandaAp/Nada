@@ -1,7 +1,11 @@
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.3.0"
+  !define VERSION "0.4.0-rc05"
+!endif
+
+!ifndef FILE_VERSION
+  !define FILE_VERSION "0.4.0.0"
 !endif
 
 !ifndef EXE_PATH
@@ -33,12 +37,12 @@ Unicode True
 BrandingText "Nada Desktop Player"
 
 ; Complete PE version metadata (reduces Defender / SmartScreen false-positives)
-VIProductVersion "${VERSION}.0"
-VIFileVersion "${VERSION}.0"
+VIProductVersion "${FILE_VERSION}"
+VIFileVersion "${FILE_VERSION}"
 VIAddVersionKey /LANG=1033 "ProductName" "Nada Desktop Player"
 VIAddVersionKey /LANG=1033 "CompanyName" "Ananda"
 VIAddVersionKey /LANG=1033 "FileDescription" "Nada Desktop Player Installer"
-VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}.0"
+VIAddVersionKey /LANG=1033 "FileVersion" "${FILE_VERSION}"
 VIAddVersionKey /LANG=1033 "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright (c) Ananda"
 VIAddVersionKey /LANG=1033 "OriginalFilename" "Nada_${VERSION}_x64-setup.exe"

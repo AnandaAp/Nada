@@ -56,9 +56,17 @@ impl OfflineIndex {
         self.entries.iter().map(|e| e.size_bytes).sum()
     }
 
+    fn safe_entry_path(dir: &Path, file_name: &str) -> Option<PathBuf> {
+        let mut comps = Path::new(file_name).components();
+        match (comps.next(), comps.next()) {
+            (Some(std::path::Component::Normal(seg)), None) => Some(dir.join(seg)),
+            _ => None,
+        }
+    }
+
     pub fn entry_path(&self, dir: &Path, id: &str) -> Option<PathBuf> {
         let e = self.entries.iter().find(|x| x.id == id)?;
-        Some(dir.join(&e.file_name))
+        Self::safe_entry_path(dir, &e.file_name)
     }
 
     /// Verifies each indexed file exists on disk and refreshes byte sizes.
@@ -67,7 +75,10 @@ impl OfflineIndex {
         let mut ok = 0usize;
         let mut removed = 0usize;
         self.entries.retain_mut(|e| {
-            let p = dir.join(&e.file_name);
+            let Some(p) = Self::safe_entry_path(dir, &e.file_name) else {
+                removed += 1;
+                return false;
+            };
             if let Ok(meta) = std::fs::metadata(&p) {
                 if meta.is_file() && meta.len() > 0 {
                     e.size_bytes = meta.len();
@@ -87,8 +98,9 @@ impl OfflineIndex {
             return false;
         };
         let entry = self.entries.remove(pos);
-        let p = dir.join(&entry.file_name);
-        let _ = std::fs::remove_file(p);
+        if let Some(p) = Self::safe_entry_path(dir, &entry.file_name) {
+            let _ = std::fs::remove_file(p);
+        }
         true
     }
 }
@@ -106,6 +118,22 @@ pub fn format_bytes(bytes: u64) -> String {
         format!("{:.0} KB", b / KB)
     } else {
         format!("{bytes} B")
+    }
+}
+
+/// Sanitizes a track id into a safe local filename + display format label (`Opus` / `M4A`).
+pub fn safe_offline_filename(id: &str, mime: &str) -> (String, String) {
+    let clean: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect();
+    let stem = if clean.is_empty() { "track" } else { &clean };
+    let lower = mime.to_ascii_lowercase();
+    if lower.contains("mp4") || lower.contains("m4a") || lower.contains("aac") {
+        (format!("{stem}.m4a"), "M4A".to_string())
+    } else {
+        (format!("{stem}.opus"), "Opus".to_string())
     }
 }
 
@@ -166,5 +194,13 @@ mod tests {
         assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(2048), "2 KB");
         assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MB");
+    }
+
+    #[test]
+    fn safe_offline_filename_sanitizes_and_picks_extension() {
+        let (f1, l1) = safe_offline_filename("../bad/id:123", "audio/webm; codecs=opus");
+        assert_eq!((f1.as_str(), l1.as_str()), ("badid123.opus", "Opus"));
+        let (f2, l2) = safe_offline_filename("abc-99", "audio/mp4; codecs=mp4a.40.2");
+        assert_eq!((f2.as_str(), l2.as_str()), ("abc-99.m4a", "M4A"));
     }
 }

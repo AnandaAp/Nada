@@ -21,6 +21,7 @@ pub mod offline;
 pub mod profile;
 pub mod remote;
 pub mod ui;
+pub mod updater;
 
 fn load_embedded_icons() -> (Option<egui::IconData>, Option<Icon>) {
     const WINDOW_PNG: &[u8] = include_bytes!("../icons/64x64.png");
@@ -348,17 +349,20 @@ pub fn run() {
         None,
     );
     let tray_close_item = CheckMenuItem::new("Jalankan di system tray", true, false, None);
+    let check_update_item = MenuItem::new("Cek pembaruan", true, None);
     let quit_item = MenuItem::new("Keluar", true, None);
     let show_id = show_item.id().clone();
     let toggle_id = toggle_item.id().clone();
     let startup_id = startup_item.id().clone();
     let tray_close_id = tray_close_item.id().clone();
+    let check_update_id = check_update_item.id().clone();
     let quit_id = quit_item.id().clone();
     let _ = menu.append_items(&[
         &show_item,
         &toggle_item,
         &startup_item,
         &tray_close_item,
+        &check_update_item,
         &quit_item,
     ]);
 
@@ -434,6 +438,11 @@ pub fn run() {
                     let _ = tx_menu.send(ui::TrayCmd::ToggleStartup);
                 } else if event.id == tray_close_id {
                     let _ = tx_menu.send(ui::TrayCmd::ToggleCloseToTray);
+                } else if event.id == check_update_id {
+                    let _ = tx_menu.send(ui::TrayCmd::CheckUpdates);
+                    ctx_menu.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx_menu.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx_menu.send_viewport_cmd(egui::ViewportCommand::Focus);
                 } else if event.id == quit_id {
                     allow_quit_menu.store(true, std::sync::atomic::Ordering::Release);
                     let _ = tx_menu.send(ui::TrayCmd::Quit);

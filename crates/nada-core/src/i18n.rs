@@ -255,14 +255,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn language_serde_roundtrip() {
+    fn language_defaults_and_codes() {
         assert_eq!(Language::default(), Language::Id);
-        let id_json = serde_json::to_string(&Language::Id).unwrap();
-        let en_json = serde_json::to_string(&Language::En).unwrap();
-        assert_eq!(id_json, "\"id\"");
-        assert_eq!(en_json, "\"en\"");
-        assert_eq!(serde_json::from_str::<Language>(&id_json).unwrap(), Language::Id);
-        assert_eq!(serde_json::from_str::<Language>(&en_json).unwrap(), Language::En);
+        assert_eq!(Language::Id.code(), "id");
+        assert_eq!(Language::En.code(), "en");
+        assert_eq!(Language::ALL.len(), 2);
     }
 
     #[test]

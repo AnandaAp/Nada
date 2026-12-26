@@ -272,7 +272,10 @@ fn App() -> impl IntoView {
         }
     });
 
+    let (home_load_seq, set_home_load_seq) = signal(0u64);
     let load_home = move || {
+        let seq = home_load_seq.get_untracked().wrapping_add(1);
+        set_home_load_seq.set(seq);
         let tok = auth_token.get_untracked();
         let keys = ["indonesia", "international", "releases", "community"];
         set_shelves.update(|list| {
@@ -280,11 +283,33 @@ fn App() -> impl IntoView {
                 s.loading = true;
             }
         });
-        for key in keys {
-            let tok = tok.clone();
-            spawn_local(async move {
+        spawn_local(async move {
+            for (idx, key) in keys.iter().copied().enumerate() {
+                if home_load_seq.get_untracked() != seq {
+                    return;
+                }
+                if idx > 0 {
+                    if let Some(win) = web_sys::window() {
+                        let promise = js_sys::Promise::new(&mut |resolve, _reject| {
+                            let cb = Closure::once_into_js(move || {
+                                let _ = resolve.call0(&wasm_bindgen::JsValue::NULL);
+                            });
+                            let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(
+                                cb.unchecked_ref(),
+                                250,
+                            );
+                        });
+                        let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+                    }
+                    if home_load_seq.get_untracked() != seq {
+                        return;
+                    }
+                }
                 match api::fetch_home_section(key, &tok).await {
                     Ok(sec) => {
+                        if home_load_seq.get_untracked() != seq {
+                            return;
+                        }
                         set_shelves.update(|list| {
                             if let Some(s) = list.iter_mut().find(|s| s.key == key) {
                                 s.items = sec.items;
@@ -293,19 +318,28 @@ fn App() -> impl IntoView {
                         });
                     }
                     Err(e) => {
+                        if home_load_seq.get_untracked() != seq {
+                            return;
+                        }
+                        let abort_rest = e.contains("401") || e.contains("503");
                         set_shelves.update(|list| {
-                            if let Some(s) = list.iter_mut().find(|s| s.key == key) {
-                                s.loading = false;
+                            for s in list.iter_mut() {
+                                if s.key == key || abort_rest {
+                                    s.loading = false;
+                                }
                             }
                         });
                         if e.contains("401") {
                             set_show_auth.set(true);
                         }
                         set_error_msg.set(Some(e));
+                        if abort_rest {
+                            return;
+                        }
                     }
                 }
-            });
-        }
+            }
+        });
     };
 
     Effect::new(move |_| {

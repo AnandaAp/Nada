@@ -16,9 +16,39 @@ use serde::Deserialize;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 
+use crate::cache::{composite_key, is_bot_or_rate_limit_error, normalize_key, BotCooldown, TtlCache};
 use crate::Backend;
 
 const MAX_COVER_BYTES: usize = 5 * 1024 * 1024;
+const MAX_CONCURRENT_COVERS: usize = 12;
+const HOME_CACHE_TTL: Duration = Duration::from_secs(20 * 60);
+const SEARCH_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+const DETAIL_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
+const BOT_COOLDOWN_DURATION: Duration = Duration::from_secs(120);
+
+fn cooldown_response(secs: u64) -> Response {
+    let body = Json(ApiError {
+        error: format!(
+            "YouTube meminta verifikasi anti-bot; coba lagi dalam {secs} detik atau ganti jaringan/IP."
+        ),
+    });
+    let mut resp = (StatusCode::SERVICE_UNAVAILABLE, body).into_response();
+    if let Ok(val) = HeaderValue::from_str(&secs.to_string()) {
+        resp.headers_mut().insert(header::RETRY_AFTER, val);
+    }
+    resp
+}
+
+fn bad_gateway_response(err: String) -> Response {
+    (StatusCode::BAD_GATEWAY, Json(ApiError { error: err })).into_response()
+}
+
+fn is_allowed_home_section(s: &str) -> bool {
+    matches!(
+        s,
+        "indonesia" | "international" | "releases" | "community"
+    )
+}
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
@@ -37,6 +67,15 @@ pub struct AppState {
     pub http_client: reqwest::Client,
     pub cover_client: reqwest::Client,
     pub auth_token: Option<String>,
+    pub home_cache: TtlCache<HomeSection>,
+    pub search_tracks_cache: TtlCache<Vec<Track>>,
+    pub search_albums_cache: TtlCache<Vec<AlbumSummary>>,
+    pub search_artists_cache: TtlCache<Vec<ArtistSummary>>,
+    pub album_cache: TtlCache<AlbumDetail>,
+    pub artist_cache: TtlCache<ArtistDetail>,
+    pub collection_cache: TtlCache<Vec<Track>>,
+    pub bot_cooldown: BotCooldown,
+    pub cover_sem: Arc<tokio::sync::Semaphore>,
 }
 
 impl AppState {
@@ -68,7 +107,36 @@ impl AppState {
             http_client,
             cover_client,
             auth_token: auth_token.filter(|t| !t.trim().is_empty()),
+            home_cache: TtlCache::new(HOME_CACHE_TTL, 16),
+            search_tracks_cache: TtlCache::new(SEARCH_CACHE_TTL, 64),
+            search_albums_cache: TtlCache::new(SEARCH_CACHE_TTL, 64),
+            search_artists_cache: TtlCache::new(SEARCH_CACHE_TTL, 64),
+            album_cache: TtlCache::new(DETAIL_CACHE_TTL, 64),
+            artist_cache: TtlCache::new(DETAIL_CACHE_TTL, 64),
+            collection_cache: TtlCache::new(DETAIL_CACHE_TTL, 64),
+            bot_cooldown: BotCooldown::new(BOT_COOLDOWN_DURATION),
+            cover_sem: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_COVERS)),
         }
+    }
+
+    async fn check_bot_cooldown(&self) -> Result<(), Response> {
+        if let Some(secs) = self.bot_cooldown.remaining_secs().await {
+            return Err(cooldown_response(secs));
+        }
+        Ok(())
+    }
+
+    async fn map_upstream_err(&self, err: String) -> Response {
+        if is_bot_or_rate_limit_error(&err) {
+            self.bot_cooldown.trip().await;
+            let secs = self
+                .bot_cooldown
+                .remaining_secs()
+                .await
+                .unwrap_or(BOT_COOLDOWN_DURATION.as_secs());
+            return cooldown_response(secs);
+        }
+        bad_gateway_response(err)
     }
 
     fn check_auth(&self, headers: &HeaderMap) -> Result<(), (StatusCode, Json<ApiError>)> {
@@ -103,6 +171,7 @@ pub fn build_router(state: AppState, web_dir: Option<PathBuf>) -> Router {
             header::CONTENT_RANGE,
             header::ACCEPT_RANGES,
             header::CONTENT_TYPE,
+            header::RETRY_AFTER,
         ]);
 
     let mut router = Router::new()
@@ -148,14 +217,38 @@ async fn api_home(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<HomeQuery>,
-) -> Result<Json<HomeSection>, (StatusCode, Json<ApiError>)> {
-    state.check_auth(&headers)?;
-    state
-        .backend
-        .home_section(&q.section)
+) -> Response {
+    if let Err(err) = state.check_auth(&headers) {
+        return err.into_response();
+    }
+    let section = q.section.trim().to_ascii_lowercase();
+    if !is_allowed_home_section(&section) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiError {
+                error: "Invalid home section".to_string(),
+            }),
+        )
+            .into_response();
+    }
+    if let Some(hit) = state.home_cache.get(&section).await {
+        return Json(hit).into_response();
+    }
+    if let Err(resp) = state.check_bot_cooldown().await {
+        return resp;
+    }
+    let backend = Arc::clone(&state.backend);
+    let sec_key = section.clone();
+    match state
+        .home_cache
+        .get_or_load(&sec_key, |s| !s.items.is_empty(), || async move {
+            backend.home_section(&section).await
+        })
         .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ApiError { error: e })))
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(e) => state.map_upstream_err(e).await,
+    }
 }
 
 #[derive(Deserialize)]
@@ -168,14 +261,38 @@ async fn api_collection(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<CollectionQuery>,
-) -> Result<Json<Vec<Track>>, (StatusCode, Json<ApiError>)> {
-    state.check_auth(&headers)?;
-    state
-        .backend
-        .collection_tracks(&q.id, &q.kind)
+) -> Response {
+    if let Err(err) = state.check_auth(&headers) {
+        return err.into_response();
+    }
+    let Some(key) = composite_key(&q.kind, &q.id) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiError {
+                error: "Invalid collection parameters".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    if let Some(hit) = state.collection_cache.get(&key).await {
+        return Json(hit).into_response();
+    }
+    if let Err(resp) = state.check_bot_cooldown().await {
+        return resp;
+    }
+    let backend = Arc::clone(&state.backend);
+    let id = q.id;
+    let kind = q.kind;
+    match state
+        .collection_cache
+        .get_or_load(&key, |v| !v.is_empty(), || async move {
+            backend.collection_tracks(&id, &kind).await
+        })
         .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ApiError { error: e })))
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(e) => state.map_upstream_err(e).await,
+    }
 }
 
 #[derive(Deserialize)]
@@ -187,28 +304,74 @@ async fn api_album(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<IdQuery>,
-) -> Result<Json<AlbumDetail>, (StatusCode, Json<ApiError>)> {
-    state.check_auth(&headers)?;
-    state
-        .backend
-        .album_detail(&q.id)
+) -> Response {
+    if let Err(err) = state.check_auth(&headers) {
+        return err.into_response();
+    }
+    let Some(key) = normalize_key(&q.id) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiError {
+                error: "Invalid album id".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    if let Some(hit) = state.album_cache.get(&key).await {
+        return Json(hit).into_response();
+    }
+    if let Err(resp) = state.check_bot_cooldown().await {
+        return resp;
+    }
+    let backend = Arc::clone(&state.backend);
+    let id = q.id;
+    match state
+        .album_cache
+        .get_or_load(&key, |a| !a.tracks.is_empty(), || async move {
+            backend.album_detail(&id).await
+        })
         .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ApiError { error: e })))
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(e) => state.map_upstream_err(e).await,
+    }
 }
 
 async fn api_artist(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<IdQuery>,
-) -> Result<Json<ArtistDetail>, (StatusCode, Json<ApiError>)> {
-    state.check_auth(&headers)?;
-    state
-        .backend
-        .artist_detail(&q.id)
+) -> Response {
+    if let Err(err) = state.check_auth(&headers) {
+        return err.into_response();
+    }
+    let Some(key) = normalize_key(&q.id) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiError {
+                error: "Invalid artist id".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    if let Some(hit) = state.artist_cache.get(&key).await {
+        return Json(hit).into_response();
+    }
+    if let Err(resp) = state.check_bot_cooldown().await {
+        return resp;
+    }
+    let backend = Arc::clone(&state.backend);
+    let id = q.id;
+    match state
+        .artist_cache
+        .get_or_load(&key, |a| !a.name.trim().is_empty(), || async move {
+            backend.artist_detail(&id).await
+        })
         .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ApiError { error: e })))
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(e) => state.map_upstream_err(e).await,
+    }
 }
 
 #[derive(Deserialize)]
@@ -220,28 +383,62 @@ async fn api_search_albums(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<TextSearchQuery>,
-) -> Result<Json<Vec<AlbumSummary>>, (StatusCode, Json<ApiError>)> {
-    state.check_auth(&headers)?;
-    state
-        .backend
-        .search_albums(&q.q)
+) -> Response {
+    if let Err(err) = state.check_auth(&headers) {
+        return err.into_response();
+    }
+    let Some(key) = normalize_key(&q.q) else {
+        return Json(Vec::<AlbumSummary>::new()).into_response();
+    };
+    if let Some(hit) = state.search_albums_cache.get(&key).await {
+        return Json(hit).into_response();
+    }
+    if let Err(resp) = state.check_bot_cooldown().await {
+        return resp;
+    }
+    let backend = Arc::clone(&state.backend);
+    let raw_q = q.q;
+    match state
+        .search_albums_cache
+        .get_or_load(&key, |v| !v.is_empty(), || async move {
+            backend.search_albums(&raw_q).await
+        })
         .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ApiError { error: e })))
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(e) => state.map_upstream_err(e).await,
+    }
 }
 
 async fn api_search_artists(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<TextSearchQuery>,
-) -> Result<Json<Vec<ArtistSummary>>, (StatusCode, Json<ApiError>)> {
-    state.check_auth(&headers)?;
-    state
-        .backend
-        .search_artists(&q.q)
+) -> Response {
+    if let Err(err) = state.check_auth(&headers) {
+        return err.into_response();
+    }
+    let Some(key) = normalize_key(&q.q) else {
+        return Json(Vec::<ArtistSummary>::new()).into_response();
+    };
+    if let Some(hit) = state.search_artists_cache.get(&key).await {
+        return Json(hit).into_response();
+    }
+    if let Err(resp) = state.check_bot_cooldown().await {
+        return resp;
+    }
+    let backend = Arc::clone(&state.backend);
+    let raw_q = q.q;
+    match state
+        .search_artists_cache
+        .get_or_load(&key, |v| !v.is_empty(), || async move {
+            backend.search_artists(&raw_q).await
+        })
         .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ApiError { error: e })))
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(e) => state.map_upstream_err(e).await,
+    }
 }
 
 #[derive(Deserialize)]
@@ -259,14 +456,32 @@ async fn api_search(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<SearchQuery>,
-) -> Result<Json<Vec<Track>>, (StatusCode, Json<ApiError>)> {
-    state.check_auth(&headers)?;
-    state
-        .backend
-        .search(&q.q, &q.kind)
+) -> Response {
+    if let Err(err) = state.check_auth(&headers) {
+        return err.into_response();
+    }
+    let Some(key) = composite_key(&q.kind, &q.q) else {
+        return Json(Vec::<Track>::new()).into_response();
+    };
+    if let Some(hit) = state.search_tracks_cache.get(&key).await {
+        return Json(hit).into_response();
+    }
+    if let Err(resp) = state.check_bot_cooldown().await {
+        return resp;
+    }
+    let backend = Arc::clone(&state.backend);
+    let raw_q = q.q;
+    let kind = q.kind;
+    match state
+        .search_tracks_cache
+        .get_or_load(&key, |v| !v.is_empty(), || async move {
+            backend.search(&raw_q, &kind).await
+        })
         .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ApiError { error: e })))
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(e) => state.map_upstream_err(e).await,
+    }
 }
 
 #[derive(Deserialize)]
@@ -278,29 +493,34 @@ async fn api_streams(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<VideoIdQuery>,
-) -> Result<Json<StreamsResponse>, (StatusCode, Json<ApiError>)> {
-    state.check_auth(&headers)?;
-    state
-        .backend
-        .streams(&q.video_id)
-        .await
-        .map(relativize_streams)
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ApiError { error: e })))
+) -> Response {
+    if let Err(err) = state.check_auth(&headers) {
+        return err.into_response();
+    }
+    if let Err(resp) = state.check_bot_cooldown().await {
+        return resp;
+    }
+    match state.backend.streams(&q.video_id).await {
+        Ok(s) => Json(relativize_streams(s)).into_response(),
+        Err(e) => state.map_upstream_err(e).await,
+    }
 }
 
 async fn api_radio(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<VideoIdQuery>,
-) -> Result<Json<Vec<Track>>, (StatusCode, Json<ApiError>)> {
-    state.check_auth(&headers)?;
-    state
-        .backend
-        .radio(&q.video_id)
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ApiError { error: e })))
+) -> Response {
+    if let Err(err) = state.check_auth(&headers) {
+        return err.into_response();
+    }
+    if let Err(resp) = state.check_bot_cooldown().await {
+        return resp;
+    }
+    match state.backend.radio(&q.video_id).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => state.map_upstream_err(e).await,
+    }
 }
 
 #[derive(Deserialize)]
@@ -337,6 +557,28 @@ async fn api_cover(
             }),
         ));
     }
+
+    let _permit = tokio::time::timeout(
+        Duration::from_secs(2),
+        Arc::clone(&state.cover_sem).acquire_owned(),
+    )
+    .await
+    .map_err(|_| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ApiError {
+                error: "Cover proxy busy".to_string(),
+            }),
+        )
+    })?
+    .map_err(|_| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ApiError {
+                error: "Cover proxy unavailable".to_string(),
+            }),
+        )
+    })?;
 
     let mut resp = state
         .cover_client
@@ -493,9 +735,31 @@ mod tests {
     fn health_response_serializes() {
         let h = HealthResponse {
             status: "ok".to_string(),
-            version: "0.2.7".to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
         };
         let json = serde_json::to_string(&h).unwrap();
         assert!(json.contains("\"status\":\"ok\""));
+    }
+
+    #[test]
+    fn cooldown_response_sets_503_and_retry_after() {
+        let resp = cooldown_response(45);
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            resp.headers()
+                .get(header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok()),
+            Some("45")
+        );
+    }
+
+    #[test]
+    fn home_section_allowlist_works() {
+        assert!(is_allowed_home_section("indonesia"));
+        assert!(is_allowed_home_section("international"));
+        assert!(is_allowed_home_section("releases"));
+        assert!(is_allowed_home_section("community"));
+        assert!(!is_allowed_home_section("../etc/passwd"));
+        assert!(!is_allowed_home_section("unknown"));
     }
 }

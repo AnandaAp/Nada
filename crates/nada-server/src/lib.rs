@@ -12,6 +12,7 @@ pub use nada_core::{
 };
 
 pub mod bg_engine;
+pub mod cache;
 pub mod http;
 pub mod proxy;
 pub mod streams;

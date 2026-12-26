@@ -7540,121 +7540,102 @@ impl NadaApp {
 
                             ui.add_space(12.0);
                             context_menu_divider(ui);
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    let btn_label = if is_edit {
-                                        "Simpan Perubahan"
-                                    } else {
-                                        "Buat Playlist"
-                                    };
-                                    let btn_w = if is_edit { 148.0 } else { 128.0 };
-                                    if glisse_icon_text_button(
-                                        ui,
-                                        "pl_create_save_btn",
-                                        IconKind::AddPlaylist,
-                                        btn_label,
-                                        Vec2::new(btn_w, 34.0),
-                                        GlisseVariant::Filled(ACCENT_BRASS),
-                                    )
-                                    .clicked()
-                                    {
-                                        if let Some(eid) = edit_id.clone() {
-                                            let cp = self.new_pl_cover_path.clone();
-                                            match self.library.update_playlist(
-                                                &eid,
-                                                &self.new_pl_name,
-                                                &self.new_pl_desc,
-                                                cp,
-                                            ) {
-                                                Ok(()) => {
-                                                    let _ = save_library(
-                                                        &self.library_path,
-                                                        &self.library,
-                                                    );
-                                                    self.new_pl_cover_path = None;
-                                                    self.playlist_modal = PlaylistModal::None;
-                                                    self.show_toast("Perubahan playlist disimpan");
-                                                }
-                                                Err(err) => {
-                                                    self.show_toast(err);
-                                                }
-                                            }
-                                        } else {
-                                            match self.library.create_playlist(
-                                                &self.new_pl_name,
-                                                &self.new_pl_desc,
-                                            ) {
-                                                Ok(new_id) => {
-                                                    if let Some(cp) = self.new_pl_cover_path.take() {
-                                                        if let Some(pl) = self
-                                                            .library
-                                                            .playlists
-                                                            .iter_mut()
-                                                            .find(|p| p.id == new_id)
-                                                        {
-                                                            pl.cover_path = Some(cp);
-                                                        }
-                                                    }
-                                                    let seeds =
-                                                        std::mem::take(&mut self.new_pl_seed_tracks);
-                                                    let cov = seeds
-                                                        .iter()
-                                                        .find_map(|t| t.cover.clone());
-                                                    let count = seeds.len();
-                                                    for s in seeds {
-                                                        let _ = self
-                                                            .library
-                                                            .add_track_to_playlist(&new_id, s);
-                                                    }
-                                                    let _ = save_library(
-                                                        &self.library_path,
-                                                        &self.library,
-                                                    );
-                                                    let created_name =
-                                                        self.new_pl_name.trim().to_string();
-                                                    self.playlist_modal = PlaylistModal::Status {
-                                                        ok: true,
-                                                        title: "Playlist Berhasil Dibuat".to_string(),
-                                                        body: format!(
-                                                            "Playlist \"{created_name}\" sudah ditambahkan ke Pustaka Anda dan siap diputar."
-                                                        ),
-                                                        playlist_id: Some(new_id),
-                                                        playlist_name: Some(created_name),
-                                                        track_count: count,
-                                                        cover_url: cov,
-                                                    };
-                                                }
-                                                Err(err) => {
-                                                    self.playlist_modal = PlaylistModal::Status {
-                                                        ok: false,
-                                                        title: "Gagal Membuat Playlist".to_string(),
-                                                        body: err,
-                                                        playlist_id: None,
-                                                        playlist_name: None,
-                                                        track_count: 0,
-                                                        cover_url: None,
-                                                    };
-                                                }
-                                            }
+                            ui.add_space(8.0);
+                            let btn_label = if is_edit {
+                                "Simpan Perubahan"
+                            } else {
+                                "Buat Playlist"
+                            };
+                            if glisse_icon_text_button(
+                                ui,
+                                "pl_create_save_btn",
+                                IconKind::AddPlaylist,
+                                btn_label,
+                                Vec2::new(ui.available_width(), 38.0),
+                                GlisseVariant::Filled(ACCENT_BRASS),
+                            )
+                            .clicked()
+                            {
+                                if let Some(eid) = edit_id.clone() {
+                                    let cp = self.new_pl_cover_path.clone();
+                                    match self.library.update_playlist(
+                                        &eid,
+                                        &self.new_pl_name,
+                                        &self.new_pl_desc,
+                                        cp,
+                                    ) {
+                                        Ok(()) => {
+                                            let _ = save_library(
+                                                &self.library_path,
+                                                &self.library,
+                                            );
+                                            self.new_pl_cover_path = None;
+                                            self.playlist_modal = PlaylistModal::None;
+                                            self.show_toast("Perubahan playlist disimpan");
+                                        }
+                                        Err(err) => {
+                                            self.show_toast(err);
                                         }
                                     }
-                                    ui.add_space(8.0);
-                                    if glisse_button(
-                                        ui,
-                                        "pl_create_cancel_btn",
-                                        "Batal",
-                                        Vec2::new(76.0, 34.0),
-                                        GlisseVariant::Glass,
-                                    )
-                                    .clicked()
-                                    {
-                                        self.new_pl_seed_tracks.clear();
-                                        self.new_pl_cover_path = None;
-                                        self.playlist_modal = PlaylistModal::None;
+                                } else {
+                                    match self.library.create_playlist(
+                                        &self.new_pl_name,
+                                        &self.new_pl_desc,
+                                    ) {
+                                        Ok(new_id) => {
+                                            if let Some(cp) = self.new_pl_cover_path.take() {
+                                                if let Some(pl) = self
+                                                    .library
+                                                    .playlists
+                                                    .iter_mut()
+                                                    .find(|p| p.id == new_id)
+                                                {
+                                                    pl.cover_path = Some(cp);
+                                                }
+                                            }
+                                            let seeds =
+                                                std::mem::take(&mut self.new_pl_seed_tracks);
+                                            let cov = seeds
+                                                .iter()
+                                                .find_map(|t| t.cover.clone());
+                                            let count = seeds.len();
+                                            for s in seeds {
+                                                let _ = self
+                                                    .library
+                                                    .add_track_to_playlist(&new_id, s);
+                                            }
+                                            let _ = save_library(
+                                                &self.library_path,
+                                                &self.library,
+                                            );
+                                            let created_name =
+                                                self.new_pl_name.trim().to_string();
+                                            self.playlist_modal = PlaylistModal::Status {
+                                                ok: true,
+                                                title: "Playlist Berhasil Dibuat".to_string(),
+                                                body: format!(
+                                                    "Playlist \"{created_name}\" sudah ditambahkan ke Pustaka Anda dan siap diputar."
+                                                ),
+                                                playlist_id: Some(new_id),
+                                                playlist_name: Some(created_name),
+                                                track_count: count,
+                                                cover_url: cov,
+                                            };
+                                        }
+                                        Err(err) => {
+                                            self.playlist_modal = PlaylistModal::Status {
+                                                ok: false,
+                                                title: "Gagal Membuat Playlist".to_string(),
+                                                body: err,
+                                                playlist_id: None,
+                                                playlist_name: None,
+                                                track_count: 0,
+                                                cover_url: None,
+                                            };
+                                        }
                                     }
-                                });
-                            });
+                                }
+                            }
                         }
                         PlaylistModal::AddTrack { track } => {
                             let cov_url = track.cover.clone();

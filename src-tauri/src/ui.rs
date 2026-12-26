@@ -1706,6 +1706,10 @@ pub struct NadaApp {
     library: LocalLibrary,
     library_path: PathBuf,
     playlist_modal: PlaylistModal,
+    pl_modal_open_at: Option<Instant>,
+    pl_modal_swap_at: Instant,
+    pl_modal_last_key: u8,
+    pl_modal_anim_w: f32,
     new_pl_name: String,
     new_pl_desc: String,
     new_pl_cover_path: Option<String>,
@@ -2060,6 +2064,10 @@ impl NadaApp {
             library,
             library_path,
             playlist_modal: PlaylistModal::None,
+            pl_modal_open_at: None,
+            pl_modal_swap_at: Instant::now(),
+            pl_modal_last_key: 0,
+            pl_modal_anim_w: 0.0,
             new_pl_name: String::new(),
             new_pl_desc: String::new(),
             new_pl_cover_path: None,
@@ -7102,9 +7110,33 @@ impl NadaApp {
     }
 
     fn render_playlist_modal(&mut self, ctx: &egui::Context) -> bool {
-        if matches!(self.playlist_modal, PlaylistModal::None) {
-            return false;
+        let modal_key: u8 = match self.playlist_modal {
+            PlaylistModal::None => {
+                self.pl_modal_last_key = 0;
+                self.pl_modal_open_at = None;
+                self.pl_modal_anim_w = 0.0;
+                return false;
+            }
+            PlaylistModal::Create => 1,
+            PlaylistModal::Edit { .. } => 2,
+            PlaylistModal::AddTrack { .. } => 3,
+            PlaylistModal::Status { .. } => 4,
+        };
+        let now = Instant::now();
+        if modal_key != self.pl_modal_last_key {
+            if self.pl_modal_last_key == 0 {
+                self.pl_modal_open_at = Some(now);
+            }
+            self.pl_modal_swap_at = now;
+            self.pl_modal_last_key = modal_key;
         }
+        let open_elapsed = self.pl_modal_open_at.map(|t| t.elapsed().as_secs_f32()).unwrap_or(1.0);
+        let scrim_t = (open_elapsed / 0.18).clamp(0.0, 1.0);
+        let scrim_ease = 1.0 - (1.0 - scrim_t).powi(3);
+        let swap_t = (self.pl_modal_swap_at.elapsed().as_secs_f32() / 0.26).clamp(0.0, 1.0);
+        let swap_ease = 1.0 - (1.0 - swap_t).powi(5);
+        let y_off = (1.0 - swap_ease) * 14.0;
+
         let screen = ctx.content_rect();
         egui::Area::new(Id::unique("nada_pl_modal_scrim"))
             .order(Order::Foreground)
@@ -7114,7 +7146,7 @@ impl NadaApp {
                 ui.painter().rect_filled(
                     screen,
                     CornerRadius::ZERO,
-                    Color32::from_rgba_unmultiplied(6, 7, 11, 175),
+                    Color32::from_rgba_unmultiplied(6, 7, 11, (175.0 * scrim_ease) as u8),
                 );
                 if resp.clicked() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                     self.playlist_modal = PlaylistModal::None;
@@ -7122,17 +7154,36 @@ impl NadaApp {
                 }
             });
 
-        let modal_w = match self.playlist_modal {
+        let target_modal_w = match self.playlist_modal {
             PlaylistModal::Create | PlaylistModal::Edit { .. } => {
                 (screen.width() - 32.0).clamp(320.0, 540.0)
             }
             PlaylistModal::AddTrack { .. } => (screen.width() - 32.0).clamp(310.0, 400.0),
             _ => (screen.width() - 32.0).clamp(290.0, 420.0),
         };
+        let modal_w = if self.pl_modal_anim_w <= 1.0 {
+            self.pl_modal_anim_w = target_modal_w;
+            target_modal_w
+        } else {
+            let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
+            let diff = target_modal_w - self.pl_modal_anim_w;
+            if diff.abs() > 0.5 {
+                let alpha = 1.0 - (-18.0 * dt).exp();
+                self.pl_modal_anim_w += diff * alpha;
+                ctx.request_repaint();
+                self.pl_modal_anim_w
+            } else {
+                self.pl_modal_anim_w = target_modal_w;
+                target_modal_w
+            }
+        };
+        if scrim_t < 1.0 || swap_t < 1.0 {
+            ctx.request_repaint();
+        }
         let state = self.playlist_modal.clone();
         egui::Area::new(Id::unique("nada_pl_modal_card"))
             .order(Order::Tooltip)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::new(0.0, y_off))
             .constrain_to(screen)
             .show(ctx, |ui| {
                 ui.set_width(modal_w);
@@ -7141,7 +7192,9 @@ impl NadaApp {
                     .fill(Color32::TRANSPARENT)
                     .corner_radius(CornerRadius::same(20))
                     .inner_margin(Margin::same(18))
-                    .show(ui, |ui| match state {
+                    .show(ui, |ui| {
+                        ui.multiply_opacity(swap_ease);
+                        match state {
                         PlaylistModal::None => {}
                         PlaylistModal::Create | PlaylistModal::Edit { .. } => {
                             let edit_id = match &state {
@@ -8360,9 +8413,12 @@ impl NadaApp {
                                 });
                             });
                         }
+                    }
                     });
-                ui.painter()
-                    .set(bg_idx, paint_floating_glass(inner.response.rect, 18, 244));
+                ui.painter().set(
+                    bg_idx,
+                    paint_floating_glass(inner.response.rect, 20, (244.0 * scrim_ease) as u8),
+                );
             });
         true
     }

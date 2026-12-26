@@ -13,8 +13,9 @@ use nada_core::{
     ArtistSummary, HealthResponse, HomeSection, StreamsResponse, Track,
 };
 use serde::Deserialize;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
+use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::cache::{composite_key, is_bot_or_rate_limit_error, normalize_key, BotCooldown, TtlCache};
 use crate::Backend;
@@ -161,19 +162,86 @@ impl AppState {
     }
 }
 
-pub fn build_router(state: AppState, web_dir: Option<PathBuf>) -> Router {
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods([Method::GET, Method::HEAD, Method::OPTIONS])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::RANGE])
-        .expose_headers([
-            header::CONTENT_LENGTH,
-            header::CONTENT_RANGE,
-            header::ACCEPT_RANGES,
-            header::CONTENT_TYPE,
-            header::RETRY_AFTER,
-        ]);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CorsMode {
+    /// Default: omit `Access-Control-Allow-Origin` (same-origin only).
+    SameOrigin,
+    /// Explicit opt-in wildcard (`NADA_CORS_ORIGIN=*`).
+    Any,
+    /// Explicit allowlist of exact origin header values.
+    AllowList(Vec<HeaderValue>),
+}
 
+#[derive(Clone, Debug)]
+pub struct RouterOptions {
+    pub cors: CorsMode,
+    /// Emit `Strict-Transport-Security: max-age=31536000` (should only be set when TLS is active).
+    pub hsts_enabled: bool,
+}
+
+impl Default for RouterOptions {
+    fn default() -> Self {
+        Self {
+            cors: CorsMode::SameOrigin,
+            hsts_enabled: false,
+        }
+    }
+}
+
+/// Parses `NADA_CORS_ORIGIN` (comma-separated origins or `*`; empty -> same-origin).
+pub fn parse_cors_origins(raw: Option<&str>) -> Result<CorsMode, String> {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(CorsMode::SameOrigin);
+    };
+    if s == "*" {
+        return Ok(CorsMode::Any);
+    }
+    let mut origins = Vec::new();
+    for part in s.split(',') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        let parsed = reqwest::Url::parse(p)
+            .map_err(|_| format!("Invalid NADA_CORS_ORIGIN URL: {p}"))?;
+        if !matches!(parsed.scheme(), "http" | "https")
+            || parsed.host_str().is_none()
+            || !matches!(parsed.path(), "" | "/")
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+            || p.ends_with('/')
+        {
+            return Err(format!(
+                "Invalid NADA_CORS_ORIGIN origin (use scheme://host[:port] with no path/trailing slash): {p}"
+            ));
+        }
+        let hv = HeaderValue::from_str(p)
+            .map_err(|_| format!("Invalid NADA_CORS_ORIGIN header value: {p}"))?;
+        origins.push(hv);
+    }
+    if origins.is_empty() {
+        Ok(CorsMode::SameOrigin)
+    } else {
+        Ok(CorsMode::AllowList(origins))
+    }
+}
+
+/// Parses opt-in `NADA_HSTS` flag (`1`/`true`/`yes` -> true; unset/empty/`0`/`false`/`no` -> false).
+pub fn parse_hsts_flag(raw: Option<&str>) -> bool {
+    raw.map(str::trim).is_some_and(|v| {
+        matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes")
+    })
+}
+
+pub fn build_router(state: AppState, web_dir: Option<PathBuf>) -> Router {
+    build_router_with_options(state, web_dir, RouterOptions::default())
+}
+
+pub fn build_router_with_options(
+    state: AppState,
+    web_dir: Option<PathBuf>,
+    opts: RouterOptions,
+) -> Router {
     let mut router = Router::new()
         .route("/health", get(health))
         .route("/api/home", get(api_home))
@@ -187,8 +255,39 @@ pub fn build_router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/api/radio", get(api_radio))
         .route("/api/cover", get(api_cover))
         .route("/s/{token}", get(stream_proxy_forward))
-        .with_state(state)
-        .layer(cors);
+        .with_state(state);
+
+    match opts.cors {
+        CorsMode::SameOrigin => {}
+        CorsMode::Any => {
+            let cors = CorsLayer::new()
+                .allow_origin(Any)
+                .allow_methods([Method::GET, Method::HEAD, Method::OPTIONS])
+                .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::RANGE])
+                .expose_headers([
+                    header::CONTENT_LENGTH,
+                    header::CONTENT_RANGE,
+                    header::ACCEPT_RANGES,
+                    header::CONTENT_TYPE,
+                    header::RETRY_AFTER,
+                ]);
+            router = router.layer(cors);
+        }
+        CorsMode::AllowList(list) => {
+            let cors = CorsLayer::new()
+                .allow_origin(AllowOrigin::list(list))
+                .allow_methods([Method::GET, Method::HEAD, Method::OPTIONS])
+                .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::RANGE])
+                .expose_headers([
+                    header::CONTENT_LENGTH,
+                    header::CONTENT_RANGE,
+                    header::ACCEPT_RANGES,
+                    header::CONTENT_TYPE,
+                    header::RETRY_AFTER,
+                ]);
+            router = router.layer(cors);
+        }
+    }
 
     if let Some(dir) = web_dir {
         if dir.is_dir() {
@@ -196,6 +295,14 @@ pub fn build_router(state: AppState, web_dir: Option<PathBuf>) -> Router {
             let service = ServeDir::new(dir).fallback(ServeFile::new(index));
             router = router.fallback_service(service);
         }
+    }
+
+    // Apply HSTS AFTER fallback_service so index.html and static assets receive the header too.
+    if opts.hsts_enabled {
+        router = router.layer(SetResponseHeaderLayer::overriding(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000"),
+        ));
     }
 
     router
@@ -761,5 +868,25 @@ mod tests {
         assert!(is_allowed_home_section("community"));
         assert!(!is_allowed_home_section("../etc/passwd"));
         assert!(!is_allowed_home_section("unknown"));
+    }
+
+    #[test]
+    fn parse_cors_and_hsts_options() {
+        assert_eq!(parse_cors_origins(None).unwrap(), CorsMode::SameOrigin);
+        assert_eq!(parse_cors_origins(Some("  ")).unwrap(), CorsMode::SameOrigin);
+        assert_eq!(parse_cors_origins(Some("*")).unwrap(), CorsMode::Any);
+        match parse_cors_origins(Some("https://a.example, http://localhost:8080")).unwrap() {
+            CorsMode::AllowList(v) => assert_eq!(v.len(), 2),
+            other => panic!("unexpected cors mode: {other:?}"),
+        }
+        assert!(parse_cors_origins(Some("not-a-url")).is_err());
+
+        assert!(!parse_hsts_flag(None));
+        assert!(!parse_hsts_flag(Some("")));
+        assert!(!parse_hsts_flag(Some("0")));
+        assert!(!parse_hsts_flag(Some("false")));
+        assert!(parse_hsts_flag(Some("1")));
+        assert!(parse_hsts_flag(Some("true")));
+        assert!(parse_hsts_flag(Some("YES")));
     }
 }

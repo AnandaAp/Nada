@@ -2566,6 +2566,7 @@ impl NadaApp {
     }
 
     fn set_queue(&mut self, tracks: Vec<Track>, start_idx: usize) {
+        self.pinned_queue_ids.clear();
         self.original_queue = tracks.clone();
         if self.shuffle && tracks.len() > 1 {
             let mut next_q = Vec::with_capacity(tracks.len());
@@ -7078,15 +7079,28 @@ impl NadaApp {
             self.library.remove_track_from_playlist(pl_id, i);
             let _ = save_library(&self.library_path, &self.library);
         } else if let Some(i) = play_idx {
-            // Req 7: Smarter UX when clicking a track from a playlist already active in Queue
+            // Req 7: Toggle if already playing; jump if Queue already contains the full playlist; otherwise sync Queue to pl.tracks
             if let Some(clicked_track) = pl.tracks.get(i) {
-                if cur_track_id.as_deref() == Some(clicked_track.id.as_str()) {
+                let queue_has_all_pl_tracks = !pl.tracks.is_empty()
+                    && self.queue.len() == pl.tracks.len()
+                    && pl
+                        .tracks
+                        .iter()
+                        .all(|pt| self.queue.iter().any(|qt| qt.id == pt.id));
+                if cur_track_id.as_deref() == Some(clicked_track.id.as_str())
+                    && queue_has_all_pl_tracks
+                {
                     let snap = self.media.snapshot();
                     self.toggle_play(&snap, ctx);
-                } else if let Some(qi) = self.queue.iter().position(|q| q.id == clicked_track.id) {
-                    self.queue_index = Some(qi);
-                    self.save_prefs();
-                    self.start_current_track(0.0, true, ctx.clone());
+                } else if queue_has_all_pl_tracks {
+                    if let Some(qi) = self.queue.iter().position(|q| q.id == clicked_track.id) {
+                        self.queue_index = Some(qi);
+                        self.save_prefs();
+                        self.start_current_track(0.0, true, ctx.clone());
+                    } else {
+                        self.set_queue(pl.tracks, i);
+                        self.start_current_track(0.0, true, ctx.clone());
+                    }
                 } else {
                     self.set_queue(pl.tracks, i);
                     self.start_current_track(0.0, true, ctx.clone());

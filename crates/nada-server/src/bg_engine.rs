@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -979,10 +980,8 @@ impl QuickJsHost {
                             }
                             let deadline = Instant::now() + timeout;
                             loop {
-                                match rt.execute_pending_job() {
-                                    Ok(true) => continue,
-                                    Ok(false) => {}
-                                    Err(_) => {}
+                                if ctx.with(|c| c.execute_pending_job()) {
+                                    continue;
                                 }
                                 let now = Instant::now();
                                 if now >= deadline {
@@ -1026,7 +1025,7 @@ impl QuickJsHost {
                                     .map_err(|e| format!("QuickJS sync eval error: {e}"))?;
                                 parse_sync_json_result(&s)
                             });
-                            while let Ok(true) = rt.execute_pending_job() {}
+                            ctx.with(|c| while c.execute_pending_job() {});
                             js_deadline_ms.store(0, Ordering::Release);
                             let _ = reply.send(res);
                         }

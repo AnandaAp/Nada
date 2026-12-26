@@ -1801,6 +1801,7 @@ fn App() -> impl IntoView {
                                                 let active = qs.queue_index == Some(idx);
                                                 let cover = api::cover_proxy_url(t.cover.as_deref());
                                                 let dur_str = t.duration.map(|d| format_duration(d as f64)).unwrap_or_default();
+                                                let ctx_t = t.clone();
                                                 view! {
                                                     <div
                                                         draggable="true"
@@ -1845,13 +1846,10 @@ fn App() -> impl IntoView {
                                                         <button
                                                             class="queue-row-main"
                                                             on:click=move |_| play_index(idx)
-                                                            on:contextmenu={
-                                                                let ctx_t = t.clone();
-                                                                move |ev: ev::MouseEvent| {
-                                                                    ev.prevent_default();
-                                                                    let is_c = queue_state.get_untracked().queue_index == Some(idx);
-                                                                    set_context_menu.set(Some((ev.client_x() as f64, ev.client_y() as f64, ctx_t.clone(), is_c)));
-                                                                }
+                                                            on:contextmenu=move |ev: ev::MouseEvent| {
+                                                                ev.prevent_default();
+                                                                let is_c = queue_state.get_untracked().queue_index == Some(idx);
+                                                                set_context_menu.set(Some((ev.client_x() as f64, ev.client_y() as f64, ctx_t.clone(), is_c)));
                                                             }
                                                         >
                                                             <img class="queue-thumb" src=cover loading="lazy" alt=t.name.clone() />

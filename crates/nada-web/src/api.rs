@@ -1,6 +1,6 @@
 use gloo_net::http::Request;
 use nada_core::{
-    AlbumDetail, AlbumSummary, ApiError, ArtistDetail, ArtistSummary, HomeSection,
+    AlbumDetail, AlbumSummary, ArtistDetail, ArtistSummary, HomeSection,
     StreamsResponse, Track,
 };
 

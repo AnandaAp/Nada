@@ -8,7 +8,7 @@ description = "Unified backend engine & HTTP/stream server for Nada (Desktop & W
 [dependencies]
 nada-core = { path = "../nada-core" }
 axum = "0.8"
-axum-server = { version = "0.7", features = ["tls-rustls-ring"] }
+axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tower-http = { version = "0.6", features = ["cors", "fs", "set-header"] }
 rquickjs = "0.9"

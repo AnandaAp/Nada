@@ -784,6 +784,9 @@ fn glisse_tab_button(
 
 /// Applies Stitch floating obsidian glass styling to a right-click context menu.
 fn style_glass_context_menu(ui: &mut Ui) {
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(Id::unique("nada_ctx_open"), true);
+    });
     ui.set_min_width(244.0);
     ui.set_max_width(276.0);
     ui.spacing_mut().item_spacing = Vec2::new(6.0, 2.0);
@@ -14123,6 +14126,25 @@ impl eframe::App for NadaApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+
+        // Global click-shield & Esc handler while any right-click context menu or Lainnya popover is open
+        let ctx_menu_was_open = ctx.data(|d| d.get_temp::<bool>(Id::unique("nada_ctx_open")).unwrap_or(false));
+        ctx.data_mut(|d| d.insert_temp(Id::unique("nada_ctx_open"), false));
+        if ctx_menu_was_open || self.swipe_menu_key.is_some() {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.swipe_menu_key = None;
+            }
+            let shield_rect = ctx.content_rect();
+            egui::Area::new(Id::unique("nada_ctx_click_shield"))
+                .order(Order::Middle)
+                .fixed_pos(shield_rect.min)
+                .show(&ctx, |ui| {
+                    let (_, resp) = ui.allocate_exact_size(shield_rect.size(), Sense::click());
+                    if resp.clicked() {
+                        self.swipe_menu_key = None;
+                    }
+                });
+        }
 
         // Intercept close button -> ask user or follow saved close preference
         if ctx.input(|i| i.viewport().close_requested())

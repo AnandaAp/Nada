@@ -1072,6 +1072,24 @@ fn App() -> impl IntoView {
                             }
                         }
                     }
+                    on:loadedmetadata=move |_| {
+                        if let Some(a) = audio_ref.get() {
+                            let d = a.duration();
+                            if d.is_finite() && d > 0.0 {
+                                set_duration.set(d);
+                            }
+                        }
+                    }
+                    on:canplay=move |_| {
+                        if !video_stalled.get_untracked() {
+                            set_buffering.set(false);
+                        }
+                    }
+                    on:error=move |_| {
+                        set_buffering.set(false);
+                        set_is_playing.set(false);
+                        set_error_msg.set(Some("Gagal memuat audio dari server — coba putar ulang atau ganti lagu.".to_string()));
+                    }
                     on:ended=move |_| on_next(false)
                 />
             </Show>
@@ -1079,6 +1097,10 @@ fn App() -> impl IntoView {
             {move || match view.get() {
                 ActiveView::Home => view! {
                     <div>
+                        <div class="home-hero">
+                            <div class="home-hero-eyebrow">{move || if language.get() == Language::En { "EXPLORE" } else { "JELAJAH" }}</div>
+                            <h1 class="home-hero-title">{move || if language.get() == Language::En { "What do you want to hear?" } else { "Mau dengerin apa?" }}</h1>
+                        </div>
                         <For
                             each=move || shelves.get()
                             key=|s| (s.key, s.loading, s.items.len())
@@ -1092,7 +1114,7 @@ fn App() -> impl IntoView {
                                         {if shelf.loading && shelf.items.is_empty() {
                                             view! {
                                                 <div class="card-grid">
-                                                    {(0..4).map(|_| view! {
+                                                    {(0..8).map(|_| view! {
                                                         <div class="skeleton-card">
                                                             <div class="skeleton-box"/>
                                                             <div class="skeleton-line"/>
@@ -2039,7 +2061,7 @@ fn App() -> impl IntoView {
                             </div>
                             <div class="settings-group">
                                 <div class="settings-group-label">"TENTANG"</div>
-                                <div class="settings-row-title">"Nada Web-UI v0.4.0-rc03"</div>
+                                <div class="settings-row-title">"Nada Web-UI v0.4.0-rc04"</div>
                                 <div class="settings-row-sub">"100% Rust WASM (Leptos) · iLaras v2.0 + Glisse Liquid Glass"</div>
                             </div>
                         </div>
@@ -2874,6 +2896,17 @@ fn App() -> impl IntoView {
                                     }
                                 }
                             }
+                            on:error=move |_| {
+                                if let Some(MediaSourcePlan::SplitDash { audio_url, .. }) = media_plan.get_untracked() {
+                                    set_video_stalled.set(false);
+                                    set_media_plan.set(Some(MediaSourcePlan::AudioOnly { audio_url }));
+                                    show_toast("Video gagal dimuat, beralih ke mode Audio");
+                                } else {
+                                    set_buffering.set(false);
+                                    set_is_playing.set(false);
+                                    set_error_msg.set(Some("Gagal memuat video dari server.".to_string()));
+                                }
+                            }
                             on:ended=move |_| {
                                 if matches!(media_plan.get_untracked(), Some(MediaSourcePlan::MuxedVideo { .. })) {
                                     on_next(false);
@@ -2888,28 +2921,23 @@ fn App() -> impl IntoView {
                     <div class="dock-now">
                         {move || {
                             if let Some(t) = queue_state.get().current_track().cloned() {
-                                if buffering.get() {
-                                    view! {
-                                        <div class="dock-now-loaded" aria-busy="true">
-                                            <div class="dock-skeleton-thumb"></div>
-                                            <div class="dock-skeleton-meta">
-                                                <div class="skeleton-line dock-skeleton-title"></div>
-                                                <div class="skeleton-line dock-skeleton-artist"></div>
+                                let cover = api::cover_proxy_url(t.cover.as_deref());
+                                view! {
+                                    <div class=move || if buffering.get() { "dock-now-loaded is-buffering" } else { "dock-now-loaded" }>
+                                        <img class="track-thumb" src=cover alt=t.name.clone() />
+                                        <div class="track-meta">
+                                            <div class="card-name">{t.name}</div>
+                                            <div class="card-artist">
+                                                {move || if buffering.get() {
+                                                    if language.get() == Language::En { "Loading…" } else { "Memuat…" }
+                                                } else {
+                                                    ""
+                                                }}
+                                                {move || if buffering.get() { String::new() } else { t.artist.clone() }}
                                             </div>
                                         </div>
-                                    }.into_any()
-                                } else {
-                                    let cover = api::cover_proxy_url(t.cover.as_deref());
-                                    view! {
-                                        <div class="dock-now-loaded">
-                                            <img class="track-thumb" src=cover alt=t.name.clone() />
-                                            <div class="track-meta">
-                                                <div class="card-name">{t.name}</div>
-                                                <div class="card-artist">{t.artist}</div>
-                                            </div>
-                                        </div>
-                                    }.into_any()
-                                }
+                                    </div>
+                                }.into_any()
                             } else {
                                 view! {
                                     <div class="track-meta">

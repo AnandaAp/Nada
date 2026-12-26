@@ -2192,3 +2192,164 @@ html, body {
 .ctx-item:hover {
   background: rgba(255, 255, 255, 0.08);
 }
+
+/* ============================================================================
+ * RC04 — 1:1 Desktop Visual Polish (8-Col Shelves, Hero Header, Amber Sliders)
+ * ============================================================================ */
+
+.home-hero {
+  margin: 4px 0 18px;
+}
+
+.home-hero-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--accent-gold);
+  margin-bottom: 2px;
+}
+
+.home-hero-title {
+  margin: 0;
+  font-size: 1.65rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-main);
+}
+
+.sb-item.is-active svg {
+  color: var(--accent-gold);
+}
+
+.dock-now-loaded.is-buffering {
+  opacity: 0.72;
+  transition: opacity 0.2s ease;
+}
+
+/* Sleek amber range sliders matching Desktop egui scrubber & volume */
+.seek-row input[type="range"],
+.volume-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  outline: none;
+  cursor: pointer;
+}
+
+.seek-row input[type="range"]::-webkit-slider-thumb,
+.volume-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--accent-gold);
+  border: 2px solid rgba(17, 17, 16, 0.9);
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.55);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.seek-row input[type="range"]::-webkit-slider-thumb:hover,
+.volume-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+}
+
+.seek-row input[type="range"]::-moz-range-thumb,
+.volume-slider::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--accent-gold);
+  border: 2px solid rgba(17, 17, 16, 0.9);
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.55);
+  cursor: pointer;
+}
+
+.seek-row input[type="range"]::-moz-range-progress,
+.volume-slider::-moz-range-progress {
+  background: var(--accent-gold);
+  height: 4px;
+  border-radius: 999px;
+}
+
+@media (min-width: 860px) {
+  .app-shell {
+    padding: 12px 16px 96px 8px !important;
+  }
+
+  .nada-sidebar {
+    bottom: 88px;
+  }
+
+  .player-dock {
+    padding: 8px 16px;
+    border-radius: 16px;
+    background: rgba(18, 18, 24, 0.84);
+  }
+
+  .btn-play {
+    width: 36px;
+    height: 36px;
+  }
+
+  .btn-icon {
+    width: 32px;
+    height: 32px;
+  }
+
+  .shelf {
+    margin-bottom: 20px;
+  }
+
+  .shelf-header {
+    margin-bottom: 10px;
+  }
+
+  .card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 10px;
+  }
+
+  .card {
+    padding: 8px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+  }
+
+  .card:hover {
+    background: rgba(255, 255, 255, 0.065);
+    border-color: rgba(255, 255, 255, 0.12);
+    transform: translateY(-2px);
+  }
+
+  .card-cover {
+    border-radius: 9px;
+    margin-bottom: 7px;
+  }
+
+  .card-name {
+    font-size: 12.5px;
+    line-height: 1.25;
+  }
+
+  .card-artist {
+    font-size: 11px;
+  }
+}
+
+@media (min-width: 1080px) {
+  .card-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1320px) {
+  .card-grid {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}

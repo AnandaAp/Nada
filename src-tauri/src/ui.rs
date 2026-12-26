@@ -7262,10 +7262,11 @@ impl NadaApp {
                                     }
                                 });
                             });
+                            ui.add_space(6.0);
                             context_menu_divider(ui);
-                            ui.add_space(8.0);
+                            ui.add_space(10.0);
 
-                            // ── Aligned Cover Upload Tile (104×104) + Name/Description Form ──
+                            // ── Dynamic Cover Upload Tile (matches Name/Description form height) + Form ──
                             let custom_tex_id = self
                                 .new_pl_cover_path
                                 .clone()
@@ -7302,7 +7303,7 @@ impl NadaApp {
                                     paint_icon(
                                         ui,
                                         ui.painter(),
-                                        cov_r.center() - Vec2::new(0.0, 8.0),
+                                        cov_r.center() - Vec2::new(0.0, 13.0),
                                         24.0,
                                         IconKind::Library,
                                         ACCENT_GOLD,
@@ -7328,11 +7329,11 @@ impl NadaApp {
                                     band.center(),
                                     egui::Align2::CENTER_CENTER,
                                     if custom_tex_id.is_some() {
-                                        "Ganti Sampul"
+                                        if cov_sz < 100.0 { "Ganti" } else { "Ganti Sampul" }
                                     } else {
-                                        "Unggah Sampul"
+                                        if cov_sz < 100.0 { "Unggah" } else { "Unggah Sampul" }
                                     },
-                                    FontId::proportional(10.5),
+                                    FontId::proportional(if cov_sz < 100.0 { 9.5 } else { 10.0 }),
                                     if cov_resp.hovered() {
                                         ACCENT_GOLD
                                     } else {
@@ -7389,7 +7390,7 @@ impl NadaApp {
                                     ui.add_space(4.0);
                                     ui.label(
                                         RichText::new("Deskripsi (opsional)")
-                                            .size(11.0)
+                                            .size(11.5)
                                             .color(TEXT_MUTED),
                                     );
                                     Frame::new()
@@ -7434,7 +7435,7 @@ impl NadaApp {
                                 }
                             }
                             if !quick_pool.is_empty() {
-                                ui.add_space(12.0);
+                                ui.add_space(16.0);
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         RichText::new("Tambahkan Lagu Cepat")
@@ -7455,7 +7456,7 @@ impl NadaApp {
                                         });
                                     }
                                 });
-                                ui.add_space(4.0);
+                                ui.add_space(6.0);
                                 Frame::new()
                                     .fill(SURFACE_PANEL)
                                     .stroke(Stroke::new(
@@ -7465,6 +7466,7 @@ impl NadaApp {
                                     .corner_radius(CornerRadius::same(12))
                                     .inner_margin(Margin::same(6))
                                     .show(ui, |ui| {
+                                        ui.spacing_mut().item_spacing.y = 0.0;
                                         for (qi, qt) in quick_pool.iter().enumerate() {
                                             let selected = self
                                                 .new_pl_seed_tracks
@@ -7478,33 +7480,46 @@ impl NadaApp {
                                                 .as_ref()
                                                 .and_then(|u| self.covers.get(u))
                                                 .map(|tx| tx.id());
-                                            let (rr, _) = ui.allocate_exact_size(
-                                                Vec2::new(ui.available_width(), 44.0),
-                                                Sense::hover(),
+                                            let (rr, rresp) = ui.allocate_exact_size(
+                                                Vec2::new(ui.available_width(), 48.0),
+                                                Sense::click(),
                                             );
-                                            let p = ui.painter();
-                                            let c_rect = Rect::from_min_size(
-                                                Pos2::new(rr.left() + 6.0, rr.top() + 4.0),
-                                                Vec2::splat(36.0),
-                                            );
-                                            if let Some(tid) = q_cov {
-                                                paint_rounded_image(p, c_rect, tid, 7);
-                                            } else {
-                                                p.rect_filled(
-                                                    c_rect,
-                                                    CornerRadius::same(7),
-                                                    SURFACE_CARD,
+                                            if rresp.hovered() {
+                                                ctx.set_cursor_icon(CursorIcon::PointingHand);
+                                            }
+                                            {
+                                                let p = ui.painter();
+                                                if rresp.hovered() {
+                                                    p.rect_filled(
+                                                        rr,
+                                                        CornerRadius::same(8),
+                                                        Color32::from_rgba_unmultiplied(255, 255, 255, 10),
+                                                    );
+                                                }
+                                                let c_rect = Rect::from_min_size(
+                                                    Pos2::new(rr.left() + 6.0, rr.center().y - 18.0),
+                                                    Vec2::splat(36.0),
                                                 );
+                                                if let Some(tid) = q_cov {
+                                                    paint_rounded_image(p, c_rect, tid, 7);
+                                                } else {
+                                                    p.rect_filled(
+                                                        c_rect,
+                                                        CornerRadius::same(7),
+                                                        SURFACE_CARD,
+                                                    );
+                                                }
                                             }
                                             let tx_rect = Rect::from_min_max(
-                                                Pos2::new(c_rect.right() + 10.0, rr.top() + 5.0),
-                                                Pos2::new(rr.right() - 42.0, rr.bottom() - 5.0),
+                                                Pos2::new(rr.left() + 52.0, rr.center().y - 16.0),
+                                                Pos2::new(rr.right() - 42.0, rr.center().y + 16.0),
                                             );
                                             let mut tui = ui.new_child(
                                                 egui::UiBuilder::new()
                                                     .max_rect(tx_rect)
                                                     .layout(Layout::top_down(Align::Min)),
                                             );
+                                            tui.spacing_mut().item_spacing.y = 1.0;
                                             tui.add(
                                                 egui::Label::new(
                                                     RichText::new(&qt.name)
@@ -7522,38 +7537,64 @@ impl NadaApp {
                                                 )
                                                 .truncate(),
                                             );
-                                            let btn_r = Rect::from_center_size(
-                                                Pos2::new(rr.right() - 18.0, rr.center().y),
-                                                Vec2::splat(26.0),
-                                            );
-                                            let mut bui = ui
-                                                .new_child(egui::UiBuilder::new().max_rect(btn_r));
-                                            let (br, bresp) = bui.allocate_exact_size(
-                                                Vec2::splat(26.0),
-                                                Sense::click(),
-                                            );
-                                            if bresp.hovered() {
-                                                ctx.set_cursor_icon(CursorIcon::PointingHand);
-                                            }
-                                            bui.painter().circle_filled(
-                                                br.center(),
-                                                12.5,
+                                            // Crisp centered geometric vector circle toggle (exact 6px right inset)
+                                            let c = Pos2::new(rr.right() - 18.0, rr.center().y);
+                                            let p = ui.painter();
+                                            p.circle_filled(
+                                                c,
+                                                12.0,
                                                 if selected {
                                                     ACCENT_BRASS
-                                                } else if bresp.hovered() {
+                                                } else if rresp.hovered() {
                                                     Color32::from_rgba_unmultiplied(255, 255, 255, 24)
                                                 } else {
                                                     SURFACE_CARD
                                                 },
                                             );
-                                            bui.painter().text(
-                                                br.center(),
-                                                egui::Align2::CENTER_CENTER,
-                                                if selected { "✓" } else { "+" },
-                                                FontId::proportional(13.0),
-                                                if selected { BG_STUDIO } else { TEXT_MUTED },
-                                            );
-                                            if bresp.clicked() {
+                                            if !selected {
+                                                p.circle_stroke(
+                                                    c,
+                                                    12.0,
+                                                    Stroke::new(
+                                                        1.0,
+                                                        Color32::from_rgba_unmultiplied(
+                                                            255, 255, 255,
+                                                            if rresp.hovered() { 42 } else { 22 },
+                                                        ),
+                                                    ),
+                                                );
+                                            }
+                                            if selected {
+                                                // Centered geometric vector checkmark
+                                                let ck_stroke = Stroke::new(2.0, BG_STUDIO);
+                                                p.line_segment(
+                                                    [
+                                                        Pos2::new(c.x - 4.5, c.y + 0.3),
+                                                        Pos2::new(c.x - 1.2, c.y + 3.6),
+                                                    ],
+                                                    ck_stroke,
+                                                );
+                                                p.line_segment(
+                                                    [
+                                                        Pos2::new(c.x - 1.2, c.y + 3.6),
+                                                        Pos2::new(c.x + 4.8, c.y - 3.4),
+                                                    ],
+                                                    ck_stroke,
+                                                );
+                                            } else {
+                                                // Centered geometric vector '+'
+                                                let pl_col = if rresp.hovered() { TEXT_MAIN } else { TEXT_MUTED };
+                                                let pl_stroke = Stroke::new(1.75, pl_col);
+                                                p.line_segment(
+                                                    [Pos2::new(c.x - 4.5, c.y), Pos2::new(c.x + 4.5, c.y)],
+                                                    pl_stroke,
+                                                );
+                                                p.line_segment(
+                                                    [Pos2::new(c.x, c.y - 4.5), Pos2::new(c.x, c.y + 4.5)],
+                                                    pl_stroke,
+                                                );
+                                            }
+                                            if rresp.clicked() {
                                                 if selected {
                                                     self.new_pl_seed_tracks
                                                         .retain(|x| x.id != qt.id);
@@ -7562,15 +7603,24 @@ impl NadaApp {
                                                 }
                                             }
                                             if qi + 1 < quick_pool.len() {
-                                                ui.separator();
+                                                p.line_segment(
+                                                    [
+                                                        Pos2::new(rr.left() + 52.0, rr.bottom()),
+                                                        Pos2::new(rr.right() - 6.0, rr.bottom()),
+                                                    ],
+                                                    Stroke::new(
+                                                        1.0,
+                                                        Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                                    ),
+                                                );
                                             }
                                         }
                                     });
                             }
 
-                            ui.add_space(12.0);
+                            ui.add_space(14.0);
                             context_menu_divider(ui);
-                            ui.add_space(8.0);
+                            ui.add_space(10.0);
                             let btn_label = if is_edit {
                                 "Simpan Perubahan"
                             } else {
@@ -7580,7 +7630,7 @@ impl NadaApp {
                                 ui,
                                 "pl_create_save_btn",
                                 btn_label,
-                                Vec2::new(ui.available_width(), 38.0),
+                                Vec2::new(ui.available_width(), 40.0),
                                 GlisseVariant::Filled(ACCENT_BRASS),
                             )
                             .clicked()

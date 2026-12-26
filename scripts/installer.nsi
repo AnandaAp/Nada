@@ -1,11 +1,11 @@
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.4.0"
+  !define VERSION "0.4.1"
 !endif
 
 !ifndef FILE_VERSION
-  !define FILE_VERSION "0.4.0.0"
+  !define FILE_VERSION "0.4.1.0"
 !endif
 
 !ifndef EXE_PATH

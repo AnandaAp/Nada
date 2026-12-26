@@ -85,7 +85,7 @@ jobs:
           export AR_aarch64_linux_android="$TC/llvm-ar"
           export CFLAGS_aarch64_linux_android="--target=aarch64-linux-android${API_LEVEL}"
           export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot --target=aarch64-linux-android${API_LEVEL}"
-          if ! find /usr/lib -name 'libclang.so*' -print -quit | grep -q .; then
+          if ! find /usr/lib -name 'libclang.so' -print -quit | grep -q .; then
             sudo apt-get update && sudo apt-get install -y libclang-dev
           fi
 

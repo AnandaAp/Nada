@@ -2111,7 +2111,7 @@ fn App() -> impl IntoView {
                             </div>
                             <div class="settings-group">
                                 <div class="settings-group-label">{move || if language.get() == Language::En { "ABOUT" } else { "TENTANG" }}</div>
-                                <div class="settings-row-title">"Nada Web-UI v0.4.0"</div>
+                                <div class="settings-row-title">"Nada Web-UI v0.4.1"</div>
                                 <div class="settings-row-sub">"100% Rust WASM (Leptos) · iLaras v2.0 + Glisse Liquid Glass"</div>
                             </div>
                         </div>

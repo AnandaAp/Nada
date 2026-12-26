@@ -1826,7 +1826,7 @@ fn App() -> impl IntoView {
                             </div>
                             <div class="settings-group">
                                 <div class="settings-group-label">"TENTANG"</div>
-                                <div class="settings-row-title">"Nada Web-UI v0.4.0-beta17"</div>
+                                <div class="settings-row-title">"Nada Web-UI v0.4.0-beta18"</div>
                                 <div class="settings-row-sub">"100% Rust WASM (Leptos) · iLaras v2.0 + Glisse Liquid Glass"</div>
                             </div>
                         </div>
@@ -1935,7 +1935,7 @@ fn App() -> impl IntoView {
                                             }
                                         >
                                             {match pl_cov {
-                                                Some(u) => view! { <img class="modal-pl-cover" src=u alt=pl.name.clone() /> }.into_any(),
+                                                Some(u) => view! { <img class="modal-pl-cover" src=u loading="lazy" alt=pl.name.clone() /> }.into_any(),
                                                 None => view! { <div class="modal-pl-cover">{icons::icon_library()}</div> }.into_any(),
                                             }}
                                             <div class="modal-track-meta">

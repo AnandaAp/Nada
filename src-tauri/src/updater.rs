@@ -100,10 +100,18 @@ pub async fn check_for_updates(client: &reqwest::Client) -> Result<UpdateCheckRe
         return Err("Belum ada rilis ditemukan.".to_string());
     };
     let is_newer = is_newer_tag(&current, &rel.tag_name);
+    let safe_url = if rel
+        .html_url
+        .starts_with("https://github.com/AnandaAp/Nada/")
+    {
+        rel.html_url
+    } else {
+        "https://github.com/AnandaAp/Nada/releases".to_string()
+    };
     Ok(UpdateCheckResult {
         current_version: current,
         latest_tag: rel.tag_name,
-        release_url: rel.html_url,
+        release_url: safe_url,
         is_newer,
         is_prerelease: rel.prerelease,
     })

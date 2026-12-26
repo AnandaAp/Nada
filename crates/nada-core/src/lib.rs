@@ -243,7 +243,14 @@ pub fn relativize_streams(mut resp: StreamsResponse) -> StreamsResponse {
 
 /// SSRF allowlist for YouTube / Google album artwork domains.
 pub fn is_allowed_cover_host(host: &str) -> bool {
-    let h = host.to_ascii_lowercase();
+    let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if h.is_empty()
+        || h.contains('@')
+        || h.contains(':')
+        || h.parse::<std::net::IpAddr>().is_ok()
+    {
+        return false;
+    }
     matches!(
         h.as_str(),
         "lh3.googleusercontent.com"

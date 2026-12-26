@@ -253,13 +253,21 @@ fn open_format_reader(
     }
 
     let mss = if let Some(local_path) = url.strip_prefix("local://") {
-        let p = std::path::Path::new(local_path);
+        let base_dir = crate::offline::offline_dir()
+            .canonicalize()
+            .map_err(|e| format!("Direktori luring tidak valid: {e}"))?;
+        let p = std::path::Path::new(local_path)
+            .canonicalize()
+            .map_err(|e| format!("File luring tidak ditemukan: {e}"))?;
+        if !p.starts_with(&base_dir) {
+            return Err("Akses file luring di luar direktori diizinkan ditolak.".to_string());
+        }
         if clean_mime.is_empty() {
             if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
                 hint.with_extension(ext);
             }
         }
-        let file = std::fs::File::open(p)
+        let file = std::fs::File::open(&p)
             .map_err(|e| format!("Gagal membuka file luring: {e}"))?;
         MediaSourceStream::new(Box::new(file), Default::default())
     } else {

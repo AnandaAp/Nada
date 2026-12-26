@@ -56,9 +56,17 @@ impl OfflineIndex {
         self.entries.iter().map(|e| e.size_bytes).sum()
     }
 
+    fn safe_entry_path(dir: &Path, file_name: &str) -> Option<PathBuf> {
+        let mut comps = Path::new(file_name).components();
+        match (comps.next(), comps.next()) {
+            (Some(std::path::Component::Normal(seg)), None) => Some(dir.join(seg)),
+            _ => None,
+        }
+    }
+
     pub fn entry_path(&self, dir: &Path, id: &str) -> Option<PathBuf> {
         let e = self.entries.iter().find(|x| x.id == id)?;
-        Some(dir.join(&e.file_name))
+        Self::safe_entry_path(dir, &e.file_name)
     }
 
     /// Verifies each indexed file exists on disk and refreshes byte sizes.
@@ -67,7 +75,10 @@ impl OfflineIndex {
         let mut ok = 0usize;
         let mut removed = 0usize;
         self.entries.retain_mut(|e| {
-            let p = dir.join(&e.file_name);
+            let Some(p) = Self::safe_entry_path(dir, &e.file_name) else {
+                removed += 1;
+                return false;
+            };
             if let Ok(meta) = std::fs::metadata(&p) {
                 if meta.is_file() && meta.len() > 0 {
                     e.size_bytes = meta.len();
@@ -87,8 +98,9 @@ impl OfflineIndex {
             return false;
         };
         let entry = self.entries.remove(pos);
-        let p = dir.join(&entry.file_name);
-        let _ = std::fs::remove_file(p);
+        if let Some(p) = Self::safe_entry_path(dir, &entry.file_name) {
+            let _ = std::fs::remove_file(p);
+        }
         true
     }
 }

@@ -4407,10 +4407,15 @@ impl NadaApp {
                         hud_want_visible,
                         anim_dur,
                     );
-                    if (hud_t > 0.0 && hud_t < 1.0)
-                        || (hud_want_visible && is_playing && !pointer_in_hud)
-                    {
+                    if hud_t > 0.0 && hud_t < 1.0 {
                         fs_ctx.request_repaint();
+                    } else if hud_want_visible && is_playing && !pointer_in_hud {
+                        let rem = Duration::from_millis(2600).saturating_sub(since_move);
+                        if rem.is_zero() {
+                            fs_ctx.request_repaint();
+                        } else {
+                            fs_ctx.request_repaint_after(rem);
+                        }
                     }
 
                     if hud_t > 0.01 {
@@ -8041,7 +8046,9 @@ impl NadaApp {
                                             let pl_cov_tex = pl
                                                 .cover_path
                                                 .as_ref()
-                                                .and_then(|cp| self.covers.get(cp))
+                                                .and_then(|cp| {
+                                                    self.covers.get(&format!("local_cover:{cp}"))
+                                                })
                                                 .or_else(|| {
                                                     pl_track_cov
                                                         .as_ref()

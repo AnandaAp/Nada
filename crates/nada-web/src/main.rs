@@ -809,7 +809,7 @@ fn App() -> impl IntoView {
                     {move || {
                         let pls = playlists.get();
                         if pls.is_empty() {
-                            view! { <div class="sb-pl-empty">"Belum ada playlist."</div> }.into_any()
+                            view! { <div class="sb-pl-empty">{move || if language.get() == Language::En { "No playlists yet." } else { "Belum ada playlist." }}</div> }.into_any()
                         } else {
                             pls.into_iter().map(|pl| {
                                 let pid = pl.id.clone();
@@ -913,25 +913,25 @@ fn App() -> impl IntoView {
                     class=move || if matches!(view.get(), ActiveView::Home) { "nada-nav-btn is-active" } else { "nada-nav-btn" }
                     on:click=move |_| set_view.set(ActiveView::Home)
                 >
-                    {icons::icon_home()}<span>"Beranda"</span>
+                    {icons::icon_home()}<span>{move || language.get().strings().nav_home}</span>
                 </button>
                 <button
                     class=move || if matches!(view.get(), ActiveView::Search) { "nada-nav-btn is-active" } else { "nada-nav-btn" }
                     on:click=move |_| set_view.set(ActiveView::Search)
                 >
-                    {icons::icon_search()}<span>"Cari"</span>
+                    {icons::icon_search()}<span>{move || language.get().strings().nav_search}</span>
                 </button>
                 <button
                     class=move || if matches!(view.get(), ActiveView::Library | ActiveView::LikedTracks | ActiveView::Playlist { .. }) { "nada-nav-btn is-active" } else { "nada-nav-btn" }
                     on:click=move |_| set_view.set(ActiveView::Library)
                 >
-                    {icons::icon_library()}<span>"Pustaka"</span>
+                    {icons::icon_library()}<span>{move || language.get().strings().nav_library}</span>
                 </button>
                 <button
                     class=move || if matches!(view.get(), ActiveView::Queue) { "nada-nav-btn is-active" } else { "nada-nav-btn" }
                     on:click=move |_| set_view.set(ActiveView::Queue)
                 >
-                    {icons::icon_queue()}<span>"Antrean"</span>
+                    {icons::icon_queue()}<span>{move || language.get().strings().nav_queue}</span>
                 </button>
                 <button
                     class=move || if matches!(view.get(), ActiveView::Lyrics) { "nada-nav-btn is-active" } else { "nada-nav-btn" }
@@ -957,7 +957,7 @@ fn App() -> impl IntoView {
                     class=move || if matches!(view.get(), ActiveView::Settings) { "nada-nav-btn is-active" } else { "nada-nav-btn" }
                     on:click=move |_| set_view.set(ActiveView::Settings)
                 >
-                    {icons::icon_settings()}<span>"Pengaturan"</span>
+                    {icons::icon_settings()}<span>{move || language.get().strings().nav_settings}</span>
                 </button>
             </nav>
 
@@ -1554,10 +1554,10 @@ fn App() -> impl IntoView {
                     view! {
                         <div>
                             <div class="shelf-header">
-                                <h2 class="shelf-title">"Pustaka Lokal"</h2>
+                                <h2 class="shelf-title">{move || if language.get() == Language::En { "Local Library" } else { "Pustaka Lokal" }}</h2>
                             </div>
                             <div class="settings-group">
-                                <div class="settings-group-label">"BUAT PLAYLIST BARU"</div>
+                                <div class="settings-group-label">{move || if language.get() == Language::En { "CREATE NEW PLAYLIST" } else { "BUAT PLAYLIST BARU" }}</div>
                                 <form
                                     style="display:flex;gap:8px;"
                                     on:submit=move |ev: ev::SubmitEvent| {
@@ -1592,7 +1592,7 @@ fn App() -> impl IntoView {
                             <div class="lib-grid">
                                 <button class="lib-card" on:click=move |_| set_view.set(ActiveView::LikedTracks)>
                                     <span style="color:var(--glass-terracotta);">{icons::icon_heart(true)}</span>
-                                    <strong>"Lagu Disukai"</strong>
+                                    <strong>{move || if language.get() == Language::En { "Liked Songs" } else { "Lagu Disukai" }}</strong>
                                     <span class="settings-row-sub">{move || format!("{} lagu", liked_tracks.get().len())}</span>
                                 </button>
                                 {move || playlists.get().into_iter().map(|pl| {
@@ -1615,11 +1615,11 @@ fn App() -> impl IntoView {
                     view! {
                         <div>
                             <div class="shelf-header">
-                                <h2 class="shelf-title">"Lagu Disukai"</h2>
+                                <h2 class="shelf-title">{move || if language.get() == Language::En { "Liked Songs" } else { "Lagu Disukai" }}</h2>
                                 <button class="btn" on:click=move |_| set_view.set(ActiveView::Library)>"Kembali"</button>
                             </div>
                             {if tracks.is_empty() {
-                                view! { <div class="queue-empty">"Belum ada lagu yang disukai."</div> }.into_any()
+                                view! { <div class="queue-empty">{move || if language.get() == Language::En { "No liked songs yet." } else { "Belum ada lagu yang disukai." }}</div> }.into_any()
                             } else {
                                 view! {
                                     <div class="track-list">
@@ -1795,7 +1795,7 @@ fn App() -> impl IntoView {
                         <div>
                             <div class="shelf-header">
                                 <div>
-                                    <h2 class="shelf-title">"Antrean"</h2>
+                                    <h2 class="shelf-title">{move || language.get().strings().queue_title}</h2>
                                     <div class="queue-count">{move || format!("{} lagu · seret untuk mengatur urutan", queue_state.get().queue.len())}</div>
                                 </div>
                                 <div style="display:flex;gap:8px;">
@@ -1815,7 +1815,7 @@ fn App() -> impl IntoView {
                             {move || {
                                 let qs = queue_state.get();
                                 if qs.queue.is_empty() {
-                                    view! { <div class="queue-empty">"Antrean masih kosong."</div> }.into_any()
+                                    view! { <div class="queue-empty">{move || language.get().strings().queue_empty}</div> }.into_any()
                                 } else {
                                     view! {
                                         <div class="queue-page-list">
@@ -2060,7 +2060,7 @@ fn App() -> impl IntoView {
                                 </div>
                             </div>
                             <div class="settings-group">
-                                <div class="settings-group-label">"TENTANG"</div>
+                                <div class="settings-group-label">{move || if language.get() == Language::En { "ABOUT" } else { "TENTANG" }}</div>
                                 <div class="settings-row-title">"Nada Web-UI v0.4.0-rc04"</div>
                                 <div class="settings-row-sub">"100% Rust WASM (Leptos) · iLaras v2.0 + Glisse Liquid Glass"</div>
                             </div>

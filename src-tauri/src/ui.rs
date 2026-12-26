@@ -5252,18 +5252,18 @@ impl NadaApp {
                     .corner_radius(CornerRadius::same(10))
                     .inner_margin(Margin::symmetric(8, 2))
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Tanpa Login").size(10.5).strong().color(STATUS_JADE));
+                        ui.label(RichText::new(if self.language == Language::En { "No Login" } else { "Tanpa Login" }).size(10.5).strong().color(STATUS_JADE));
                     });
             });
             ui.add_space(6.0);
             ui.label(
-                RichText::new("Musik & Video YouTube, Bebas Login.")
+                RichText::new(if self.language == Language::En { "YouTube Music & Video, No Login." } else { "Musik & Video YouTube, Bebas Login." })
                     .strong()
                     .size(20.0)
                     .color(TEXT_MAIN),
             );
             ui.label(
-                RichText::new("Audio jernih & data tersimpan lokal di perangkat.")
+                RichText::new(if self.language == Language::En { "Crisp audio & data stored locally on your device." } else { "Audio jernih & data tersimpan lokal di perangkat." })
                     .size(12.0)
                     .color(TEXT_MUTED),
             );
@@ -5286,7 +5286,7 @@ impl NadaApp {
                 .corner_radius(CornerRadius::same(14))
                 .inner_margin(Margin::same(16))
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Nama Tampilan (Opsional)").size(12.0).strong().color(TEXT_MAIN));
+                    ui.label(RichText::new(if self.language == Language::En { "Display Name (Optional)" } else { "Nama Tampilan (Opsional)" }).size(12.0).strong().color(TEXT_MAIN));
                     ui.add_space(4.0);
                     Frame::new()
                         .fill(SURFACE_CARD)
@@ -5304,7 +5304,7 @@ impl NadaApp {
                         });
 
                     ui.add_space(12.0);
-                    ui.label(RichText::new("Selera Musik Awal").size(12.0).strong().color(TEXT_MAIN));
+                    ui.label(RichText::new(if self.language == Language::En { "Initial Music Taste" } else { "Selera Musik Awal" }).size(12.0).strong().color(TEXT_MAIN));
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
@@ -5329,7 +5329,7 @@ impl NadaApp {
                     });
 
                     ui.add_space(12.0);
-                    ui.label(RichText::new("Kualitas Audio Bawaan").size(12.0).strong().color(TEXT_MAIN));
+                    ui.label(RichText::new(if self.language == Language::En { "Default Audio Quality" } else { "Kualitas Audio Bawaan" }).size(12.0).strong().color(TEXT_MAIN));
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
@@ -5404,7 +5404,7 @@ impl NadaApp {
                         .inner_margin(Margin::same(16))
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new("KENAPA NADA 2.0?")
+                                RichText::new(if self.language == Language::En { "WHY NADA 2.0?" } else { "KENAPA NADA 2.0?" })
                                     .monospace()
                                     .size(10.0)
                                     .color(ACCENT_GOLD),
@@ -5501,7 +5501,7 @@ impl NadaApp {
                                 .corner_radius(CornerRadius::same(10))
                                 .inner_margin(Margin::symmetric(8, 2))
                                 .show(ui, |ui| {
-                                    ui.label(RichText::new("Lokal").size(10.5).strong().color(STATUS_JADE));
+                                    ui.label(RichText::new(if self.language == Language::En { "Local" } else { "Lokal" }).size(10.5).strong().color(STATUS_JADE));
                                 });
                             ui.label(
                                 RichText::new(&self.profile_name)
@@ -5585,7 +5585,7 @@ impl NadaApp {
                                     .corner_radius(CornerRadius::same(10))
                                     .inner_margin(Margin::symmetric(8, 2))
                                     .show(ui, |ui| {
-                                        ui.label(RichText::new("Lokal").size(10.0).strong().color(STATUS_JADE));
+                                        ui.label(RichText::new(if self.language == Language::En { "Local" } else { "Lokal" }).size(10.0).strong().color(STATUS_JADE));
                                     });
                                 ui.add(
                                     egui::Label::new(
@@ -5661,7 +5661,7 @@ impl NadaApp {
         }
 
         ui.add_space(12.0);
-        ui.label(RichText::new("Statistik").strong().size(14.5).color(TEXT_MAIN));
+        ui.label(RichText::new(if self.language == Language::En { "Statistics" } else { "Statistik" }).strong().size(14.5).color(TEXT_MAIN));
         ui.add_space(6.0);
 
         // Stats cards
@@ -5715,7 +5715,7 @@ impl NadaApp {
         });
 
         ui.add_space(14.0);
-        ui.label(RichText::new("Artis Teratas").strong().size(14.5).color(TEXT_MAIN));
+        ui.label(RichText::new(if self.language == Language::En { "Top Artists" } else { "Artis Teratas" }).strong().size(14.5).color(TEXT_MAIN));
         ui.add_space(6.0);
 
         let mut top_artists: Vec<(String, u32)> = self
@@ -5736,7 +5736,7 @@ impl NadaApp {
                 ui.set_width((avail_w - 24.0).max(120.0));
                 if top_artists.is_empty() {
                     ui.label(
-                        RichText::new("Belum ada statistik putar. Putar lagu untuk mulai mencatat artis teratas.")
+                        RichText::new(if self.language == Language::En { "No play stats yet. Play tracks to start tracking top artists." } else { "Belum ada statistik putar. Putar lagu untuk mulai mencatat artis teratas." })
                             .size(12.0)
                             .color(TEXT_DIMMED),
                     );
@@ -5844,12 +5844,12 @@ impl NadaApp {
                                 );
                                 ui.add_space(6.0);
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new("PROFIL").monospace().size(9.5).color(STATUS_JADE));
-                                    ui.label(RichText::new("Edit Nama").strong().size(16.0).color(TEXT_MAIN));
+                                    ui.label(RichText::new(if self.language == Language::En { "PROFILE" } else { "PROFIL" }).monospace().size(9.5).color(STATUS_JADE));
+                                    ui.label(RichText::new(if self.language == Language::En { "Edit Name" } else { "Edit Nama" }).strong().size(16.0).color(TEXT_MAIN));
                                 });
                             });
                             ui.add_space(12.0);
-                            ui.label(RichText::new("Nama").size(12.0).strong().color(TEXT_MAIN));
+                            ui.label(RichText::new(if self.language == Language::En { "Name" } else { "Nama" }).size(12.0).strong().color(TEXT_MAIN));
                             ui.add_space(4.0);
                             Frame::new()
                                 .fill(SURFACE_PANEL)
@@ -5867,13 +5867,13 @@ impl NadaApp {
                                 });
                             ui.add_space(4.0);
                             ui.label(
-                                RichText::new("Inisial avatar mengikuti nama ini.")
+                                RichText::new(if self.language == Language::En { "Avatar initials follow this name." } else { "Inisial avatar mengikuti nama ini." })
                                     .size(11.0)
                                     .color(TEXT_MUTED),
                             );
                             ui.add_space(8.0);
                             ui.label(
-                                RichText::new("Tersimpan di perangkat ini.")
+                                RichText::new(if self.language == Language::En { "Saved on this device." } else { "Tersimpan di perangkat ini." })
                                     .size(11.0)
                                     .color(STATUS_JADE),
                             );
@@ -5915,8 +5915,8 @@ impl NadaApp {
                             });
                         }
                         ProfileModal::Export => {
-                            ui.label(RichText::new("EKSPOR").monospace().size(9.5).color(ACCENT_GOLD));
-                            ui.label(RichText::new("Ekspor Data").strong().size(16.0).color(TEXT_MAIN));
+                            ui.label(RichText::new(if self.language == Language::En { "EXPORT" } else { "EKSPOR" }).monospace().size(9.5).color(ACCENT_GOLD));
+                            ui.label(RichText::new(if self.language == Language::En { "Export Data" } else { "Ekspor Data" }).strong().size(16.0).color(TEXT_MAIN));
                             ui.add_space(10.0);
                             ui.checkbox(&mut self.export_inc_playlists, "Playlist & Antrean");
                             ui.checkbox(
@@ -6021,10 +6021,10 @@ impl NadaApp {
                             });
                         }
                         ProfileModal::Import => {
-                            ui.label(RichText::new("IMPOR").monospace().size(9.5).color(ACCENT_GOLD));
-                            ui.label(RichText::new("Impor Data").strong().size(16.0).color(TEXT_MAIN));
+                            ui.label(RichText::new(if self.language == Language::En { "IMPORT" } else { "IMPOR" }).monospace().size(9.5).color(ACCENT_GOLD));
+                            ui.label(RichText::new(if self.language == Language::En { "Import Data" } else { "Impor Data" }).strong().size(16.0).color(TEXT_MAIN));
                             ui.add_space(10.0);
-                            ui.label(RichText::new("Lokasi file (.json)").size(11.5).color(TEXT_MUTED));
+                            ui.label(RichText::new(if self.language == Language::En { "File path (.json)" } else { "Lokasi file (.json)" }).size(11.5).color(TEXT_MUTED));
                             ui.add_space(4.0);
                             Frame::new()
                                 .fill(SURFACE_PANEL)
@@ -6214,7 +6214,7 @@ impl NadaApp {
                             body,
                             detail,
                         } => {
-                            ui.label(RichText::new("GAGAL").monospace().size(9.5).color(GLASS_TERRACOTTA));
+                            ui.label(RichText::new(if self.language == Language::En { "FAILED" } else { "GAGAL" }).monospace().size(9.5).color(GLASS_TERRACOTTA));
                             ui.label(RichText::new(title).strong().size(16.0).color(TEXT_MAIN));
                             ui.add_space(4.0);
                             ui.label(RichText::new(body).size(12.0).color(TEXT_MUTED));
@@ -6306,8 +6306,8 @@ impl NadaApp {
 
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui.label(RichText::new("PUSTAKA").monospace().size(10.0).color(ACCENT_GOLD));
-                ui.label(RichText::new("Pustaka Lokal").strong().size(19.0).color(TEXT_MAIN));
+                ui.label(RichText::new(if self.language == Language::En { "LIBRARY" } else { "PUSTAKA" }).monospace().size(10.0).color(ACCENT_GOLD));
+                ui.label(RichText::new(if self.language == Language::En { "Local Library" } else { "Pustaka Lokal" }).strong().size(19.0).color(TEXT_MAIN));
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if glisse_icon_text_button(
@@ -6420,7 +6420,7 @@ impl NadaApp {
         }
 
         ui.add_space(18.0);
-        ui.label(RichText::new("Playlist Lokal").strong().size(14.5).color(TEXT_MAIN));
+        ui.label(RichText::new(if self.language == Language::En { "Local Playlists" } else { "Playlist Lokal" }).strong().size(14.5).color(TEXT_MAIN));
         ui.add_space(8.0);
 
         let avail_w = ui.available_width();
@@ -6436,7 +6436,7 @@ impl NadaApp {
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.label(
-                        RichText::new("Belum ada playlist lokal. Klik \"Buat Playlist\" untuk mulai menyusun koleksi.")
+                        RichText::new(if self.language == Language::En { "No local playlists yet. Click \"Create Playlist\" to start organizing your collection." } else { "Belum ada playlist lokal. Klik \"Buat Playlist\" untuk mulai menyusun koleksi." })
                             .size(12.5)
                             .color(TEXT_DIMMED),
                     );
@@ -6509,8 +6509,8 @@ impl NadaApp {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(10.0, 6.0);
             ui.vertical(|ui| {
-                ui.label(RichText::new("PUSTAKA").monospace().size(10.0).color(GLASS_TERRACOTTA));
-                ui.label(RichText::new("Lagu Disukai").strong().size(19.0).color(TEXT_MAIN));
+                ui.label(RichText::new(if self.language == Language::En { "LIBRARY" } else { "PUSTAKA" }).monospace().size(10.0).color(GLASS_TERRACOTTA));
+                ui.label(RichText::new(if self.language == Language::En { "Liked Songs" } else { "Lagu Disukai" }).strong().size(19.0).color(TEXT_MAIN));
                 ui.label(
                     RichText::new(format!("{} lagu tersimpan lokal", tracks.len()))
                         .size(11.5)
@@ -6539,7 +6539,7 @@ impl NadaApp {
 
         if tracks.is_empty() {
             ui.label(
-                RichText::new("Belum ada lagu disukai. Klik ikon hati pada pemutar untuk menyimpan lagu favorit.")
+                RichText::new(if self.language == Language::En { "No liked songs yet. Click the heart icon on the player to save your favorites." } else { "Belum ada lagu disukai. Klik ikon hati pada pemutar untuk menyimpan lagu favorit." })
                     .size(12.5)
                     .color(TEXT_DIMMED),
             );
@@ -6730,7 +6730,7 @@ impl NadaApp {
                             .corner_radius(CornerRadius::same(10))
                             .inner_margin(Margin::symmetric(8, 2))
                             .show(ui, |ui| {
-                                ui.label(RichText::new("Lokal").size(10.5).color(STATUS_JADE));
+                                ui.label(RichText::new(if self.language == Language::En { "Local" } else { "Lokal" }).size(10.5).color(STATUS_JADE));
                             });
                         ui.label(
                             RichText::new(format!("{} lagu tersimpan di perangkat", pl.tracks.len()))
@@ -8528,7 +8528,7 @@ impl NadaApp {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
             ui.vertical(|ui| {
                 ui.label(
-                    RichText::new("LIRIK TERSINKRON")
+                    RichText::new(if self.language == Language::En { "SYNCED LYRICS" } else { "LIRIK TERSINKRON" })
                         .monospace()
                         .size(10.0)
                         .color(ACCENT_GOLD),
@@ -8652,13 +8652,13 @@ impl NadaApp {
                 ui.set_min_width(ui.available_width());
                 if cur_track.is_none() {
                     ui.label(
-                        RichText::new("Putar lagu terlebih dahulu untuk melihat lirik.")
+                        RichText::new(if self.language == Language::En { "Play a track first to view lyrics." } else { "Putar lagu terlebih dahulu untuk melihat lirik." })
                             .size(12.5)
                             .color(TEXT_DIMMED),
                     );
                 } else if self.lyrics_loading {
                     ui.label(
-                        RichText::new("Mengambil lirik dari LRCLIB…")
+                        RichText::new(if self.language == Language::En { "Fetching lyrics from LRCLIB…" } else { "Mengambil lirik dari LRCLIB…" })
                             .size(12.5)
                             .color(TEXT_MUTED),
                     );
@@ -8813,12 +8813,12 @@ impl NadaApp {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.label(
-                            RichText::new("PEMUTARAN AKTIF")
+                            RichText::new(self.language.strings().queue_eyebrow)
                                 .monospace()
                                 .size(10.0)
                                 .color(ACCENT_GOLD),
                         );
-                        ui.label(RichText::new("Antrean").strong().size(20.0).color(TEXT_MAIN));
+                        ui.label(RichText::new(self.language.strings().queue_title).strong().size(20.0).color(TEXT_MAIN));
                     });
                     if wide {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -8908,7 +8908,7 @@ impl NadaApp {
 
                 // Section 1: Sedang Diputar
                 ui.label(
-                    RichText::new("Sedang Diputar")
+                    RichText::new(self.language.strings().queue_now_playing)
                         .strong()
                         .size(13.5)
                         .color(TEXT_MAIN),
@@ -9071,7 +9071,7 @@ impl NadaApp {
                                 .inner_margin(Margin::same(8))
                                 .show(ui, |ui| {
                                     ui.label(
-                                        RichText::new("Tidak ada lagu berikutnya di antrean.")
+                                        RichText::new(if self.language == Language::En { "No upcoming tracks in queue." } else { "Tidak ada lagu berikutnya di antrean." })
                                             .size(12.0)
                                             .color(TEXT_DIMMED),
                                     );
@@ -10661,8 +10661,8 @@ impl NadaApp {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
             ui.vertical(|ui| {
-                ui.label(RichText::new("PENYIMPANAN LOKAL").monospace().size(10.0).color(STATUS_JADE));
-                ui.label(RichText::new("Unduhan Luring").strong().size(19.0).color(TEXT_MAIN));
+                ui.label(RichText::new(if self.language == Language::En { "LOCAL STORAGE" } else { "PENYIMPANAN LOKAL" }).monospace().size(10.0).color(STATUS_JADE));
+                ui.label(RichText::new(if self.language == Language::En { "Offline Downloads" } else { "Unduhan Luring" }).strong().size(19.0).color(TEXT_MAIN));
                 ui.label(
                     RichText::new(format!(
                         "{count} lagu · {} terpakai (Opus / M4A)",
@@ -10713,7 +10713,7 @@ impl NadaApp {
             .inner_margin(Margin::same(12))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Kapasitas").size(11.5).color(TEXT_MUTED));
+                    ui.label(RichText::new(if self.language == Language::En { "Capacity" } else { "Kapasitas" }).size(11.5).color(TEXT_MUTED));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
                             RichText::new(format!("{} / 16 GB", format_bytes(total)))
@@ -10880,8 +10880,8 @@ impl NadaApp {
                     .show(ui, |ui| match state {
                         OfflineModal::None => {}
                         OfflineModal::ConfirmDelete { id, title } => {
-                            ui.label(RichText::new("HAPUS FILE").monospace().size(9.5).color(GLASS_TERRACOTTA));
-                            ui.label(RichText::new("Hapus unduhan luring?").strong().size(16.0).color(TEXT_MAIN));
+                            ui.label(RichText::new(if self.language == Language::En { "DELETE FILE" } else { "HAPUS FILE" }).monospace().size(9.5).color(GLASS_TERRACOTTA));
+                            ui.label(RichText::new(if self.language == Language::En { "Delete offline download?" } else { "Hapus unduhan luring?" }).strong().size(16.0).color(TEXT_MAIN));
                             ui.add_space(4.0);
                             ui.label(
                                 RichText::new(format!("File \"{title}\" akan dihapus dari penyimpanan lokal."))
@@ -10924,8 +10924,8 @@ impl NadaApp {
                             ok_count,
                             removed_count,
                         } => {
-                            ui.label(RichText::new("SINKRONISASI").monospace().size(9.5).color(STATUS_JADE));
-                            ui.label(RichText::new("Pemeriksaan selesai").strong().size(16.0).color(TEXT_MAIN));
+                            ui.label(RichText::new(if self.language == Language::En { "SYNC" } else { "SINKRONISASI" }).monospace().size(9.5).color(STATUS_JADE));
+                            ui.label(RichText::new(if self.language == Language::En { "Check complete" } else { "Pemeriksaan selesai" }).strong().size(16.0).color(TEXT_MAIN));
                             ui.add_space(4.0);
                             ui.label(
                                 RichText::new(format!(
@@ -10987,7 +10987,7 @@ impl NadaApp {
         if !self.recent_searches.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                ui.label(RichText::new("Terakhir:").size(11.5).color(TEXT_DIMMED));
+                ui.label(RichText::new(if self.language == Language::En { "Recent:" } else { "Terakhir:" }).size(11.5).color(TEXT_DIMMED));
                 let recent_snapshot = self.recent_searches.clone();
                 for (idx, term) in recent_snapshot.iter().enumerate() {
                     let chip_w = (term.chars().count() as f32 * 6.8 + 22.0).clamp(56.0, 180.0);
@@ -11005,7 +11005,7 @@ impl NadaApp {
                 }
                 if ui
                     .add(
-                        egui::Label::new(RichText::new("Hapus").size(11.0).color(TEXT_DIMMED))
+                        egui::Label::new(RichText::new(self.language.strings().queue_clear).size(11.0).color(TEXT_DIMMED))
                             .sense(Sense::click()),
                     )
                     .clicked()
@@ -11041,7 +11041,7 @@ impl NadaApp {
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.label(
-                        RichText::new("Ketik judul lagu, artis, atau album di kolom pencarian, atau coba:")
+                        RichText::new(if self.language == Language::En { "Type a song, artist, or album in the search box, or try:" } else { "Ketik judul lagu, artis, atau album di kolom pencarian, atau coba:" })
                             .size(12.5)
                             .color(TEXT_MUTED),
                     );
@@ -11086,7 +11086,7 @@ impl NadaApp {
                     .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
                         ui.label(
-                            RichText::new("HASIL TERATAS")
+                            RichText::new(if self.language == Language::En { "TOP RESULT" } else { "HASIL TERATAS" })
                                 .monospace()
                                 .size(9.5)
                                 .color(ACCENT_GOLD),
@@ -11333,7 +11333,7 @@ impl NadaApp {
                                     .inner_margin(Margin::symmetric(6, 4))
                                     .show(ui, |ui| {
                                         ui.label(
-                                            RichText::new("Belum ada playlist.")
+                                            RichText::new(if self.language == Language::En { "No playlists yet." } else { "Belum ada playlist." })
                                                 .size(11.5)
                                                 .color(TEXT_DIMMED),
                                         );
@@ -11622,7 +11622,7 @@ impl NadaApp {
                         });
                     } else {
                         ui.painter().rect_filled(cov_rect, CornerRadius::same(8), SURFACE_CARD);
-                        ui.label(RichText::new("Belum ada lagu").size(12.5).color(TEXT_DIMMED));
+                        ui.label(RichText::new(if self.language == Language::En { "No track playing" } else { "Belum ada lagu" }).size(12.5).color(TEXT_DIMMED));
                     }
                 });
 
@@ -11883,13 +11883,13 @@ impl NadaApp {
     fn render_home_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         ui.vertical(|ui| {
             ui.label(
-                RichText::new("JELAJAH")
+                RichText::new(if self.language == Language::En { "EXPLORE" } else { "JELAJAH" })
                     .monospace()
                     .size(10.0)
                     .color(ACCENT_GOLD),
             );
             ui.label(
-                RichText::new("Mau dengerin apa?")
+                RichText::new(if self.language == Language::En { "What do you want to hear?" } else { "Mau dengerin apa?" })
                     .strong()
                     .size(19.0)
                     .color(TEXT_MAIN),
@@ -11961,13 +11961,13 @@ impl NadaApp {
                 });
             } else if shelf.error.is_some() {
                 ui.label(
-                    RichText::new("Belum bisa dimuat. Coba Refresh.")
+                    RichText::new(if self.language == Language::En { "Failed to load. Try Refresh." } else { "Belum bisa dimuat. Coba Refresh." })
                         .size(12.0)
                         .color(TEXT_DIMMED),
                 );
             } else if shelf.items.is_empty() {
                 ui.label(
-                    RichText::new("Belum ada rekomendasi tersedia.")
+                    RichText::new(if self.language == Language::En { "No recommendations available." } else { "Belum ada rekomendasi tersedia." })
                         .size(12.0)
                         .color(TEXT_DIMMED),
                 );
@@ -12289,7 +12289,7 @@ impl NadaApp {
             ui.add_space(28.0);
             ui.vertical_centered(|ui| {
                 ui.label(
-                    RichText::new("Belum ada album ditemukan.")
+                    RichText::new(if self.language == Language::En { "No albums found." } else { "Belum ada album ditemukan." })
                         .size(13.0)
                         .color(TEXT_DIMMED),
                 );
@@ -12378,7 +12378,7 @@ impl NadaApp {
             ui.add_space(28.0);
             ui.vertical_centered(|ui| {
                 ui.label(
-                    RichText::new("Belum ada artis ditemukan.")
+                    RichText::new(if self.language == Language::En { "No artists found." } else { "Belum ada artis ditemukan." })
                         .size(13.0)
                         .color(TEXT_DIMMED),
                 );
@@ -12611,7 +12611,7 @@ impl NadaApp {
                             )
                             .wrap(),
                         );
-                        ui.label(RichText::new("Memuat album…").size(12.0).color(TEXT_DIMMED));
+                        ui.label(RichText::new(if self.language == Language::En { "Loading album…" } else { "Memuat album…" }).size(12.0).color(TEXT_DIMMED));
                     });
                 });
             });
@@ -12776,7 +12776,7 @@ impl NadaApp {
                         }
                     } else {
                         ui.label(
-                            RichText::new("Memuat profil artis…")
+                            RichText::new(if self.language == Language::En { "Loading artist profile…" } else { "Memuat profil artis…" })
                                 .size(12.0)
                                 .color(TEXT_DIMMED),
                         );
@@ -12833,7 +12833,7 @@ impl NadaApp {
 
         if !self.results.is_empty() {
             ui.add_space(12.0);
-            ui.label(RichText::new("Lagu Populer").strong().size(14.5).color(TEXT_MAIN));
+            ui.label(RichText::new(if self.language == Language::En { "Popular Songs" } else { "Lagu Populer" }).strong().size(14.5).color(TEXT_MAIN));
             ui.add_space(6.0);
             self.render_tracks_list(ui, ctx, None);
         }
@@ -12842,7 +12842,7 @@ impl NadaApp {
         let mut clicked_album: Option<(String, String, Rect, Option<String>)> = None;
         if !artist.albums.is_empty() {
             ui.add_space(14.0);
-            ui.label(RichText::new("Album & Single").strong().size(14.5).color(TEXT_MAIN));
+            ui.label(RichText::new(if self.language == Language::En { "Albums & Singles" } else { "Album & Single" }).strong().size(14.5).color(TEXT_MAIN));
             ui.add_space(6.0);
             egui::ScrollArea::horizontal()
                 .id_salt(("artist_albums", &artist.id))
@@ -12918,7 +12918,7 @@ impl NadaApp {
         let mut clicked_similar: Option<(String, String, SharedHero)> = None;
         if !artist.similar_artists.is_empty() {
             ui.add_space(14.0);
-            ui.label(RichText::new("Artis Serupa").strong().size(14.5).color(TEXT_MAIN));
+            ui.label(RichText::new(if self.language == Language::En { "Similar Artists" } else { "Artis Serupa" }).strong().size(14.5).color(TEXT_MAIN));
             ui.add_space(6.0);
             egui::ScrollArea::horizontal()
                 .id_salt(("artist_similar", &artist.id))
@@ -13013,7 +13013,7 @@ impl NadaApp {
             ui.add_space(28.0);
             ui.vertical_centered(|ui| {
                 ui.label(
-                    RichText::new("Belum ada lagu di sini.")
+                    RichText::new(if self.language == Language::En { "No songs here yet." } else { "Belum ada lagu di sini." })
                         .size(13.0)
                         .color(TEXT_DIMMED),
                 );
@@ -13357,7 +13357,7 @@ impl NadaApp {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 1.0;
-                                ui.label(RichText::new("Antrean").strong().size(15.0).color(TEXT_MAIN));
+                                ui.label(RichText::new(self.language.strings().queue_title).strong().size(15.0).color(TEXT_MAIN));
                                 ui.label(
                                     RichText::new(format!("{} lagu", self.queue.len()))
                                         .size(11.0)

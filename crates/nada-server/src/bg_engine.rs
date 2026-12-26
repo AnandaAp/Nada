@@ -122,13 +122,18 @@ async fn handle_bridge_request(
         return bridge_cors_response(axum::http::StatusCode::FORBIDDEN, "forbidden");
     }
 
-    if req
+    let content_len = req
         .headers()
         .get(axum::http::header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .is_some_and(|len| len > MAX_CALLBACK_BODY_BYTES)
-    {
+        .and_then(|s| s.trim().parse::<u64>().ok());
+    if content_len.is_some_and(|len| len > MAX_CALLBACK_BODY_BYTES) {
+        // On Windows Winsock, closing with unread request bytes triggers WSAECONNABORTED (10053)
+        // on the sender before it can read the 413 response. Drain small over-limit bodies safely.
+        if content_len.is_some_and(|len| len <= MAX_CALLBACK_BODY_BYTES * 2) {
+            let _ = axum::body::to_bytes(req.into_body(), (MAX_CALLBACK_BODY_BYTES * 2) as usize)
+                .await;
+        }
         return bridge_cors_response(
             axum::http::StatusCode::PAYLOAD_TOO_LARGE,
             "payload too large",

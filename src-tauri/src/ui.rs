@@ -11266,7 +11266,13 @@ impl NadaApp {
             .corner_radius(CornerRadius::same(16))
             .inner_margin(Margin::symmetric(12, 14))
             .show(ui, |ui| {
-                ui.set_min_height((min_h - 28.0).max(120.0));
+                let content_h = (min_h - 28.0).max(120.0);
+                ui.set_min_height(content_h);
+                ui.set_max_height(content_h);
+                let content_bottom = ui.cursor().top() + content_h;
+                // Exact footer height when item_spacing.y = 0.0:
+                // separator(6) + space(6) + Profile(34) + space(2) + Settings(34) = 82px
+                const FOOTER_H: f32 = 84.0;
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
@@ -11332,7 +11338,8 @@ impl NadaApp {
 
                     let mut open_local_pl: Option<String> = None;
                     let local_pls = self.library.playlists.clone();
-                    let scroll_h = (ui.available_height() - 94.0).max(48.0);
+                    let body_bottom = content_bottom - FOOTER_H;
+                    let scroll_h = (body_bottom - ui.cursor().top() - 6.0).max(40.0);
                     egui::ScrollArea::vertical()
                         .id_salt("sb_playlists_scroll")
                         .max_height(scroll_h)
@@ -11371,9 +11378,10 @@ impl NadaApp {
                         self.navigate_to(ActiveView::LocalPlaylist { id });
                     }
 
-                    // Pin Profile & Settings cleanly to bottom of sidebar
-                    let spacer = (ui.available_height() - 86.0).max(6.0);
-                    ui.add_space(spacer);
+                    // Pin Profile & Settings strictly inside the sidebar bounds (zero item_spacing drift)
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let gap = (body_bottom - ui.cursor().top()).max(6.0);
+                    ui.add_space(gap);
                     ui.separator();
                     ui.add_space(6.0);
                     if Self::sidebar_nav_item(ui, "sb_profile_btn", IconKind::Profile, tr.nav_profile, w, self.view == ActiveView::Profile).clicked() {

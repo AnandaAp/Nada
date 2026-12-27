@@ -18,6 +18,7 @@ tray-icon = "0.27"
 single-instance = "0.3"
 dirs = "7"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+rfd = { version = "0.15", default-features = false, features = ["common-controls-v6", "gtk3"] }
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
 symphonia = { version = "0.6", default-features = false, features = ["aac", "isomp4", "mkv", "ogg", "pcm", "vorbis", "wav", "opt-simd"] }
 symphonia-core = "0.6"
@@ -31,12 +32,6 @@ getrandom = "0.3"
 
 [dev-dependencies]
 rustypipe = { git = "https://github.com/AnandaAp/rustypipe", rev = "71712e4eda5d78516fa9a5a7c3ab85daf1dc0bbc", default-features = false, features = ["rustls-tls-webpki-roots"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
-
-[target.'cfg(not(target_os = "linux"))'.dependencies]
-rfd = { version = "0.15", default-features = false, features = ["common-controls-v6"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"

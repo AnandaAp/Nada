@@ -2,6 +2,12 @@
 
 on:
   workflow_call:
+    inputs:
+      skip_macos_check:
+        description: 'Skip redundant macOS dry-run check when release builds it directly'
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
   push:
     branches:
@@ -152,7 +158,8 @@ jobs:
 
   check-macos-arm64-desktop:
     name: Check & Verify (macOS ARM64 Desktop)
-    runs-on: macos-latest
+    if: ${{ !inputs.skip_macos_check }}
+    runs-on: macos-15
 
     steps:
       - name: Checkout repository

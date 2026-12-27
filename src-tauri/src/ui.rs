@@ -11297,14 +11297,6 @@ impl NadaApp {
                         self.queue_open = false;
                         self.navigate_to(ActiveView::Queue);
                     }
-                    ui.add_space(2.0);
-                    if Self::sidebar_nav_item(ui, "sb_profile_btn", IconKind::Profile, tr.nav_profile, w, self.view == ActiveView::Profile).clicked() {
-                        self.navigate_to(ActiveView::Profile);
-                    }
-                    ui.add_space(2.0);
-                    if Self::sidebar_nav_item(ui, "sb_settings_btn", IconKind::Settings, tr.nav_settings, w, self.view == ActiveView::Settings).clicked() {
-                        self.navigate_to(ActiveView::Settings);
-                    }
 
                     ui.add_space(14.0);
                     ui.separator();
@@ -11340,7 +11332,7 @@ impl NadaApp {
 
                     let mut open_local_pl: Option<String> = None;
                     let local_pls = self.library.playlists.clone();
-                    let scroll_h = (ui.available_height() - 44.0).max(48.0);
+                    let scroll_h = (ui.available_height() - 94.0).max(48.0);
                     egui::ScrollArea::vertical()
                         .id_salt("sb_playlists_scroll")
                         .max_height(scroll_h)
@@ -11379,23 +11371,17 @@ impl NadaApp {
                         self.navigate_to(ActiveView::LocalPlaylist { id });
                     }
 
-                    // Push Mini-Player toggle cleanly to bottom of sidebar
-                    let spacer = (ui.available_height() - 34.0).max(6.0);
+                    // Pin Profile & Settings cleanly to bottom of sidebar
+                    let spacer = (ui.available_height() - 86.0).max(6.0);
                     ui.add_space(spacer);
-                    if glisse_icon_text_button(
-                        ui,
-                        "sb_mini_footer_btn",
-                        IconKind::Collapse,
-                        "Mini-Player",
-                        Vec2::new(w, 32.0),
-                        GlisseVariant::Glass,
-                    )
-                    .on_hover_text("Kembali ke Mini-Player (430×640)")
-                    .clicked()
-                    {
-                        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
-                        ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
-                        ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(430.0, 640.0)));
+                    ui.separator();
+                    ui.add_space(6.0);
+                    if Self::sidebar_nav_item(ui, "sb_profile_btn", IconKind::Profile, tr.nav_profile, w, self.view == ActiveView::Profile).clicked() {
+                        self.navigate_to(ActiveView::Profile);
+                    }
+                    ui.add_space(2.0);
+                    if Self::sidebar_nav_item(ui, "sb_settings_btn", IconKind::Settings, tr.nav_settings, w, self.view == ActiveView::Settings).clicked() {
+                        self.navigate_to(ActiveView::Settings);
                     }
                 });
             });

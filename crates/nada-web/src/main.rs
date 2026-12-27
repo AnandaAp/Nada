@@ -808,21 +808,6 @@ fn App() -> impl IntoView {
                     >
                         {icons::icon_lyrics()}<span>{move || if language.get() == Language::En { "Lyrics" } else { "Lirik" }}</span>
                     </button>
-                    <button
-                        class=move || if matches!(view.get(), ActiveView::Profile) { "sb-item is-active" } else { "sb-item" }
-                        on:click=move |_| {
-                            set_profile_name_draft.set(profile_name.get_untracked());
-                            set_view.set(ActiveView::Profile);
-                        }
-                    >
-                        {icons::icon_user()}<span>{move || if language.get() == Language::En { "Profile" } else { "Profil" }}</span>
-                    </button>
-                    <button
-                        class=move || if matches!(view.get(), ActiveView::Settings) { "sb-item is-active" } else { "sb-item" }
-                        on:click=move |_| set_view.set(ActiveView::Settings)
-                    >
-                        {icons::icon_settings()}<span>{move || language.get().strings().nav_settings}</span>
-                    </button>
                 </div>
                 <div class="sb-divider"></div>
                 <div class="sb-pl-head">
@@ -861,6 +846,24 @@ fn App() -> impl IntoView {
                             }).collect_view().into_any()
                         }
                     }}
+                </div>
+                <div class="sb-divider"></div>
+                <div class="sb-footer">
+                    <button
+                        class=move || if matches!(view.get(), ActiveView::Profile) { "sb-item is-active" } else { "sb-item" }
+                        on:click=move |_| {
+                            set_profile_name_draft.set(profile_name.get_untracked());
+                            set_view.set(ActiveView::Profile);
+                        }
+                    >
+                        {icons::icon_user()}<span>{move || if language.get() == Language::En { "Profile" } else { "Profil" }}</span>
+                    </button>
+                    <button
+                        class=move || if matches!(view.get(), ActiveView::Settings) { "sb-item is-active" } else { "sb-item" }
+                        on:click=move |_| set_view.set(ActiveView::Settings)
+                    >
+                        {icons::icon_settings()}<span>{move || language.get().strings().nav_settings}</span>
+                    </button>
                 </div>
             </aside>
 

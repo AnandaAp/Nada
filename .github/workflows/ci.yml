@@ -111,3 +111,66 @@ jobs:
           name: nada-web-dist
           path: crates/nada-web/dist
           retention-days: 7
+
+  check-linux-desktop:
+    name: Check & Verify (Linux Desktop)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            libxdo-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libgl1-mesa-dev \
+            pkg-config
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Setup Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: '.'
+          shared-key: 'nada-linux-desktop'
+          cache-on-failure: false
+
+      - name: Check Linux Desktop release build (dry-run)
+        env:
+          NADA_JNN_KEY: ${{ secrets.NADA_JNN_KEY }}
+        run: cargo check --release -p nada
+
+  check-macos-arm64-desktop:
+    name: Check & Verify (macOS ARM64 Desktop)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Rust toolchain (aarch64-apple-darwin)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Setup Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: '.'
+          shared-key: 'nada-macos-arm64-desktop'
+          cache-on-failure: false
+
+      - name: Check macOS ARM64 Desktop release build (dry-run)
+        env:
+          NADA_JNN_KEY: ${{ secrets.NADA_JNN_KEY }}
+        run: cargo check --release -p nada --target aarch64-apple-darwin

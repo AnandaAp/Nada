@@ -118,9 +118,193 @@ jobs:
           path: android-out/*.tar.gz
           retention-days: 3
 
+  build-linux-desktop:
+    name: Build Linux Desktop (x86_64-unknown-linux-gnu)
+    needs: ci
+    if: success()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            libxdo-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libgl1-mesa-dev \
+            pkg-config
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Setup Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: '.'
+          shared-key: 'nada-linux-desktop'
+          cache-on-failure: false
+
+      - name: Resolve Version & Build Nada Desktop (Linux)
+        env:
+          NADA_JNN_KEY: ${{ secrets.NADA_JNN_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_NAME}" == v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d '"' -f2)"
+          fi
+          echo "RELEASE_VERSION=${VERSION}" >> "$GITHUB_ENV"
+          cargo build --release -p nada
+
+      - name: Package Linux Desktop tar.gz
+        run: |
+          set -euo pipefail
+          VERSION="$RELEASE_VERSION"
+          PKG="linux-pkg"
+          mkdir -p "$PKG" linux-out
+          cp target/release/nada "$PKG/nada"
+          chmod +x "$PKG/nada"
+          cp src-tauri/icons/icon.png "$PKG/icon.png"
+          for doc in LICENSE PRIVACY.txt README.md; do
+            [ -f "$doc" ] && cp "$doc" "$PKG/$doc" || true
+          done
+
+          cat > "$PKG/nada.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=Nada
+          Comment=Lightweight ad-free YouTube Music & Video desktop player
+          Exec=nada
+          Icon=nada
+          Terminal=false
+          Type=Application
+          Categories=AudioVideo;Audio;Player;
+          EOF
+
+          cat > "$PKG/install.sh" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+          BIN_DIR="$HOME/.local/bin"
+          APP_DIR="$HOME/.local/share/applications"
+          ICON_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
+          mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
+          install -m 755 "$SCRIPT_DIR/nada" "$BIN_DIR/nada"
+          install -m 644 "$SCRIPT_DIR/icon.png" "$ICON_DIR/nada.png"
+          install -m 644 "$SCRIPT_DIR/nada.desktop" "$APP_DIR/nada.desktop"
+          sed -i "s|^Exec=nada$|Exec=$BIN_DIR/nada|" "$APP_DIR/nada.desktop"
+          echo "Installed Nada to $BIN_DIR/nada"
+          EOF
+          chmod +x "$PKG/install.sh"
+          tar -czf "linux-out/Nada-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" -C "$PKG" .
+
+      - name: Upload Linux Desktop release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nada-linux-desktop
+          path: linux-out/*.tar.gz
+          retention-days: 3
+
+  build-macos-arm64-desktop:
+    name: Build macOS ARM64 Desktop (aarch64-apple-darwin)
+    needs: ci
+    if: success()
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Rust toolchain (aarch64-apple-darwin)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Setup Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: '.'
+          shared-key: 'nada-macos-arm64-desktop'
+          cache-on-failure: false
+
+      - name: Resolve Version & Build Nada Desktop (macOS ARM64)
+        env:
+          NADA_JNN_KEY: ${{ secrets.NADA_JNN_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_NAME}" == v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d '"' -f2)"
+          fi
+          echo "RELEASE_VERSION=${VERSION}" >> "$GITHUB_ENV"
+          cargo build --release -p nada --target aarch64-apple-darwin
+
+      - name: Package macOS ARM64 .app & .dmg
+        run: |
+          set -euo pipefail
+          VERSION="$RELEASE_VERSION"
+          PLIST_VERSION="$(echo "$VERSION" | sed 's/-.*//')"
+          STAGING="macos-dmg"
+          APP="$STAGING/Nada.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" macos-out
+          cp target/aarch64-apple-darwin/release/nada "$APP/Contents/MacOS/nada"
+          chmod +x "$APP/Contents/MacOS/nada"
+          cp src-tauri/icons/icon.icns "$APP/Contents/Resources/icon.icns"
+
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>Nada</string>
+            <key>CFBundleDisplayName</key>
+            <string>Nada</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.anand.nada</string>
+            <key>CFBundleVersion</key>
+            <string>${PLIST_VERSION}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VERSION}</string>
+            <key>CFBundleExecutable</key>
+            <string>nada</string>
+            <key>CFBundleIconFile</key>
+            <string>icon.icns</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>11.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+          codesign --force --deep --sign - "$APP"
+          ln -s /Applications "$STAGING/Applications"
+          hdiutil create -volname "Nada" -srcfolder "$STAGING" -ov -format UDZO \
+            "macos-out/Nada-v${VERSION}-aarch64-apple-darwin.dmg"
+
+      - name: Upload macOS ARM64 Desktop release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nada-macos-arm64-desktop
+          path: macos-out/*.dmg
+          retention-days: 3
+
   release:
     name: Build & Release Package
-    needs: [ci, build-android-termux]
+    needs: [ci, build-android-termux, build-linux-desktop, build-macos-arm64-desktop]
     if: success()
     permissions:
       contents: write
@@ -267,6 +451,18 @@ jobs:
           name: nada-android-termux
           path: release-extra
 
+      - name: Download Linux Desktop release artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: nada-linux-desktop
+          path: release-extra
+
+      - name: Download macOS ARM64 Desktop release artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: nada-macos-arm64-desktop
+          path: release-extra
+
       - name: Package Signed Assets & Generate Checksums
         shell: pwsh
         run: |
@@ -308,6 +504,18 @@ jobs:
           if ($androidTar) {
             $hashAndroid = (Get-FileHash -Path $androidTar.FullName -Algorithm SHA256).Hash.ToLower()
             $checksumList += "$hashAndroid  $($androidTar.Name)"
+          }
+
+          $linuxTar = Get-ChildItem -Path "release-extra/*x86_64-unknown-linux-gnu.tar.gz" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($linuxTar) {
+            $hashLinux = (Get-FileHash -Path $linuxTar.FullName -Algorithm SHA256).Hash.ToLower()
+            $checksumList += "$hashLinux  $($linuxTar.Name)"
+          }
+
+          $macosDmg = Get-ChildItem -Path "release-extra/*aarch64-apple-darwin.dmg" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($macosDmg) {
+            $hashMacos = (Get-FileHash -Path $macosDmg.FullName -Algorithm SHA256).Hash.ToLower()
+            $checksumList += "$hashMacos  $($macosDmg.Name)"
           }
 
           $checksumList | Out-File -FilePath "release-extra/SHA256SUMS.txt" -Encoding utf8
@@ -377,20 +585,25 @@ jobs:
           body: |
             ### Nada ${{ env.RELEASE_TAG }}
 
-            Lightweight ad-free YouTube Music & Video desktop player for Windows built in Rust.
+            Lightweight ad-free YouTube Music & Video desktop player built in Rust.
 
             #### Assets included:
-            - **Installer (NSIS Setup, Signed)**: `Nada_${{ env.RELEASE_VERSION }}_x64-setup.exe`
-            - **Portable Version (Signed)**: `Nada-v${{ env.RELEASE_VERSION }}-windows-portable.zip`
+            - **Windows Installer (NSIS Setup, Signed)**: `Nada_${{ env.RELEASE_VERSION }}_x64-setup.exe`
+            - **Windows Portable (Signed)**: `Nada-v${{ env.RELEASE_VERSION }}-windows-portable.zip`
+            - **Linux Desktop (`x86_64-unknown-linux-gnu`)**: `Nada-v${{ env.RELEASE_VERSION }}-x86_64-unknown-linux-gnu.tar.gz` (includes `install.sh` & `.desktop`)
+            - **macOS Apple Silicon (`aarch64-apple-darwin`)**: `Nada-v${{ env.RELEASE_VERSION }}-aarch64-apple-darwin.dmg`
             - **Termux Android Server + Web-UI (`aarch64-linux-android`)**: `Nada-v${{ env.RELEASE_VERSION }}-aarch64-linux-android.tar.gz`
             - **WinGet Manifests**: `Nada-v${{ env.RELEASE_VERSION }}-winget-manifests.zip`
             - **Public Certificate**: `Nada-PublicCert.cer`
             - **Checksums**: `SHA256SUMS.txt`
 
             > **Windows SmartScreen note**: Because this open-source release is not signed with a paid EV certificate, Windows SmartScreen may show *"Windows protected your PC"* on first run. Click **More info -> Run anyway** (or verify against `SHA256SUMS.txt`).
+            > **macOS Gatekeeper note**: The `.dmg` is ad-hoc signed. If macOS blocks first launch, run `xattr -cr /Applications/Nada.app` once.
           files: |
             release-extra/*.exe
             release-extra/Nada-*-windows-portable.zip
+            release-extra/Nada-*-x86_64-unknown-linux-gnu.tar.gz
+            release-extra/Nada-*-aarch64-apple-darwin.dmg
             release-extra/Nada-*-aarch64-linux-android.tar.gz
             release-extra/Nada-*-winget-manifests.zip
             release-extra/Nada-PublicCert.cer
@@ -398,7 +611,7 @@ jobs:
 
   cleanup:
     name: Purge GitHub Actions Rust Caches
-    needs: [ci, build-android-termux, release]
+    needs: [ci, build-android-termux, build-linux-desktop, build-macos-arm64-desktop, release]
     if: always()
     permissions:
       actions: write

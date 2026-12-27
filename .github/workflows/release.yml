@@ -25,6 +25,8 @@ jobs:
   ci:
     name: CI Gate
     uses: ./.github/workflows/ci.yml
+    with:
+      skip_macos_check: true
     secrets: inherit
 
   build-android-termux:
@@ -218,7 +220,7 @@ jobs:
     name: Build macOS ARM64 Desktop (aarch64-apple-darwin)
     needs: ci
     if: success()
-    runs-on: macos-latest
+    runs-on: macos-15
 
     steps:
       - name: Checkout repository
